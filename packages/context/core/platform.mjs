@@ -14,8 +14,8 @@ export const isLinux = OS === 'linux';
 
 // A process's parent and command line, read from the process table:
 //   Linux   — /proc/<pid>/cmdline and stat.
-//   Windows — no ps: one PowerShell call lists every process (id, parent, command line), kept
-//             for a few seconds so a walk up the ancestors costs one call.
+//   Windows — no ps: one PowerShell call lists every process (id, parent, command line, birth),
+//             kept for a few seconds so a walk up the ancestors costs one call.
 //   others  — ps.
 // null when the process is not there or cannot be read.
 function linuxProcess(pid) {
@@ -41,37 +41,42 @@ function psProcess(pid) {
     return null;
   } // ps exits non-zero for a pid that is gone
 }
-let windowsTable = null;
 export const splitCommandLine = (line) => [...String(line || '').matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
-function windowsProcess(pid) {
-  if (!windowsTable || Date.now() - windowsTable.at > 5000) {
-    try {
-      const out = execFileSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress',
-        ],
-        { encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
-      );
-      const rows = [].concat(JSON.parse(out) || []);
-      windowsTable = {
-        at: Date.now(),
-        byPid: new Map(
-          rows.map((r) => [
-            Number(r.ProcessId),
-            { ppid: Number(r.ParentProcessId), argv: splitCommandLine(r.CommandLine) },
-          ]),
-        ),
-      };
-    } catch {
-      windowsTable = { at: Date.now(), byPid: new Map() };
+// Birth is the creation time as UTC .NET ticks, the Windows answer of processBirth.
+export const WINDOWS_PROCESS_QUERY =
+  "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine,@{n='Birth';e={if ($_.CreationDate) {[string]($_.CreationDate.ToUniversalTime().Ticks)}}} | ConvertTo-Json -Compress";
+export const parseWindowsProcesses = (out) =>
+  new Map(
+    [].concat(JSON.parse(out) || []).map((r) => [
+      Number(r.ProcessId),
+      {
+        ppid: Number(r.ParentProcessId),
+        argv: splitCommandLine(r.CommandLine),
+        birth: r.Birth ? String(r.Birth) : null,
+      },
+    ]),
+  );
+// Only a listing that succeeded is kept; after a failure the next call asks again.
+export function windowsProcessReader(run = execFileSync, now = Date.now) {
+  let table = null;
+  return (pid) => {
+    if (!table || now() - table.at > 5000) {
+      try {
+        const out = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESS_QUERY], {
+          encoding: 'utf8',
+          timeout: 15000,
+          windowsHide: true,
+          maxBuffer: 64 * 1024 * 1024,
+        });
+        table = { at: now(), byPid: parseWindowsProcesses(out) };
+      } catch {
+        return null;
+      }
     }
-  }
-  return windowsTable.byPid.get(Number(pid)) || null;
+    return table.byPid.get(Number(pid)) || null;
+  };
 }
+const windowsProcess = windowsProcessReader();
 export const processOf = (pid) => (isLinux ? linuxProcess(pid) : isWindows ? windowsProcess(pid) : psProcess(pid));
 
 // A process's start time (clock ticks since boot), Linux only: elsewhere null.
@@ -89,23 +94,13 @@ export function processStart(pid) {
 // Linux-only processStart contract used by Claude/Codex evidence unchanged.
 export function processBirth(pid) {
   if (isLinux) return processStart(pid);
+  if (isWindows) return windowsProcess(pid)?.birth ?? null;
   try {
-    const value = isWindows
-      ? execFileSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
-          ],
-          { encoding: 'utf8', timeout: 2000, windowsHide: true },
-        )
-      : execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-          encoding: 'utf8',
-          timeout: 2000,
-          env: { ...process.env, LC_ALL: 'C' },
-        });
+    const value = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: 2000,
+      env: { ...process.env, LC_ALL: 'C' },
+    });
     return value.trim() || null;
   } catch {
     return null;

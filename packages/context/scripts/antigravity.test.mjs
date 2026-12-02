@@ -7,6 +7,7 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { sessions } from '../core/sessions.mjs';
 import { setupTool, CORE_SOURCE } from '../core/project.mjs';
 import { compactInstruction } from '../hosts/claude/compact.mjs';
@@ -520,7 +521,7 @@ test('Antigravity excluded from lists', () => {
   assert.deepEqual(antigravityLive(dir).map((p) => p.conversation_id), [PARENT]);
 });
 
-const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const REGISTER = path.join(ROOT, 'scripts/antigravity-wake-register.mjs');
 const PRETOOL = path.join(ROOT, 'scripts/antigravity-pretool.mjs');
 const ASK = `head-context 깨우기 등록: 이 agy 프로세스는 아직 등록되지 않아, 다른 대화가 보낸 메시지로 이 대화를 깨울 수 없습니다. 사용자 물음에 답하기 전에 run_command로 아래 명령을 글자 그대로 한 번만 실행하세요. 인자를 붙이거나 따옴표·경로를 고치지 마세요. 출력은 한 줄이며 사용자에게 따로 설명하지 않아도 됩니다. 실행하지 못했거나 거절되면 다시 시도하지 말고 사용자 물음에 답하세요.

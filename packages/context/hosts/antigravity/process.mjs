@@ -1,15 +1,20 @@
-import { processOf, processBirth } from '../../core/platform.mjs';
+import { processOf, processBirth, isWindows } from '../../core/platform.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
+
+const AGY = /(?:^|[/\\])agy(?:\.exe|\.cmd|\.js|\.mjs)?$/;
+// Windows file names are case-insensitive (AGY.EXE, Agy.cmd).
+const AGY_WINDOWS = new RegExp(AGY.source, 'i');
 
 // agy 1.5.13 launches hooks through `sh -c node ...`. Never record the
 // short-lived shell or hook as the owner of the conversation.
-export function agyOwner(pid = process.ppid, inspect = processOf, birth = processBirth) {
+export function agyOwner(pid = process.ppid, inspect = processOf, birth = processBirth, { windows = isWindows } = {}) {
+  const name = windows ? AGY_WINDOWS : AGY;
   const seen = new Set();
   while (pid > 1 && !seen.has(pid)) {
     seen.add(pid);
     const info = inspect(pid);
     if (!info) break;
-    if (info.argv.slice(0, 2).some((arg) => /(?:^|[/\\])agy(?:\.exe|\.cmd|\.js|\.mjs)?$/.test(arg))) {
+    if (info.argv.slice(0, 2).some((arg) => name.test(arg))) {
       const start = birth(pid);
       return { pid, ...(start ? { start } : {}) };
     }

@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { antigravityAlive } from './process.mjs';
-import { isLinux, isMac } from '../../core/platform.mjs';
+import { pidAlive } from '../../core/liveness.mjs';
+import { isLinux, isMac, isWindows, processBirth } from '../../core/platform.mjs';
 
 export const appData = () => path.join(os.homedir(), '.gemini', 'antigravity-cli');
 export const keyDir = () => path.join(appData(), 'plugin_data', 'head-context', 'wake');
@@ -12,7 +12,16 @@ export const keyFile = ({ pid, start }) =>
   path.join(keyDir(), `${pid}-${crypto.createHash('sha256').update(String(start)).digest('hex').slice(0, 16)}.json`);
 export const lockFile = (id) => path.join(appData(), 'presence', `${id}.lock`);
 
-export function pruneKeys() {
+// A key goes only when its process is surely gone: dead, or alive with another start time.
+// A start time that cannot be read right now (null) keeps the key.
+const keyGone = (value, alive, birth) => {
+  if (!Number.isInteger(value?.pid) || !alive(value.pid)) return true;
+  if (!value.start) return false;
+  const now = birth(value.pid);
+  return now !== null && now !== value.start;
+};
+
+export function pruneKeys({ alive = pidAlive, birth = processBirth } = {}) {
   let names;
   try {
     names = fs.readdirSync(keyDir());
@@ -30,8 +39,7 @@ export function pruneKeys() {
           fs.rmSync(file, { force: true });
           continue;
         }
-        if (!Number.isInteger(value?.pid) || !antigravityAlive({ pid: value.pid, start: value.start }))
-          fs.rmSync(file, { force: true });
+        if (keyGone(value, alive, birth)) fs.rmSync(file, { force: true });
       } else if (name.endsWith('.tmp') && fs.statSync(file).mtimeMs < Date.now() - 3600000)
         fs.rmSync(file, { force: true });
     } catch {}
@@ -79,8 +87,8 @@ export function writeKey(owner, { address, token }) {
   };
   fs.mkdirSync(keyDir(), { recursive: true, mode: 0o700 });
   const temp = `${keyFile(owner)}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   try {
+    fs.writeFileSync(temp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     fs.renameSync(temp, keyFile(owner));
   } catch (error) {
     fs.rmSync(temp, { force: true });
@@ -121,7 +129,85 @@ export function holdsLock(pid, id) {
         stdio: ['ignore', 'pipe', 'ignore'],
       });
       return out.split('\n').includes(`n${real}`);
-    }
+    } else if (isWindows) return windowsHoldsLock(pid, real);
   } catch {}
   return false;
+}
+
+// Windows has no /proc or lsof: the built-in Restart Manager lists the processes that have a
+// file open. Only the query calls are made (no RmShutdown/RmRestart). RmGetList answers
+// ERROR_MORE_DATA (234) until the array is large enough.
+// https://learn.microsoft.com/windows/win32/api/restartmanager/nf-restartmanager-rmgetlist
+const RM_HOLDERS = String.raw`$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class HeadContextLockHolders {
+  [StructLayout(LayoutKind.Sequential)]
+  struct RM_UNIQUE_PROCESS { public int dwProcessId; public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct RM_PROCESS_INFO {
+    public RM_UNIQUE_PROCESS Process;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+    public int ApplicationType;
+    public uint AppStatus;
+    public uint TSSessionId;
+    [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+  }
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+  static extern int RmStartSession(out uint pSessionHandle, int dwSessionFlags, StringBuilder strSessionKey);
+  [DllImport("rstrtmgr.dll")]
+  static extern int RmEndSession(uint pSessionHandle);
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+  static extern int RmRegisterResources(uint pSessionHandle, uint nFiles, string[] rgsFilenames, uint nApplications, RM_UNIQUE_PROCESS[] rgApplications, uint nServices, string[] rgsServiceNames);
+  [DllImport("rstrtmgr.dll")]
+  static extern int RmGetList(uint dwSessionHandle, out uint pnProcInfoNeeded, ref uint pnProcInfo, [In, Out] RM_PROCESS_INFO[] rgAffectedApps, ref uint lpdwRebootReasons);
+  public static int[] Of(string file) {
+    uint session;
+    int rc = RmStartSession(out session, 0, new StringBuilder(33));
+    if (rc != 0) throw new Win32Exception(rc);
+    try {
+      rc = RmRegisterResources(session, 1, new string[] { file }, 0, null, 0, null);
+      if (rc != 0) throw new Win32Exception(rc);
+      uint needed, count = 0, reasons = 0;
+      RM_PROCESS_INFO[] found = new RM_PROCESS_INFO[0];
+      while ((rc = RmGetList(session, out needed, ref count, found, ref reasons)) == 234) {
+        found = new RM_PROCESS_INFO[needed];
+        count = needed;
+      }
+      if (rc != 0) throw new Win32Exception(rc);
+      int[] pids = new int[count];
+      for (int i = 0; i < count; i++) pids[i] = found[i].Process.dwProcessId;
+      return pids;
+    } finally {
+      RmEndSession(session);
+    }
+  }
+}
+'@
+[HeadContextLockHolders]::Of($env:HEAD_CONTEXT_LOCK_PATH) | ForEach-Object { $_ }
+`;
+// The lock path goes in through the environment, never into the script text.
+export function windowsHoldsLock(pid, file, run = execFileSync) {
+  try {
+    const out = run(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(RM_HOLDERS, 'utf16le').toString('base64')],
+      {
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, HEAD_CONTEXT_LOCK_PATH: file },
+      },
+    );
+    return String(out)
+      .split(/\r?\n/)
+      .some((line) => line.trim() === String(pid));
+  } catch {
+    return false;
+  }
 }
