@@ -25,7 +25,7 @@ Before delegation, HEAD knows:
 
 1. why the result is needed and its exact real consumer;
 2. the required observable output or state and acceptance boundary;
-3. the authoritative inputs and locked decisions;
+3. the authoritative inputs, locked boundaries (confirmed purpose and scope), and revisable defaults (details set for the current step);
 4. the mutation and preservation boundaries;
 5. the representative proof that will demonstrate the consumed result.
 
@@ -37,7 +37,7 @@ Local source inspection begins only inside this bounded result. Parent understan
    - **Context fork:** It is yourself with the source context. State only a clear goal; do not restate the background it already holds. `context_run` adds the `[forked]` marker automatically. This is a task to perform, not text to comment on. Do not fork `current` to review work you just produced. The Entry Contract is what HEAD must know, not a checklist to repeat in the prompt.
    - **Fresh worker:** Supply the context it lacks: required output, authoritative inputs, locked decisions, consumer, acceptance, mutation and preservation boundaries, and representative proof. Exact readable authority references may carry source content; HEAD's private context is not inherited.
 2. For a fresh specialist worker, load only its selected branch. For `developer`, read [developer.md](../../procedures/delegate-once/workers/developer.md). For `coder`, read [coder.md](../../procedures/plan-run/workers/coder.md) and supply its task-specific `context.md` specification.
-3. Write the brief as the behavior to perform, the criteria, and the result to return. Keep settled decisions explicit and leave open choices open. Prohibitions belong in review criteria, not in the brief.
+3. Write the brief as the behavior to perform, the criteria, and the result to return. Synthesize rules instead of listing raw conversation fragments; keep confirmed boundaries explicit, mark revisable defaults so the worker may surface better fits, and leave open choices open. Prohibitions belong in review criteria, not in the brief.
 4. Dispatch only the decided task and require its result to be returned. Do not give the worker authority to choose and proceed to another kind of work.
 
 ## Return And Reintegration
