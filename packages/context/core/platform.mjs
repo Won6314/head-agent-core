@@ -56,27 +56,37 @@ export const parseWindowsProcesses = (out) =>
       },
     ]),
   );
-// Only a listing that succeeded is kept; after a failure the next call asks again.
+// Only a listing that succeeded is kept; after a failure the next call asks again. `fresh` and
+// refresh() list anew, so a pid reused within the 5 seconds is read as the new process; a new
+// listing that fails leaves nothing kept (null), never the old one.
 export function windowsProcessReader(run = execFileSync, now = Date.now) {
   let table = null;
-  return (pid) => {
-    if (!table || now() - table.at > 5000) {
-      try {
-        const out = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESS_QUERY], {
-          encoding: 'utf8',
-          timeout: 15000,
-          windowsHide: true,
-          maxBuffer: 64 * 1024 * 1024,
-        });
-        table = { at: now(), byPid: parseWindowsProcesses(out) };
-      } catch {
-        return null;
-      }
+  const list = () => {
+    table = null;
+    try {
+      const out = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESS_QUERY], {
+        encoding: 'utf8',
+        timeout: 15000,
+        windowsHide: true,
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      table = { at: now(), byPid: parseWindowsProcesses(out) };
+      return true;
+    } catch {
+      return false;
     }
+  };
+  const read = (pid, { fresh = false } = {}) => {
+    if ((fresh || !table || now() - table.at > 5000) && !list()) return null;
     return table.byPid.get(Number(pid)) || null;
   };
+  read.refresh = list;
+  return read;
 }
 const windowsProcess = windowsProcessReader();
+// Where a process's identity decides (wake, key pruning), Windows lists every process anew once;
+// false when that listing failed. Elsewhere processes are read anew on every call: true.
+export const refreshWindowsProcesses = () => !isWindows || windowsProcess.refresh();
 export const processOf = (pid) => (isLinux ? linuxProcess(pid) : isWindows ? windowsProcess(pid) : psProcess(pid));
 
 // A process's start time (clock ticks since boot), Linux only: elsewhere null.
@@ -92,9 +102,9 @@ export function processStart(pid) {
 
 // Antigravity records process identity on every supported OS. Keep the older
 // Linux-only processStart contract used by Claude/Codex evidence unchanged.
-export function processBirth(pid) {
+export function processBirth(pid, { fresh = false } = {}) {
   if (isLinux) return processStart(pid);
-  if (isWindows) return windowsProcess(pid)?.birth ?? null;
+  if (isWindows) return windowsProcess(pid, { fresh })?.birth ?? null;
   try {
     const value = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
       encoding: 'utf8',

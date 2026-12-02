@@ -3,10 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { safeRoot, registerCommand } from '../hosts/antigravity/wake-command.mjs';
 import { decide } from '../hosts/antigravity/pretool.mjs';
-import { agyOwner } from '../hosts/antigravity/process.mjs';
-import { keyDir, keyFile, pruneKeys, writeKey, windowsHoldsLock } from '../hosts/antigravity/wake-key.mjs';
+import { agyOwner, antigravityAlive } from '../hosts/antigravity/process.mjs';
+import { wake } from '../hosts/antigravity/wake.mjs';
+import { keyDir, keyFile, lockFile, pruneKeys, writeKey, windowsHoldsLock } from '../hosts/antigravity/wake-key.mjs';
 import { WINDOWS_PROCESS_QUERY, parseWindowsProcesses, windowsProcessReader } from '../core/platform.mjs';
 
 // Windows behaviour of the terminal agy wake, checked on any OS through the injected platform
@@ -173,6 +177,7 @@ test('Windows holdsLock: Restart Manager holders decide, any failure is false', 
     const script = Buffer.from(args[3], 'base64').toString('utf16le');
     assert.ok(!script.includes(file) && !script.includes('홍 길동'), 'the path is not in the script');
     assert.match(script, /\$env:HEAD_CONTEXT_LOCK_PATH/);
+    assert.match(script, /if \(attempt == 8\) throw new Win32Exception\(rc\);/);
     for (const call of ['RmStartSession', 'RmRegisterResources', 'RmGetList', 'RmEndSession'])
       assert.match(script, new RegExp(call));
     assert.doesNotMatch(script, /RmShutdown|RmRestart|RmAddFilter|RmRemoveFilter/);
@@ -212,5 +217,170 @@ test('writeKey leaves no .tmp when the write fails', (t) => {
   assert.deepEqual(fs.readdirSync(keyDir()), []);
   writeKey(owner, { address: 'localhost:4567', token: 'T' });
   assert.deepEqual(fs.readdirSync(keyDir()), [path.basename(keyFile(owner))]);
+  fs.rmSync(keyDir(), { recursive: true, force: true });
+});
+
+// PID reuse inside the 5-second Windows listing: a scripted CIM runner answers one listing per
+// call ({pid: birth}, or an Error), and the reader built on it stands in for processBirth.
+function scriptedListings(answers) {
+  const calls = [];
+  const read = windowsProcessReader(
+    () => {
+      calls.push(answers.length);
+      const births = answers.shift();
+      if (births instanceof Error) throw births;
+      return JSON.stringify(
+        Object.entries(births).map(([pid, Birth]) => ({
+          ProcessId: Number(pid),
+          ParentProcessId: 1,
+          CommandLine: 'agy',
+          Birth,
+        })),
+      );
+    },
+    () => 0,
+  );
+  const birth = (pid, options) => read(pid, options)?.birth ?? null;
+  return { read, birth, calls };
+}
+
+test('Windows process listing: fresh and refresh read a reused pid anew, a failed new listing is null', () => {
+  const { read, calls } = scriptedListings([
+    { 20: 'OLD' },
+    { 20: 'NEW' },
+    new Error('timeout'),
+    { 20: 'NEW' },
+    { 20: 'NEWER' },
+    new Error('timeout'),
+    { 20: 'LAST' },
+  ]);
+  assert.equal(read(20)?.birth, 'OLD');
+  assert.equal(read(20)?.birth, 'OLD', 'kept within 5 seconds');
+  assert.equal(calls.length, 1);
+  assert.equal(read(20, { fresh: true })?.birth, 'NEW');
+  assert.equal(calls.length, 2);
+  assert.equal(read(20, { fresh: true }), null, 'a failed fresh read does not fall back');
+  assert.equal(read(20)?.birth, 'NEW', 'nothing kept after the failure: listed anew');
+  assert.equal(calls.length, 4);
+  assert.equal(read.refresh(), true);
+  assert.equal(read(20)?.birth, 'NEWER');
+  assert.equal(calls.length, 5);
+  assert.equal(read.refresh(), false);
+  assert.equal(calls.length, 6);
+  assert.equal(read(20)?.birth, 'LAST', 'a failed refresh keeps nothing');
+  assert.equal(calls.length, 7);
+});
+
+test('antigravityAlive with fresh does not accept a stale start of a reused pid', () => {
+  const pid = process.pid;
+  const { read, birth } = scriptedListings([{ [pid]: 'OLD' }, { [pid]: 'NEW' }, new Error('timeout')]);
+  read(pid);
+  const old = { pid, start: 'OLD' };
+  assert.equal(antigravityAlive(old, { birth }), true, 'the kept listing still says OLD');
+  assert.equal(antigravityAlive(old, { fresh: true, birth }), false);
+  assert.equal(antigravityAlive({ pid, start: 'NEW' }, { birth }), true);
+  assert.equal(antigravityAlive({ pid, start: 'NEW' }, { fresh: true, birth }), false, 'unreadable is not alive');
+});
+
+test('wake signals only the process generation read anew, before and after holdsLock', async () => {
+  fs.rmSync(keyDir(), { recursive: true, force: true });
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    for await (const chunk of req);
+    requests.push(req.url);
+    res.writeHead(200).end('{}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const owner = spawn(process.execPath, [
+    '-e',
+    "const fs=require('fs');fs.mkdirSync(require('path').dirname(process.argv[1]),{recursive:true});fs.closeSync(fs.openSync(process.argv[1],'a'));fs.openSync(process.argv[1],'r');process.stdout.write('ready');setInterval(()=>{},1000)",
+    lockFile('target'),
+  ]);
+  await once(owner.stdout, 'data');
+  const presence = { pid: owner.pid, start: 'OLD' };
+  writeKey(presence, { address: `localhost:${server.address().port}`, token: 'T' });
+  // seen: the start time each identity check read, in order.
+  const run = async (answers, refreshing = true) => {
+    const listing = scriptedListings(answers);
+    listing.read(owner.pid); // a listing kept from when the pid was OLD
+    const seen = [];
+    const woken = await wake(presence, 'target', {
+      birth: (pid, options) => {
+        seen.push(listing.birth(pid, options));
+        return seen.at(-1);
+      },
+      refresh: refreshing ? listing.read.refresh : () => true,
+    });
+    return { woken, calls: listing.calls.length, seen };
+  };
+  const at = (...births) => births.map((birth) => (birth instanceof Error ? birth : { [owner.pid]: birth }));
+  try {
+    // The pid was reused before wake: the check at the beginning already reads NEW.
+    assert.deepEqual(await run(at('OLD', 'NEW')), { woken: false, calls: 2, seen: ['NEW'] });
+    // Reused while holdsLock ran: the recheck after it reads NEW.
+    assert.deepEqual(await run(at('OLD', 'OLD', 'NEW')), { woken: false, calls: 3, seen: ['OLD', 'NEW'] });
+    // The listing at the start failing: not signalled, and not asked again.
+    assert.deepEqual(await run(at('OLD', new Error('timeout'))), { woken: false, calls: 2, seen: [] });
+    // The recheck failing to list is not alive either.
+    assert.deepEqual(await run(at('OLD', 'OLD', new Error('timeout'))), {
+      woken: false,
+      calls: 3,
+      seen: ['OLD', null],
+    });
+    assert.equal(requests.length, 0);
+    // The same generation throughout is signalled: one listing at the start, one after holdsLock.
+    assert.deepEqual(await run(at('OLD', 'OLD', 'OLD')), { woken: true, calls: 3, seen: ['OLD', 'OLD'] });
+    assert.equal(requests.length, 1);
+    // Without the refresh, the check at the beginning trusts the kept OLD listing.
+    assert.deepEqual(await run(at('OLD', 'NEW'), false), { woken: false, calls: 2, seen: ['OLD', 'NEW'] });
+    assert.equal(requests.length, 1);
+  } finally {
+    owner.kill();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(keyDir(), { recursive: true, force: true });
+  }
+});
+
+test('pruneKeys reads the listing anew once and keeps the key of a reused pid', () => {
+  const prune = (answers, refresh) => {
+    fs.rmSync(keyDir(), { recursive: true, force: true });
+    fs.mkdirSync(keyDir(), { recursive: true });
+    const keys = [
+      { pid: 101, start: 'NEW' },
+      { pid: 102, start: 'S102' },
+    ];
+    for (const value of keys) fs.writeFileSync(keyFile(value), JSON.stringify(value));
+    const listing = scriptedListings(answers);
+    listing.read(101); // kept from before 101 was reused
+    pruneKeys({ alive: () => true, birth: listing.birth, refresh: refresh ?? listing.read.refresh });
+    const kept = keys.filter((value) => fs.existsSync(keyFile(value))).map((value) => value.pid);
+    return { kept, calls: listing.calls.length };
+  };
+  const reused = { 101: 'NEW', 102: 'S102' };
+  assert.deepEqual(prune([{ 101: 'OLD', 102: 'S102' }, reused]), { kept: [101, 102], calls: 2 });
+  // The new listing failing: no start is readable, both live keys stay, and nothing is listed again.
+  assert.deepEqual(prune([{ 101: 'OLD', 102: 'S102' }, new Error('timeout'), { 101: 'OLD' }]), {
+    kept: [101, 102],
+    calls: 2,
+  });
+  assert.deepEqual(
+    prune([
+      { 101: 'OLD', 102: 'S102' },
+      { 101: 'NEW', 102: 'OTHER' },
+    ]),
+    { kept: [101], calls: 2 },
+  );
+  // Without the refresh the kept OLD listing would delete the new generation's key.
+  assert.deepEqual(
+    prune([{ 101: 'OLD', 102: 'S102' }, reused], () => true),
+    { kept: [102], calls: 1 },
+  );
+  // No key to check: nothing is listed.
+  fs.rmSync(keyDir(), { recursive: true, force: true });
+  fs.mkdirSync(keyDir(), { recursive: true });
+  let refreshed = 0;
+  pruneKeys({ refresh: () => ++refreshed });
+  assert.equal(refreshed, 0);
   fs.rmSync(keyDir(), { recursive: true, force: true });
 });

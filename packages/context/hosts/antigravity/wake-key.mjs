@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pidAlive } from '../../core/liveness.mjs';
-import { isLinux, isMac, isWindows, processBirth } from '../../core/platform.mjs';
+import { isLinux, isMac, isWindows, processBirth, refreshWindowsProcesses } from '../../core/platform.mjs';
 
 export const appData = () => path.join(os.homedir(), '.gemini', 'antigravity-cli');
 export const keyDir = () => path.join(appData(), 'plugin_data', 'head-context', 'wake');
@@ -21,13 +21,16 @@ const keyGone = (value, alive, birth) => {
   return now !== null && now !== value.start;
 };
 
-export function pruneKeys({ alive = pidAlive, birth = processBirth } = {}) {
+export function pruneKeys({ alive = pidAlive, birth = processBirth, refresh = refreshWindowsProcesses } = {}) {
   let names;
   try {
     names = fs.readdirSync(keyDir());
   } catch {
     return;
   }
+  // One new process listing for all keys, none kept from before a pid was reused. When it
+  // cannot be made, no start time is readable and every live key stays.
+  const start = names.some((name) => name.endsWith('.json')) && !refresh() ? () => null : birth;
   for (const name of names) {
     const file = path.join(keyDir(), name);
     try {
@@ -39,7 +42,7 @@ export function pruneKeys({ alive = pidAlive, birth = processBirth } = {}) {
           fs.rmSync(file, { force: true });
           continue;
         }
-        if (keyGone(value, alive, birth)) fs.rmSync(file, { force: true });
+        if (keyGone(value, alive, start)) fs.rmSync(file, { force: true });
       } else if (name.endsWith('.tmp') && fs.statSync(file).mtimeMs < Date.now() - 3600000)
         fs.rmSync(file, { force: true });
     } catch {}
@@ -174,7 +177,8 @@ public static class HeadContextLockHolders {
       if (rc != 0) throw new Win32Exception(rc);
       uint needed, count = 0, reasons = 0;
       RM_PROCESS_INFO[] found = new RM_PROCESS_INFO[0];
-      while ((rc = RmGetList(session, out needed, ref count, found, ref reasons)) == 234) {
+      for (int attempt = 1; (rc = RmGetList(session, out needed, ref count, found, ref reasons)) == 234; attempt++) {
+        if (attempt == 8) throw new Win32Exception(rc);
         found = new RM_PROCESS_INFO[needed];
         count = needed;
       }

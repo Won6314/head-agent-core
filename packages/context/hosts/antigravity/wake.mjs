@@ -2,25 +2,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { antigravityAlive } from './process.mjs';
-import { processOf } from '../../core/platform.mjs';
+import { processOf, processBirth, refreshWindowsProcesses } from '../../core/platform.mjs';
 import { readKey, portOf, holdsLock } from './wake-key.mjs';
 
 // Only the process that holds the conversation may receive this signal. Another process would
 // silently load the conversation and fork its execution. Never scan other pids.
-export async function wake(presence, id) {
+// `birth` and `refresh` are the process-identity reads, replaceable in tests.
+export async function wake(presence, id, { birth = processBirth, refresh = refreshWindowsProcesses } = {}) {
   try {
-    if (!antigravityAlive(presence)) return false;
+    // The Windows process listing is read anew once here, not taken from before a pid reuse;
+    // without it the owner cannot be confirmed.
+    if (!refresh() || !antigravityAlive(presence, { birth })) return false;
     const argv = processOf(presence.pid)?.argv;
     if (!argv) return false;
     // A pid may have belonged to ACP in the past, leaving an old log behind.
-    return argv.includes('acp') ? await acpSignal(presence, id) : await terminalSignal(presence, id);
+    return argv.includes('acp') ? await acpSignal(presence, id, birth) : await terminalSignal(presence, id, birth);
   } catch {
     // Queuing already succeeded. An unavailable/private RPC must not fail send.
     return false;
   }
 }
 
-async function acpSignal(presence, id) {
+async function acpSignal(presence, id, birth) {
     const dir = path.join(os.homedir(), '.gemini/antigravity-cli/log');
     const logs = fs.readdirSync(dir)
       .filter((name) => new RegExp(`^acp-server-[0-9_]+-${presence.pid}\\.log$`).test(name))
@@ -29,7 +32,7 @@ async function acpSignal(presence, id) {
     if (!logs.length) return false;
     const log = fs.readFileSync(path.join(dir, logs[0]), 'utf8');
     const port = /Language server listening on random port at (\d+) for HTTP\r?$/m.exec(log)?.[1];
-    if (!port || Number(port) < 1 || Number(port) > 65535 || !antigravityAlive(presence)) return false;
+    if (!port || Number(port) < 1 || Number(port) > 65535 || !antigravityAlive(presence, { birth })) return false;
     const response = await fetch(
       `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/SendAgentMessage`,
       {
@@ -51,12 +54,13 @@ async function acpSignal(presence, id) {
 
 // A terminal agy needs the CSRF token its own model's command recorded, and only the
 // conversation on its screen (agy holds that conversation's lock file open) is signalled.
-async function terminalSignal(presence, id) {
+async function terminalSignal(presence, id, birth) {
   if (!presence.start) return false;
   const key = readKey({ pid: presence.pid, start: presence.start });
   const port = portOf(key?.address);
   if (!key || port === null || typeof key.token !== 'string' || !key.token) return false;
-  if (!holdsLock(presence.pid, id) || !antigravityAlive(presence)) return false;
+  // holdsLock takes seconds on Windows: the start time is read anew after it.
+  if (!holdsLock(presence.pid, id) || !antigravityAlive(presence, { fresh: true, birth })) return false;
   const response = await fetch(
     `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/SendAgentMessage`,
     {

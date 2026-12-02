@@ -25,5 +25,6 @@ export function agyOwner(pid = process.ppid, inspect = processOf, birth = proces
 
 // The single liveness rule for all Antigravity list consumers. `at` is only
 // activity/order metadata; legacy presence without a pid is not live.
-export const antigravityAlive = (presence) =>
-  pidAlive(presence?.pid) && (!presence.start || processBirth(presence.pid) === presence.start);
+// `fresh` reads the start time anew instead of from the Windows process listing kept for 5s.
+export const antigravityAlive = (presence, { fresh = false, birth = processBirth } = {}) =>
+  pidAlive(presence?.pid) && (!presence.start || birth(presence.pid, { fresh }) === presence.start);
