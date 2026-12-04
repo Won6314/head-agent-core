@@ -89,15 +89,22 @@ const windowsProcess = windowsProcessReader();
 export const refreshWindowsProcesses = () => !isWindows || windowsProcess.refresh();
 export const processOf = (pid) => (isLinux ? linuxProcess(pid) : isWindows ? windowsProcess(pid) : psProcess(pid));
 
-// A Windows process and its ancestors, nearest first, at most `limit` pids, from one PowerShell
-// call. agy runs the model's commands in a sandbox where CIM is refused and agy's own name and
-// start time cannot be read, but a parent pid can: OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)
-// and NtQueryInformationProcess(ProcessBasicInformation). The walk stops at a pid it cannot open.
-// [] when the call fails. The pid goes in through the environment, never into the script text.
+// A Windows process and its ancestors, nearest first, at most `limit` links of { pid, start },
+// from one PowerShell call. agy runs the model's commands in a sandbox where CIM is refused and
+// agy's own name and start time cannot be read, but a process can be opened with
+// PROCESS_QUERY_LIMITED_INFORMATION: NtQueryInformationProcess(ProcessBasicInformation) gives its
+// parent and GetProcessTimes its creation time, `start` in the form of the listing's Birth
+// (UTC .NET ticks), or null when it cannot be read. A pid that cannot be opened (agy, from inside
+// the sandbox) is still a link, with start null, and ends the walk. [] when the call fails.
+// The pid goes in through the environment, never into the script text.
 // https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess
+// CIM CreationDate (Birth) keeps whole microseconds only, so the creation time is cut to whole
+// microseconds (measured: 268 of 268 processes equal after cutting, none rounded).
+// https://learn.microsoft.com/windows/win32/wmisdk/cim-datetime
 const WINDOWS_ANCESTORS = String.raw`$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
+using System.Globalization;
 using System.Runtime.InteropServices;
 public static class HeadContextAncestors {
   [StructLayout(LayoutKind.Sequential)]
@@ -107,15 +114,26 @@ public static class HeadContextAncestors {
   [DllImport("kernel32.dll")]
   static extern IntPtr OpenProcess(int access, bool inherit, int pid);
   [DllImport("kernel32.dll")]
+  static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+  [DllImport("kernel32.dll")]
   static extern bool CloseHandle(IntPtr handle);
-  public static long Parent(int pid) {
+  // "<start or -> <parent or -1>"
+  public static string Link(int pid) {
     IntPtr h = OpenProcess(0x1000, false, pid);
-    if (h == IntPtr.Zero) return -1;
+    if (h == IntPtr.Zero) return "- -1";
     try {
+      string start = "-";
+      long creation, exit, kernel, user;
+      if (GetProcessTimes(h, out creation, out exit, out kernel, out user) && creation > 0) {
+        long ticks = DateTime.FromFileTimeUtc(creation).Ticks;
+        start = (ticks - ticks % 10).ToString(CultureInfo.InvariantCulture);
+      }
+      long parent = -1;
       PROCESS_BASIC_INFORMATION info = new PROCESS_BASIC_INFORMATION();
       int returned;
-      if (NtQueryInformationProcess(h, 0, ref info, Marshal.SizeOf(info), out returned) != 0) return -1;
-      return info.InheritedFromUniqueProcessId.ToInt64();
+      if (NtQueryInformationProcess(h, 0, ref info, Marshal.SizeOf(info), out returned) == 0)
+        parent = info.InheritedFromUniqueProcessId.ToInt64();
+      return start + " " + parent.ToString(CultureInfo.InvariantCulture);
     } finally {
       CloseHandle(h);
     }
@@ -125,8 +143,9 @@ public static class HeadContextAncestors {
 $x = [long]$env:HEAD_CONTEXT_PID
 $limit = [int]$env:HEAD_CONTEXT_LIMIT
 for ($i = 0; $i -lt $limit -and $x -gt 0; $i++) {
-  $x
-  $x = [HeadContextAncestors]::Parent([int]$x)
+  $link = [HeadContextAncestors]::Link([int]$x).Split(' ')
+  "$x $($link[0])"
+  $x = [long]$link[1]
 }
 `;
 export function windowsAncestors(pid, { limit = 8, run = execFileSync } = {}) {
@@ -147,13 +166,14 @@ export function windowsAncestors(pid, { limit = 8, run = execFileSync } = {}) {
         env: { ...process.env, HEAD_CONTEXT_PID: String(pid), HEAD_CONTEXT_LIMIT: String(limit) },
       },
     );
-    const pids = [];
+    const links = [];
     for (const line of String(out).split(/\r?\n/)) {
-      const value = Number(line.trim());
-      if (!line.trim() || !Number.isInteger(value) || value <= 0 || pids.includes(value)) break;
-      pids.push(value);
+      const m = /^(\d+) (\d+|-)$/.exec(line.trim());
+      const at = m ? Number(m[1]) : 0;
+      if (!Number.isSafeInteger(at) || at <= 0 || links.some((link) => link.pid === at)) break;
+      links.push({ pid: at, start: m[2] === '-' ? null : m[2] });
     }
-    return pids.slice(0, limit);
+    return links.slice(0, limit);
   } catch {
     return [];
   }

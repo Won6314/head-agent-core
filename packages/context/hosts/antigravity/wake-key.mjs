@@ -71,24 +71,31 @@ export function claimAsk(owner) {
   return true;
 }
 
-// The agy that asked for registration, found without reading any process's name or start time:
-// the nearest of `pids` (a process and its ancestors, nearest first) with a request marker of its
-// own (claimAsk: `<pid>-<start hash>.json` holding that pid and start). More than one marker for
-// that pid, or none for any pid: {}.
-export function askedOwner(pids) {
+// The agy that asked for registration: the nearest of `links` (a process and its ancestors,
+// nearest first, { pid, start }) with a request marker of its own (claimAsk: `<pid>-<start
+// hash>.json` holding that pid and start). A link whose start was read counts only with a marker
+// of that start, so a marker left by an earlier process of a reused pid is passed over; a link
+// whose start cannot be read (agy, from inside the Windows sandbox) counts by its pid alone.
+// More than one marker for that link, or none for any link: {}.
+export function askedOwner(links) {
   let names;
   try {
     names = fs.readdirSync(keyDir());
   } catch {
     return {};
   }
-  for (const pid of pids) {
+  for (const { pid, start } of links) {
     const marks = [];
     for (const name of names) {
       if (!name.startsWith(`${pid}-`) || !name.endsWith('.json')) continue;
       try {
         const value = JSON.parse(fs.readFileSync(path.join(keyDir(), name), 'utf8'));
-        if (value?.pid === pid && value.start && path.basename(keyFile(value)) === name)
+        if (
+          value?.pid === pid &&
+          value.start &&
+          (start == null || String(value.start) === start) &&
+          path.basename(keyFile(value)) === name
+        )
           marks.push({ pid, start: value.start });
       } catch {}
     }
