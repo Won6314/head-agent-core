@@ -213,7 +213,7 @@
 - C-3: 목록에서 받는 대화 하나를 골라 SendMessage로 보내고, 받는 대화가 원문을 읽고 답장까지 왔다(Claude ↔ Claude). Claude ↔ Codex와 Codex 편지함은 시험하지 않았다.
 - 관찰(0.9.14 게시 확인, 11-20): HEAD가 설치본으로 실제 ACP Antigravity 대화에 보내 `started` → 주입 → 답을 확인했다.
 - 관찰(0.9.18): 터미널 `started`는 run_a의 가짜 agy(이름이 agy인 node 프로세스가 잠금 파일을 열어 두고 SendAgentMessage를 흉내 냄, R256~R299)로 본 것이다. 실제 터미널 agy 확인은 0.9.18 실제 확인 1~8(등록·재요청 없음·깨우기·떠난 대화·재시작·다른 명령·ACP·열쇠 노출)이다. run_a에서 ACP `started`는 여전히 나오지 않는다.
-- 관찰(0.9.21): Windows 터미널 agy의 등록·깨우기는 run_a에서 Windows 없이 부모 사슬 출력만 주입해 본다(R347~R352). 실제 Windows 확인은 2026-12-02-agy-윈도우-깨우기/실측-1차.md 「2차」(agy 1.5.24: 첫 턴 등록 허락 창 없음, `started`, `/clear` 뒤 `queued`, 재시작 뒤 다시 등록, agy → Claude `sent`)다.
+- 관찰(0.9.21): Windows 터미널 agy의 등록·깨우기는 run_a에서 Windows 없이 부모 사슬 출력만 주입해 본다(R347~R352). 실제 Windows 확인은 2026-12-02-agy-윈도우-깨우기/실측-1차.md 「2차」(agy 1.5.24: 첫 턴 등록 허락 창 없음, `started`, `/clear` 뒤 `queued`, 재시작 뒤 다시 등록, agy → Claude `sent`)이고 0e31f4c(등록은 부모 사슬 pid만 대조)로 한 것이다. 963961f의 등록 시작 시각 대조는 샌드박스 밖 Windows 실행과 시험으로만 확인했다.
 
 
 ## ua.delegate 대화 안 작업(포크·하위 에이전트·워커)에 일을 맡기고 결과를 받는다

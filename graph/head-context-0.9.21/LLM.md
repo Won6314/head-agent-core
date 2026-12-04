@@ -1,6 +1,6 @@
 # head-context 0.9.21 제품 그래프 — LLM용 조회 안내
 
-이 그래프는 head-context 플러그인(head-agent-core commit `963961f`, `packages/context`)을 노드와 연결로 기록한 인덱스다. 새 애드온 `packages/method`(head-method)는 들어 있지 않다. 이 판은 아직 독립 검수를 하지 않았다(독립 검수 전). 물음을 받으면 그래프로 볼 곳을 좁히고, 그래프가 가리킨 원문을 읽은 뒤 답한다.
+이 그래프는 head-context 플러그인(head-agent-core commit `963961f`, `packages/context`)을 노드와 연결로 기록한 인덱스다. 새 애드온 `packages/method`(head-method)는 들어 있지 않다. 이 판은 독립 검수를 반영했고 재확인 전이다(독립 검수 반영, 재확인 전). 물음을 받으면 그래프로 볼 곳을 좁히고, 그래프가 가리킨 원문을 읽은 뒤 답한다.
 
 ## 시작
 
@@ -63,10 +63,11 @@ python3 hc_graph.py overview
 - `impact`에 나오는 출력 부분은 그 기능의 출력에 담기는 부분 전부다. 그 코드를 바꿀 때 실제로 바뀌는 부분은 출력 부분의 그리는 코드와 코드 가지를 읽어 정한다.
 - skill 본문(start-job, research)은 앱이 `skills/<이름>/SKILL.md`를 그대로 싣는 글이라 실행 기록이 없다. 그 출력 부분(SRV-03·SRV-04)은 스킬 파일 글로 적었다. 지키는지는 코드가 검사하지 않는다.
 - 플러그인이 따로 띄우는 스크립트 안으로는 따라가지 않는다. 그 자리에서 "경계에서 멈춤"을 보인다.
+- 함수에 붙인 속성을 부르는 호출(예: `windowsProcess.refresh()` → `windowsProcessReader.list`)은 추출기가 잇지 못한다. 그래서 `refreshWindowsProcesses`에서 나가는 연결이 없다. 지금은 processBirth·processOf 길로 같은 기능에 닿아 impact 결과는 같다.
 - 값을 읽기만 하는 참조(상수 읽기 등)는 잇지 않았다. 상수를 바꿨을 때의 영향은 `find`나 원문 검색으로 찾는다.
 - 유저 활동은 0.9.5 때 Claude Code로 실제로 써 보고 썼고, 0.9.10·0.9.15·0.9.17·0.9.18·0.9.19·0.9.20·0.9.21에서는 다시 써 보지 않았다(뒤 판에서 바뀐 것은 해당 줄에 적었다). Codex와 OpenCode 쪽은 실제 앱 없이 훅·도구 서버·플러그인 훅 함수를 직접 돌린 출력과 코드로 썼다.
-- Antigravity 쪽(0.9.11~)도 실제 agy 없이 훅(`scripts/antigravity-hook.mjs`)과 도구 서버를 agy가 주는 꼴의 입력으로 직접 돌린 출력(R159~R232)과 코드로 썼다. 서브에이전트는 실측(agy 1.5.13의 `invoke_subagent` self·research)에서 본 입력 꼴만 따랐다. ACP 깨우기가 `started`를 돌려주는 경우는 실제 ACP 프로세스가 있어야 해서 run에 없다. 그 연결은 코드와 시험으로만 이었다. 터미널 깨우기의 `started`(R273~R275)는 가짜 agy 프로세스로 본 것이다. 0.9.21 Windows 등록(R347~R352)은 Windows 없이 부모 사슬 PowerShell 출력과 windows 플랫폼을 주입해 본 것이고, 실제 Windows 확인은 head-core 작업 세션의 2026-12-02-agy-윈도우-깨우기/실측-1차.md다.
-- Antigravity의 깨우기 신호(loopback `SendAgentMessage`)와 서브에이전트 판정(agy 대화 폴더의 부모 메시지)은 agy의 공개되지 않은 내부 통로·파일에 기댄다. agy가 꼴을 바꾸면 깨우기는 `queued`로, 서브에이전트는 사람 대화로 다뤄진다. 0.9.18 터미널 깨우기는 여기에 셋을 더 기댄다: agy가 모델 셸에만 넘기는 LS 주소·열쇠 환경 변수, agy 내부 잠금 파일(`~/.gemini/antigravity-cli/presence/<ID>.lock`)을 그 pid가 열어 두었는지(Linux `/proc/<pid>/fd`, Mac `lsof`, Windows 내장 Restart Manager — Mac 미확인), 도구 전 훅의 `auto_approve`. 깨우기 열쇠 기록과 잠금 파일 자리는 홈 아래 고정이라 agy를 다른 데이터 폴더로 띄우면 늘 `queued`다. 도구 전 훅이 뜨지 못하거나 10초를 넘기면 agy가 그 셸 명령을 거절한다(0.9.21부터 훅 명령은 상대 경로이고 셸 대체 `|| echo`가 없다). Windows 등록 명령은 agy의 샌드박스에서 부모 사슬과 매 턴 훅이 남긴 요청 표식으로 agy를 찾는다(시작 시각을 못 읽는 agy 고리는 pid만으로 센다).
+- Antigravity 쪽(0.9.11~)도 실제 agy 없이 훅(`scripts/antigravity-hook.mjs`)과 도구 서버를 agy가 주는 꼴의 입력으로 직접 돌린 출력(R159~R232)과 코드로 썼다. 서브에이전트는 실측(agy 1.5.13의 `invoke_subagent` self·research)에서 본 입력 꼴만 따랐다. ACP 깨우기가 `started`를 돌려주는 경우는 실제 ACP 프로세스가 있어야 해서 run에 없다. 그 연결은 코드와 시험으로만 이었다. 터미널 깨우기의 `started`(R273~R275)는 가짜 agy 프로세스로 본 것이다. 0.9.21 Windows 등록(R347~R352)은 Windows 없이 부모 사슬 PowerShell 출력과 windows 플랫폼을 주입해 본 것이고, R347~R351의 출력 줄은 주입 드라이버가 registerWake와 같은 조건으로 만든 것이다. 실제 Windows 확인은 head-core 작업 세션의 2026-12-02-agy-윈도우-깨우기/실측-1차.md다: 샌드박스 안 등록과 왕복은 0e31f4c(부모 사슬 pid만 대조)로 했고, 963961f의 시작 시각 대조는 샌드박스 밖 Windows 실행과 시험으로만 확인했다.
+- Antigravity의 깨우기 신호(loopback `SendAgentMessage`)와 서브에이전트 판정(agy 대화 폴더의 부모 메시지)은 agy의 공개되지 않은 내부 통로·파일에 기댄다. agy가 꼴을 바꾸면 깨우기는 `queued`로, 서브에이전트는 사람 대화로 다뤄진다. 0.9.18 터미널 깨우기는 여기에 셋을 더 기댄다: agy가 모델 셸에만 넘기는 LS 주소·열쇠 환경 변수, agy 내부 잠금 파일(`~/.gemini/antigravity-cli/presence/<ID>.lock`)을 그 pid가 열어 두었는지(Linux `/proc/<pid>/fd`, Mac `lsof`, Windows 내장 Restart Manager — Mac 미확인), 도구 전 훅의 `auto_approve`. 깨우기 열쇠 기록과 잠금 파일 자리는 홈 아래 고정이라 agy를 다른 데이터 폴더로 띄우면 늘 `queued`다. 도구 전 훅이 뜨지 못하거나 10초를 넘기면 agy가 그 셸 명령을 거절한다(1.5.15·1.5.24 Linux 측정. 0.9.21부터 훅 명령은 상대 경로이고 셸 대체 `|| echo`가 없다. agy 1.5.24는 훅을 플러그인 폴더에서 돌리고(Linux·Windows), Windows에서는 셸 없이 돈다. 1.5.13 Linux는 sh -c로 띄웠다). Windows 등록 명령은 agy의 샌드박스에서 부모 사슬과 매 턴 훅이 남긴 요청 표식으로 agy를 찾는다(시작 시각을 못 읽는 agy 고리는 pid만으로 센다).
 - Antigravity 등록 파일(`${PLUGIN_DATA}/conversations/<ID>.json`, 칸 `cwd`·`checkpoint`·`parent`)은 그래프에 데이터 칸이 없다. 읽기·쓰기가 공용 도우미(readLoose·atomicJSON)만 거쳐 「.head/ 상태·기록·색인 파일」로 보인다. 위 공용 도우미 줄과 같은 한계다.
 - 전역 `fetch`는 추출기가 접근 사실로 잡지 않는다. Antigravity language server로 가는 외부 연결 둘(ACP·터미널 신호)은 빌드가 손으로 이었다(build_graph.py MANUAL_OUTSIDE).
 - 깨우기 열쇠 기록을 '없을 때만 만들기'(`openSync` 'wx')는 빌드의 API 표에서 읽기로 분류된다(claimAsk의 read 연결). 같은 함수의 write 연결(mkdirSync·writeSync)이 따로 있다.

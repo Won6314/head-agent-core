@@ -553,7 +553,7 @@ agent는 찾을 것이 정해진 조사면 작업 기록 → 프로젝트 조사
 ## ERR-04 훅 실패 한 줄
 
 - 출력 종류: 시작·입력 훅이 넣는 글
-- 상태: 훅 실행 중 오류. Antigravity 도구 전 훅(PreToolUse)은 실패해도 이 줄을 내지 않는다. 입력 오류(R271)에는 허락(allow)이 나간다. agy는 훅 명령을 셸 없이 돌리므로(0.9.21부터 셸 대체 `|| echo` 없음, R353) 진입 스크립트가 뜨지 못하거나(R272, 종료 1·출력 없음) 10초를 넘기면 agy가 그 셸 명령을 거절한다(`pol.hook-failure-says`, `pol.agy-wake-register-approve`)
+- 상태: 훅 실행 중 오류. Antigravity 도구 전 훅(PreToolUse)은 실패해도 이 줄을 내지 않는다. 입력 오류(R271)에는 허락(allow)이 나간다. 0.9.21부터 훅 명령은 상대 경로이고 셸 대체 `|| echo`가 없다(R353. agy 1.5.24는 훅을 플러그인 폴더에서 돌리고(Linux·Windows), Windows에서는 셸 없이 돈다). 진입 스크립트가 뜨지 못하거나(R272, 종료 1·출력 없음) 10초를 넘기면 agy가 그 셸 명령을 거절한다(1.5.15·1.5.24 Linux 측정)(`pol.hook-failure-says`, `pol.agy-wake-register-approve`)
 - 원문: R64(.head/config.json이 깨짐), R163(Antigravity 시작 파일의 없는 작업 세션), R231(Antigravity 편지함 폴더를 읽을 수 없음)
 - 내는 기능: `hook:claude:SessionStart:core`, `hook:claude:SessionStart:session`, `hook:claude:SessionStart:context`, `hook:claude:SessionStart:recent`, `hook:claude:SessionStart:recovery`, `hook:claude:SubagentStart`, `hook:codex:SessionStart:core`, `hook:codex:SessionStart:session`, `hook:codex:SessionStart:context`, `hook:codex:SessionStart:instructions`, `hook:codex:SessionStart:recovery`, `hook:codex:UserPromptSubmit:inbox`, `hook:codex:SubagentStart:subagent`, `hook:antigravity:SessionStart`, `hook:antigravity:PreInvocation`
 - 그리는 코드: `code:hosts/claude/hook.mjs`, `code:hosts/codex/hook.mjs`, `code:hosts/antigravity/hook.mjs#runHook`
@@ -681,7 +681,7 @@ agent는 이 지시대로 run_command로 명령을 글자 그대로 한 번 돌�
 
 - 출력 종류: CLI 출력(scripts/antigravity-wake-register.mjs, 모델이 터미널 agy 셸에서 run_command로 돌림)
 - 상태: 등록 지시(MSG-03)를 받은 모델이 명령을 돌림(0.9.18)
-- 원문: R260(등록됨), R262(주소를 넘기지 않음), R263(쓸 수 없는 주소), R264(agy 조상 없음), R265(기록 폴더에 쓸 수 없음). Windows(0.9.21, 부모 사슬 주입): R347·R348(등록됨), R349~R351(요청 표식 없음·같은 고리에 둘·사슬 조회 실패 — agy 프로세스를 찾지 못함)
+- 원문: R260(등록됨), R262(주소를 넘기지 않음), R263(쓸 수 없는 주소), R264(agy 조상 없음), R265(기록 폴더에 쓸 수 없음). Windows(0.9.21, 부모 사슬 주입): R347·R348(등록됨), R349~R351(요청 표식 없음·같은 고리에 둘·사슬 조회 실패 — agy 프로세스를 찾지 못함). 이 다섯의 출력 줄은 주입 드라이버가 registerWake와 같은 조건으로 만든 것이다(registerWake 자체, process.ppid 넘김, 주소·열쇠 환경 변수 검사는 돌지 않음)
 - 내는 기능: `cli:antigravity-wake-register`
 - 그리는 코드: `code:scripts/antigravity-wake-register.mjs#registerWake`
 
