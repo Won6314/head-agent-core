@@ -693,15 +693,16 @@ test('PreToolUse decides', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks.json'), 'utf8'));
   const entry = hooks['head-context-pretool'].PreToolUse[0];
   assert.equal(entry.matcher, 'run_command');
-  assert.equal(entry.hooks[0].command, `node "\${PLUGIN_ROOT}/scripts/antigravity-pretool.mjs" || echo '{"decision":"allow"}'`);
-  // agy denies the tool call when this hook fails (measured on 1.5.15), so a node that cannot
-  // start still answers allow through the shell.
-  const missing = fs.mkdtempSync(path.join(os.tmpdir(), 'hc-pretool-missing-'));
-  const fell = spawnSync('sh', ['-c', entry.hooks[0].command], { input: '{}', env: { ...process.env, PLUGIN_ROOT: missing }, encoding: 'utf8' });
-  assert.equal(fell.status, 0);
-  assert.equal(fell.stdout, '{"decision":"allow"}\n');
+  // agy runs a hook command without a shell, in the plugin's folder, and does not expand
+  // ${PLUGIN_ROOT} there on Windows: the command is a relative path, run here the same way.
+  assert.equal(entry.hooks[0].command, 'node scripts/antigravity-pretool.mjs');
+  const [program, ...args] = entry.hooks[0].command.split(' ');
+  assert.equal(program, 'node');
+  const ran = spawnSync(process.execPath, args, { cwd: ROOT, input: '{}', env: { ...process.env, PLUGIN_ROOT: ROOT }, encoding: 'utf8' });
+  cleanResult(ran);
+  assert.equal(ran.stdout, '{"decision":"allow"}\n');
   for (const [key, event] of [['head-context-start', 'SessionStart'], ['head-context-invocation', 'PreInvocation']])
-    assert.deepEqual(hooks[key], { [event]: [{ type: 'command', command: 'node "${PLUGIN_ROOT}/scripts/antigravity-hook.mjs"', timeout: 20 }] });
+    assert.deepEqual(hooks[key], { [event]: [{ type: 'command', command: 'node scripts/antigravity-hook.mjs', timeout: 20 }] });
 });
 test('Terminal wake', async () => {
   clearKeys();

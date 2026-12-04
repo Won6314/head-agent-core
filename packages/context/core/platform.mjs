@@ -89,6 +89,76 @@ const windowsProcess = windowsProcessReader();
 export const refreshWindowsProcesses = () => !isWindows || windowsProcess.refresh();
 export const processOf = (pid) => (isLinux ? linuxProcess(pid) : isWindows ? windowsProcess(pid) : psProcess(pid));
 
+// A Windows process and its ancestors, nearest first, at most `limit` pids, from one PowerShell
+// call. agy runs the model's commands in a sandbox where CIM is refused and agy's own name and
+// start time cannot be read, but a parent pid can: OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)
+// and NtQueryInformationProcess(ProcessBasicInformation). The walk stops at a pid it cannot open.
+// [] when the call fails. The pid goes in through the environment, never into the script text.
+// https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess
+const WINDOWS_ANCESTORS = String.raw`$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class HeadContextAncestors {
+  [StructLayout(LayoutKind.Sequential)]
+  struct PROCESS_BASIC_INFORMATION { public IntPtr ExitStatus; public IntPtr PebBaseAddress; public IntPtr AffinityMask; public IntPtr BasePriority; public IntPtr UniqueProcessId; public IntPtr InheritedFromUniqueProcessId; }
+  [DllImport("ntdll.dll")]
+  static extern int NtQueryInformationProcess(IntPtr process, int infoClass, ref PROCESS_BASIC_INFORMATION info, int size, out int returned);
+  [DllImport("kernel32.dll")]
+  static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+  [DllImport("kernel32.dll")]
+  static extern bool CloseHandle(IntPtr handle);
+  public static long Parent(int pid) {
+    IntPtr h = OpenProcess(0x1000, false, pid);
+    if (h == IntPtr.Zero) return -1;
+    try {
+      PROCESS_BASIC_INFORMATION info = new PROCESS_BASIC_INFORMATION();
+      int returned;
+      if (NtQueryInformationProcess(h, 0, ref info, Marshal.SizeOf(info), out returned) != 0) return -1;
+      return info.InheritedFromUniqueProcessId.ToInt64();
+    } finally {
+      CloseHandle(h);
+    }
+  }
+}
+'@
+$x = [long]$env:HEAD_CONTEXT_PID
+$limit = [int]$env:HEAD_CONTEXT_LIMIT
+for ($i = 0; $i -lt $limit -and $x -gt 0; $i++) {
+  $x
+  $x = [HeadContextAncestors]::Parent([int]$x)
+}
+`;
+export function windowsAncestors(pid, { limit = 8, run = execFileSync } = {}) {
+  try {
+    const out = run(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        Buffer.from(WINDOWS_ANCESTORS, 'utf16le').toString('base64'),
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 15000,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, HEAD_CONTEXT_PID: String(pid), HEAD_CONTEXT_LIMIT: String(limit) },
+      },
+    );
+    const pids = [];
+    for (const line of String(out).split(/\r?\n/)) {
+      const value = Number(line.trim());
+      if (!line.trim() || !Number.isInteger(value) || value <= 0 || pids.includes(value)) break;
+      pids.push(value);
+    }
+    return pids.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
 // A process's start time (clock ticks since boot), Linux only: elsewhere null.
 export function processStart(pid) {
   if (!isLinux) return null;

@@ -10,8 +10,23 @@ import { safeRoot, registerCommand } from '../hosts/antigravity/wake-command.mjs
 import { decide } from '../hosts/antigravity/pretool.mjs';
 import { agyOwner, antigravityAlive } from '../hosts/antigravity/process.mjs';
 import { wake } from '../hosts/antigravity/wake.mjs';
-import { keyDir, keyFile, lockFile, pruneKeys, writeKey, windowsHoldsLock } from '../hosts/antigravity/wake-key.mjs';
-import { WINDOWS_PROCESS_QUERY, parseWindowsProcesses, windowsProcessReader } from '../core/platform.mjs';
+import {
+  keyDir,
+  keyFile,
+  lockFile,
+  pruneKeys,
+  writeKey,
+  readKey,
+  claimAsk,
+  askedOwner,
+  windowsHoldsLock,
+} from '../hosts/antigravity/wake-key.mjs';
+import {
+  WINDOWS_PROCESS_QUERY,
+  parseWindowsProcesses,
+  windowsProcessReader,
+  windowsAncestors,
+} from '../core/platform.mjs';
 
 // Windows behaviour of the terminal agy wake, checked on any OS through the injected platform
 // flag and process runners.
@@ -382,5 +397,74 @@ test('pruneKeys reads the listing anew once and keeps the key of a reused pid', 
   let refreshed = 0;
   pruneKeys({ refresh: () => ++refreshed });
   assert.equal(refreshed, 0);
+  fs.rmSync(keyDir(), { recursive: true, force: true });
+});
+
+test('Windows ancestors: one PowerShell call, pid through the environment, nearest first', () => {
+  const calls = [];
+  const runner = (answer) => (file, args, options) => {
+    calls.push({ file, args, options });
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  assert.deepEqual(windowsAncestors(29568, { run: runner('29568\r\n28940\r\n') }), [29568, 28940]);
+  const [{ file, args, options }] = calls;
+  assert.equal(file, 'powershell.exe');
+  assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+  const script = Buffer.from(args[3], 'base64').toString('utf16le');
+  assert.match(script, /OpenProcess\(0x1000, false, pid\)/);
+  assert.match(script, /NtQueryInformationProcess\(h, 0, /);
+  assert.ok(!script.includes('29568') && !/Get-CimInstance|Get-Process/.test(script));
+  assert.equal(options.env.HEAD_CONTEXT_PID, '29568');
+  assert.equal(options.env.HEAD_CONTEXT_LIMIT, '8');
+  assert.equal(options.windowsHide, true);
+  assert.ok(options.timeout > 0);
+  // A walk that cannot go on stops at the first line that is not a new positive pid.
+  assert.deepEqual(windowsAncestors(5, { run: runner('5\n4\n5\n3\n') }), [5, 4]);
+  assert.deepEqual(windowsAncestors(5, { run: runner('5\nboom\n3\n') }), [5]);
+  assert.deepEqual(windowsAncestors(5, { run: runner('5\n-1\n') }), [5]);
+  assert.deepEqual(windowsAncestors(9, { limit: 2, run: runner('9\n8\n7\n') }), [9, 8]);
+  assert.equal(calls.at(-1).options.env.HEAD_CONTEXT_LIMIT, '2');
+  assert.deepEqual(windowsAncestors(5, { run: runner('') }), []);
+  assert.deepEqual(windowsAncestors(5, { run: runner(new Error('Add-Type is blocked')) }), []);
+});
+
+test('askedOwner: the nearest ancestor with its own request marker is agy', () => {
+  fs.rmSync(keyDir(), { recursive: true, force: true });
+  assert.deepEqual(askedOwner([29568, 28940]), {}, 'no wake folder');
+  const agy = { pid: 28940, start: '639000000000000000' };
+  assert.equal(claimAsk(agy), true);
+  const chain = [29568, 28940, 1200];
+  assert.deepEqual(askedOwner(chain), agy);
+  // The marker becomes the key: same file, asked_at kept, address and token added.
+  writeKey(askedOwner(chain), { address: 'localhost:9669', token: 'T' });
+  assert.deepEqual(fs.readdirSync(keyDir()), [path.basename(keyFile(agy))]);
+  const key = readKey(agy);
+  assert.ok(key.asked_at && key.address === 'localhost:9669' && key.token === 'T');
+  assert.deepEqual(askedOwner(chain), agy, 'a registered key still names its agy');
+  // A nearer ancestor with a marker of its own wins.
+  const nearer = { pid: 29568, start: '639000000000000001' };
+  fs.writeFileSync(keyFile(nearer), JSON.stringify(nearer));
+  assert.deepEqual(askedOwner(chain), nearer);
+  fs.rmSync(keyFile(nearer));
+  // Two markers of the nearest marked pid: not registered, even with a marked pid further up.
+  fs.writeFileSync(keyFile({ pid: 29568, start: 'A' }), JSON.stringify({ pid: 29568, start: 'A' }));
+  fs.writeFileSync(keyFile({ pid: 29568, start: 'B' }), JSON.stringify({ pid: 29568, start: 'B' }));
+  assert.deepEqual(askedOwner(chain), {});
+  fs.rmSync(keyFile({ pid: 29568, start: 'A' }));
+  fs.rmSync(keyFile({ pid: 29568, start: 'B' }));
+  // Files that are not a marker of that pid do not count: another pid inside, a name that is
+  // not its start's, broken JSON, no start, a temporary file, a pid that only shares a prefix.
+  const name = (pid, tail) => path.join(keyDir(), `${pid}-${tail}`);
+  fs.writeFileSync(name(29568, '0000000000000000.json'), JSON.stringify({ pid: 29568, start: 'X' }));
+  fs.writeFileSync(keyFile({ pid: 29568, start: 'Y' }), JSON.stringify({ pid: 4, start: 'Y' }));
+  fs.writeFileSync(keyFile({ pid: 29568, start: 'Z' }), '{"pid":');
+  fs.writeFileSync(keyFile({ pid: 29568, start: '' }), JSON.stringify({ pid: 29568 }));
+  fs.writeFileSync(`${keyFile({ pid: 29568, start: 'W' })}.1.x.tmp`, JSON.stringify({ pid: 29568, start: 'W' }));
+  fs.writeFileSync(keyFile({ pid: 295680, start: 'V' }), JSON.stringify({ pid: 295680, start: 'V' }));
+  assert.deepEqual(askedOwner(chain), agy);
+  // No marked pid in the chain, or no chain at all: not registered.
+  assert.deepEqual(askedOwner([29568, 1200]), {});
+  assert.deepEqual(askedOwner([]), {});
   fs.rmSync(keyDir(), { recursive: true, force: true });
 });

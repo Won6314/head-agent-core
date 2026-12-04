@@ -71,6 +71,32 @@ export function claimAsk(owner) {
   return true;
 }
 
+// The agy that asked for registration, found without reading any process's name or start time:
+// the nearest of `pids` (a process and its ancestors, nearest first) with a request marker of its
+// own (claimAsk: `<pid>-<start hash>.json` holding that pid and start). More than one marker for
+// that pid, or none for any pid: {}.
+export function askedOwner(pids) {
+  let names;
+  try {
+    names = fs.readdirSync(keyDir());
+  } catch {
+    return {};
+  }
+  for (const pid of pids) {
+    const marks = [];
+    for (const name of names) {
+      if (!name.startsWith(`${pid}-`) || !name.endsWith('.json')) continue;
+      try {
+        const value = JSON.parse(fs.readFileSync(path.join(keyDir(), name), 'utf8'));
+        if (value?.pid === pid && value.start && path.basename(keyFile(value)) === name)
+          marks.push({ pid, start: value.start });
+      } catch {}
+    }
+    if (marks.length) return marks.length === 1 ? marks[0] : {};
+  }
+  return {};
+}
+
 export function writeKey(owner, { address, token }) {
   let previous;
   try {

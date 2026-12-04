@@ -875,13 +875,14 @@ def register_under(f, what, env, shown_env):
 
 
 def pretool(what, stdin, root=APKG, via_manifest=False):
-    if via_manifest:  # 설치본 hooks.json의 PreToolUse 명령 글을 읽어 셸로 돌린다(진입 스크립트가 없으면 셸의 || echo가 allow를 낸다)
+    if via_manifest:  # 설치본 hooks.json의 PreToolUse 명령 글을 agy처럼 셸 없이 플러그인 폴더에서 돌린다(진입 스크립트가 없으면 훅이 실패한다)
         manifest = json.loads((APKG / "hooks.json").read_text())
         text = next(h["command"] for g in manifest.values() for hs in g.get("PreToolUse", []) for h in hs["hooks"])
-        cmd = ["sh", "-c", text]
+        cmd = text.split(" ")
     else:
         cmd = ["node", str(root / "scripts" / "antigravity-pretool.mjs")]
-    p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, env={**ENV, "PLUGIN_ROOT": str(root), "PLUGIN_DATA": str(APKG_DATA)}, cwd=PROJ)
+    p = subprocess.run(cmd, input=stdin, capture_output=True, text=True, env={**ENV, "PLUGIN_ROOT": str(root), "PLUGIN_DATA": str(APKG_DATA)},
+                       cwd=root if via_manifest else PROJ)
     record("hook", what, {"명령": "antigravity-pretool.mjs", "입력": {"hookEventName": "PreToolUse", "stdin": scrub(stdin)},
                           **({"명령 글": "설치본 hooks.json PreToolUse command(읽어서 그대로)"} if via_manifest else {}), **({"PLUGIN_ROOT": scrub(str(root))} if root != APKG else {})},
            scrub(p.stdout), scrub(p.stderr), p.returncode)
@@ -929,7 +930,7 @@ KEY_DIR.chmod(0o500)
 register_under(T1, "깨우기 등록 명령 (기록 폴더에 쓸 수 없음)", {"ANTIGRAVITY_LS_ADDRESS": f"localhost:{T1.port}", "ANTIGRAVITY_CSRF_TOKEN": FAKE_TOKEN}, SHOWN)
 KEY_DIR.chmod(0o700)
 measure("실패 뒤 깨우기 열쇠 기록", {"프로세스": "T1"}, key_state(T1))
-# A37: 도구 전 훅(PreToolUse) — 등록 명령에만 auto_approve, 나머지·오류는 allow, 진입 스크립트가 없으면 셸이 allow
+# A37: 도구 전 훅(PreToolUse) — 등록 명령에만 auto_approve, 나머지·오류는 allow, 진입 스크립트가 없으면 훅이 실패
 STATE["label"] = "0.9.18 Antigravity 도구 전 훅(PreToolUse)"
 pretool("Antigravity PreToolUse (등록 명령과 글자까지 같은 run_command)", json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": REG_CMD}}}))
 pretool("Antigravity PreToolUse (다른 셸 명령)", json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}))
