@@ -1,6 +1,6 @@
-# head-context 0.9.20 제품 그래프 — LLM용 조회 안내
+# head-context 0.9.21 제품 그래프 — LLM용 조회 안내
 
-이 그래프는 head-context 플러그인(head-agent-core commit `399d056`, `packages/context`)을 노드와 연결로 기록한 인덱스다. 새 애드온 `packages/method`(head-method)는 들어 있지 않다. 이 판은 아직 독립 검수를 하지 않았다. 물음을 받으면 그래프로 볼 곳을 좁히고, 그래프가 가리킨 원문을 읽은 뒤 답한다.
+이 그래프는 head-context 플러그인(head-agent-core commit `963961f`, `packages/context`)을 노드와 연결로 기록한 인덱스다. 새 애드온 `packages/method`(head-method)는 들어 있지 않다. 이 판은 아직 독립 검수를 하지 않았다(독립 검수 전). 물음을 받으면 그래프로 볼 곳을 좁히고, 그래프가 가리킨 원문을 읽은 뒤 답한다.
 
 ## 시작
 
@@ -48,7 +48,7 @@ python3 hc_graph.py overview
 ## 답하는 법
 
 1. 그래프로 관련 노드와 파일·줄을 찾는다.
-2. 그 원문을 읽는다. 코드는 `git -C <head-agent-core> show 399d056:packages/context/<파일>`로 읽는다. 작업 트리가 다른 판이면 줄 번호가 어긋난다.
+2. 그 원문을 읽는다. 코드는 `git -C <head-agent-core> show 963961f:packages/context/<파일>`로 읽는다. 작업 트리가 다른 판이면 줄 번호가 어긋난다.
 3. 원문을 읽은 뒤에 답한다. 그래프는 찾아가는 지도이고, 지금 동작을 정하는 것은 원문이다.
 4. 그래프에서 아무것도 나오지 않아도 그것이 없다는 뜻은 아니다. 원문을 직접 찾는다.
 
@@ -64,12 +64,12 @@ python3 hc_graph.py overview
 - skill 본문(start-job, research)은 앱이 `skills/<이름>/SKILL.md`를 그대로 싣는 글이라 실행 기록이 없다. 그 출력 부분(SRV-03·SRV-04)은 스킬 파일 글로 적었다. 지키는지는 코드가 검사하지 않는다.
 - 플러그인이 따로 띄우는 스크립트 안으로는 따라가지 않는다. 그 자리에서 "경계에서 멈춤"을 보인다.
 - 값을 읽기만 하는 참조(상수 읽기 등)는 잇지 않았다. 상수를 바꿨을 때의 영향은 `find`나 원문 검색으로 찾는다.
-- 유저 활동은 0.9.5 때 Claude Code로 실제로 써 보고 썼고, 0.9.10·0.9.15·0.9.17·0.9.18·0.9.19·0.9.20에서는 다시 써 보지 않았다(뒤 판에서 바뀐 것은 해당 줄에 적었다). Codex와 OpenCode 쪽은 실제 앱 없이 훅·도구 서버·플러그인 훅 함수를 직접 돌린 출력과 코드로 썼다.
-- Antigravity 쪽(0.9.11~)도 실제 agy 없이 훅(`scripts/antigravity-hook.mjs`)과 도구 서버를 agy가 주는 꼴의 입력으로 직접 돌린 출력(R159~R232)과 코드로 썼다. 서브에이전트는 실측(agy 1.5.13의 `invoke_subagent` self·research)에서 본 입력 꼴만 따랐다. ACP 깨우기가 `started`를 돌려주는 경우는 실제 ACP 프로세스가 있어야 해서 run에 없다. 그 연결은 코드와 시험으로만 이었다. 터미널 깨우기의 `started`(R273~R275)는 가짜 agy 프로세스로 본 것이다.
-- Antigravity의 깨우기 신호(loopback `SendAgentMessage`)와 서브에이전트 판정(agy 대화 폴더의 부모 메시지)은 agy의 공개되지 않은 내부 통로·파일에 기댄다. agy가 꼴을 바꾸면 깨우기는 `queued`로, 서브에이전트는 사람 대화로 다뤄진다. 0.9.18 터미널 깨우기는 여기에 셋을 더 기댄다: agy가 모델 셸에만 넘기는 LS 주소·열쇠 환경 변수, agy 내부 잠금 파일(`~/.gemini/antigravity-cli/presence/<ID>.lock`)을 그 pid가 열어 두었는지(Linux `/proc/<pid>/fd`, Mac `lsof` — Mac 미확인), 도구 전 훅의 `auto_approve`. 깨우기 열쇠 기록과 잠금 파일 자리는 홈 아래 고정이라 agy를 다른 데이터 폴더로 띄우면 늘 `queued`다. 도구 전 훅이 10초를 넘기면 agy가 그 셸 명령을 거절한다(셸 대체로도 못 막음).
+- 유저 활동은 0.9.5 때 Claude Code로 실제로 써 보고 썼고, 0.9.10·0.9.15·0.9.17·0.9.18·0.9.19·0.9.20·0.9.21에서는 다시 써 보지 않았다(뒤 판에서 바뀐 것은 해당 줄에 적었다). Codex와 OpenCode 쪽은 실제 앱 없이 훅·도구 서버·플러그인 훅 함수를 직접 돌린 출력과 코드로 썼다.
+- Antigravity 쪽(0.9.11~)도 실제 agy 없이 훅(`scripts/antigravity-hook.mjs`)과 도구 서버를 agy가 주는 꼴의 입력으로 직접 돌린 출력(R159~R232)과 코드로 썼다. 서브에이전트는 실측(agy 1.5.13의 `invoke_subagent` self·research)에서 본 입력 꼴만 따랐다. ACP 깨우기가 `started`를 돌려주는 경우는 실제 ACP 프로세스가 있어야 해서 run에 없다. 그 연결은 코드와 시험으로만 이었다. 터미널 깨우기의 `started`(R273~R275)는 가짜 agy 프로세스로 본 것이다. 0.9.21 Windows 등록(R347~R352)은 Windows 없이 부모 사슬 PowerShell 출력과 windows 플랫폼을 주입해 본 것이고, 실제 Windows 확인은 head-core 작업 세션의 2026-12-02-agy-윈도우-깨우기/실측-1차.md다.
+- Antigravity의 깨우기 신호(loopback `SendAgentMessage`)와 서브에이전트 판정(agy 대화 폴더의 부모 메시지)은 agy의 공개되지 않은 내부 통로·파일에 기댄다. agy가 꼴을 바꾸면 깨우기는 `queued`로, 서브에이전트는 사람 대화로 다뤄진다. 0.9.18 터미널 깨우기는 여기에 셋을 더 기댄다: agy가 모델 셸에만 넘기는 LS 주소·열쇠 환경 변수, agy 내부 잠금 파일(`~/.gemini/antigravity-cli/presence/<ID>.lock`)을 그 pid가 열어 두었는지(Linux `/proc/<pid>/fd`, Mac `lsof`, Windows 내장 Restart Manager — Mac 미확인), 도구 전 훅의 `auto_approve`. 깨우기 열쇠 기록과 잠금 파일 자리는 홈 아래 고정이라 agy를 다른 데이터 폴더로 띄우면 늘 `queued`다. 도구 전 훅이 뜨지 못하거나 10초를 넘기면 agy가 그 셸 명령을 거절한다(0.9.21부터 훅 명령은 상대 경로이고 셸 대체 `|| echo`가 없다). Windows 등록 명령은 agy의 샌드박스에서 부모 사슬과 매 턴 훅이 남긴 요청 표식으로 agy를 찾는다(시작 시각을 못 읽는 agy 고리는 pid만으로 센다).
 - Antigravity 등록 파일(`${PLUGIN_DATA}/conversations/<ID>.json`, 칸 `cwd`·`checkpoint`·`parent`)은 그래프에 데이터 칸이 없다. 읽기·쓰기가 공용 도우미(readLoose·atomicJSON)만 거쳐 「.head/ 상태·기록·색인 파일」로 보인다. 위 공용 도우미 줄과 같은 한계다.
 - 전역 `fetch`는 추출기가 접근 사실로 잡지 않는다. Antigravity language server로 가는 외부 연결 둘(ACP·터미널 신호)은 빌드가 손으로 이었다(build_graph.py MANUAL_OUTSIDE).
 - 깨우기 열쇠 기록을 '없을 때만 만들기'(`openSync` 'wx')는 빌드의 API 표에서 읽기로 분류된다(claimAsk의 read 연결). 같은 함수의 write 연결(mkdirSync·writeSync)이 따로 있다.
-- `실행 R번호`는 0.9.20 실행 기록 번호다. R112까지는 0.9.5와 같은 차례의 실행이다. R113~R139는 0.9.6~0.9.10에서 바뀐 동작, R140~R158은 0.9.10 독립 검수가 짚은 출력, R159~R232는 Antigravity(0.9.11~0.9.15, 서브에이전트 포함)를 보려고 더한 실행이다(R221~R232는 독립 검수가 짚은 출력: 등록 안 된 대화의 도구 10개, 편지함 폴더를 읽을 수 없는 Antigravity·Codex). R233~R255는 0.9.16·0.9.17 변경(컴팩트 뒤 먼저 할 것, Claude 프로그램 실행의 연결 안 됨 안내 없음, 짧은 말의 said, 작업 세션 머리 자르기)을 보려고 더한 실행이다. R246은 출력이 아니라 presence를 읽은 측정값이다. R256~R299는 0.9.18 터미널 깨우기를 이름이 agy인 가짜 node 프로세스로 본 실행이다(실제 agy가 아니다. 실제 터미널 agy는 0.9.18 실제 확인 1~8). R300~R314는 0.9.19 첫 실행의 방법론 애드온 단계(세 앱의 setup `method_on`, 단계를 끝낸 뒤의 시작 훅, JSON 객체가 아닌 설정 파일, `never_ask step=method`)를 보려고 더한 실행이다(R300·R302·R305·R310·R312·R314는 설정 파일과 `.head/config.json`을 읽은 측정값). R315~R346은 0.9.20 「이 대화가 남긴 기록」 지도(연결 안 된 대화의 압축 R346 포함, 두 Claude 대화의 번갈아 저장과 옛 기록, Claude 압축·/clear·사슬, Codex 압축, Antigravity 압축과 터미널 /clear 이어받기)를 보려고 더한 실행이다(R344는 이름이 agy인 대역 node 프로세스 아래에서 돈다). R192는 세 도구 서버의 serverInfo 판이 plugin.json 판과 같은지 기록한다.
+- `실행 R번호`는 0.9.21 실행 기록 번호다. R112까지는 0.9.5와 같은 차례의 실행이다. R113~R139는 0.9.6~0.9.10에서 바뀐 동작, R140~R158은 0.9.10 독립 검수가 짚은 출력, R159~R232는 Antigravity(0.9.11~0.9.15, 서브에이전트 포함)를 보려고 더한 실행이다(R221~R232는 독립 검수가 짚은 출력: 등록 안 된 대화의 도구 10개, 편지함 폴더를 읽을 수 없는 Antigravity·Codex). R233~R255는 0.9.16·0.9.17 변경(컴팩트 뒤 먼저 할 것, Claude 프로그램 실행의 연결 안 됨 안내 없음, 짧은 말의 said, 작업 세션 머리 자르기)을 보려고 더한 실행이다. R246은 출력이 아니라 presence를 읽은 측정값이다. R256~R299는 0.9.18 터미널 깨우기를 이름이 agy인 가짜 node 프로세스로 본 실행이다(실제 agy가 아니다. 실제 터미널 agy는 0.9.18 실제 확인 1~8). R300~R314는 0.9.19 첫 실행의 방법론 애드온 단계(세 앱의 setup `method_on`, 단계를 끝낸 뒤의 시작 훅, JSON 객체가 아닌 설정 파일, `never_ask step=method`)를 보려고 더한 실행이다(R300·R302·R305·R310·R312·R314는 설정 파일과 `.head/config.json`을 읽은 측정값). R315~R346은 0.9.20 「이 대화가 남긴 기록」 지도(연결 안 된 대화의 압축 R346 포함, 두 Claude 대화의 번갈아 저장과 옛 기록, Claude 압축·/clear·사슬, Codex 압축, Antigravity 압축과 터미널 /clear 이어받기)를 보려고 더한 실행이다(R344는 이름이 agy인 대역 node 프로세스 아래에서 돈다). R347~R357은 0.9.21 변경을 보려고 더한 실행이다: Windows 등록(R347~R351, 등록 명령의 Windows 줄 askedOwner(windowsAncestors)를 PowerShell 출력 주입으로 — 표식 있는 agy, 셸 pid의 옛 표식 건너뜀, 표식 없음·둘·사슬 조회 실패), Windows 등록 명령 글과 도구 전 훅 판정(R352, windows 플랫폼 주입), 설치본 hooks.json 세 명령 글(R353, 측정값)과 그 글을 셸 없이 플러그인 폴더에서 그대로 돌린 훅(R354~R357). R192는 세 도구 서버의 serverInfo 판이 plugin.json 판과 같은지 기록한다.
 - 데이터(`data:…`) 연결은 파일 시스템 호출이 든 자리로 대상을 정한다. 한 파일 안에서 대상이 다르면 줄 단위로 나눴고(project.mjs), 호스트 대화 기록 끝을 읽는 도우미(readTail)는 부르는 쪽에 이었다. 여러 곳에 쓰는 공용 도우미(atomicText·atomicJSON·optionalRead·locked)는 나누지 않아, 설정 파일이나 CLAUDE.md에 쓰는 것도 `.head/` 데이터로 보인다.
-- `source --repo`는 준 폴더의 파일이 그래프를 만든 커밋의 파일과 다르면 그렇다고 알린다. 그때 줄 번호는 믿지 말고 `git show 399d056:…`로 읽는다.
+- `source --repo`는 준 폴더의 파일이 그래프를 만든 커밋의 파일과 다르면 그렇다고 알린다. 그때 줄 번호는 믿지 말고 `git show 963961f:…`로 읽는다.

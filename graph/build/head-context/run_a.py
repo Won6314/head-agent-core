@@ -1178,5 +1178,119 @@ STATE["label"] = "대화 기록 지도 — 연결 안 된 대화"
 hook("hook.mjs", ["recovery"], {"hook_event_name": "SessionStart", "session_id": "cccccccc-0000-4000-8000-000000000346", "cwd": str(PROJ), "source": "compact"},
      "Claude SessionStart(compact) · recovery (연결 안 된 대화)")
 
+# ---------------------------------------------------------------- 0.9.21 Windows 터미널 깨우기 등록과 상대 경로 훅
+# A47: Windows 등록 — 등록 명령의 Windows 줄 askedOwner(windowsAncestors(process.ppid))를 Linux에서 주입으로 돌린다.
+# windowsAncestors에는 PowerShell 대신 정해진 출력을 내는 run을 넣고(받은 인자는 적어 둔다), askedOwner는 따로 둔 HOME의
+# 깨우기 열쇠 폴더에 둔 요청 표식을 실제로 읽는다. 표식은 claimAsk 대신 keyFile 자리에 바로 쓴다(claimAsk의 정리가
+# 이 Linux에 없는 pid의 표식을 지우므로). 고른 주인에는 writeKey로 실제로 주소·열쇠를 쓴다.
+WIN_HOME = ROOT / "win-home"
+WIN_HOME.mkdir(parents=True, exist_ok=True)
+WIN_DRIVER = ROOT / "win-register.mjs"
+WIN_DRIVER.write_text(f"""import fs from 'node:fs';
+import {{ windowsAncestors }} from {json.dumps(str(APKG / 'core' / 'platform.mjs'))};
+import {{ askedOwner, keyDir, keyFile, writeKey, readKey }} from {json.dumps(str(APKG / 'hosts' / 'antigravity' / 'wake-key.mjs'))};
+import {{ safeRoot, registerCommand }} from {json.dumps(str(APKG / 'hosts' / 'antigravity' / 'wake-command.mjs'))};
+import {{ decide }} from {json.dumps(str(APKG / 'hosts' / 'antigravity' / 'pretool.mjs'))};
+const c = JSON.parse(fs.readFileSync(0, 'utf8'));
+if (c.op === 'command') {{
+  const win = {{ windows: true }};
+  const out = c.roots.map((root) => ({{ root, safeRoot: safeRoot(root, win), command: safeRoot(root, win) ? registerCommand(root, win) : null }}));
+  const good = registerCommand(c.roots[0], win);
+  const ask = (root, line) => decide({{ toolCall: {{ name: 'run_command', args: {{ CommandLine: line }} }} }}, {{ PLUGIN_ROOT: root }}, win).decision;
+  out.push({{ decide: {{
+    '/ 로 적은 등록 명령': ask(c.roots[0], good),
+    '\\\\ 로 적은 같은 경로': ask(c.roots[0], good.replaceAll('/', '\\\\')),
+    '쓸 수 없는 폴더(%)의 등록 명령 꼴': ask(c.roots[2], 'node "' + c.roots[2].replaceAll('\\\\', '/') + '/scripts/antigravity-wake-register.mjs"'),
+  }} }});
+  process.stdout.write(JSON.stringify(out, null, 1));
+  process.exit(0);
+}}
+fs.rmSync(keyDir(), {{ recursive: true, force: true }});
+fs.mkdirSync(keyDir(), {{ recursive: true, mode: 0o700 }});
+for (const m of c.markers) fs.writeFileSync(keyFile(m), JSON.stringify({{ ...m, asked_at: '2026-12-04T00:00:00.000Z' }}));
+const seen = [];
+const run = (file, args, opts) => {{
+  const script = Buffer.from(args[args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
+  seen.push({{ file, args: args.slice(0, -1), pid: opts.env.HEAD_CONTEXT_PID, limit: opts.env.HEAD_CONTEXT_LIMIT,
+    pidInScript: script.includes(opts.env.HEAD_CONTEXT_PID) }});
+  if (c.fail) throw new Error('powershell.exe failed');
+  return c.out;
+}};
+const links = windowsAncestors(c.pid, {{ run }});
+const owner = askedOwner(links);
+let key = null;
+if (owner.pid && owner.start) {{
+  writeKey(owner, {{ address: 'localhost:9669', token: 'head-context-test-csrf' }});
+  const k = readKey(owner);
+  key = Object.keys(k).filter((n) => n !== 'token').concat(k.token ? ['token'] : []);
+}}
+const line = !owner.pid || !owner.start ? 'head-context: 깨우기 등록 안 됨 — agy 프로세스를 찾지 못했습니다.' : 'head-context: 깨우기 등록됨';
+process.stdout.write(JSON.stringify({{ powershell: seen, links, owner, '등록 명령이 낼 줄': line, '쓴 열쇠 기록 칸': key,
+  '남은 열쇠 폴더': fs.readdirSync(keyDir()).sort() }}, null, 1));
+""")
+
+
+def win(what, case, inp):
+    p = subprocess.run(["node", str(WIN_DRIVER)], input=json.dumps(case), capture_output=True, text=True, env={**ENV, "HOME": str(WIN_HOME)}, cwd=PROJ)
+    record("주입 실행", what, inp, scrub(p.stdout), scrub(p.stderr), p.returncode)
+
+
+STATE["label"] = "0.9.21 Windows 등록(주입) — 샌드박스 안 등록 명령의 부모 사슬과 요청 표식"
+SHELL_START, AGY_START, OLD_START = "639320081789692650", "639319975061278930", "638000000000000000"
+WIN_IN = "Windows 부모 사슬(PowerShell 대신 정해진 출력)"
+win("Windows 등록: 셸은 시작 시각을 읽고 agy는 열지 못함, agy 표식 하나",
+    {"pid": 6220, "out": f"6220 {SHELL_START}\r\n28940 -\r\n", "markers": [{"pid": 28940, "start": AGY_START}]},
+    {WIN_IN: ["6220 <셸 시작 시각>", "28940 -"], "요청 표식": ["28940 <agy 시작 시각>"]})
+win("Windows 등록: 셸 pid에 끝난 agy의 옛 표식(다른 시작 시각)이 남음",
+    {"pid": 6220, "out": f"6220 {SHELL_START}\r\n28940 -\r\n", "markers": [{"pid": 6220, "start": OLD_START}, {"pid": 28940, "start": AGY_START}]},
+    {WIN_IN: ["6220 <셸 시작 시각>", "28940 -"], "요청 표식": ["6220 <옛 시작 시각>", "28940 <agy 시작 시각>"]})
+win("Windows 등록: 사슬 어디에도 요청 표식 없음",
+    {"pid": 6220, "out": f"6220 {SHELL_START}\r\n28940 -\r\n", "markers": [{"pid": 31000, "start": AGY_START}]},
+    {WIN_IN: ["6220 <셸 시작 시각>", "28940 -"], "요청 표식": ["31000 <다른 agy 시작 시각>"]})
+win("Windows 등록: 시작 시각을 못 읽은 agy 고리에 표식이 둘",
+    {"pid": 6220, "out": f"6220 {SHELL_START}\r\n28940 -\r\n", "markers": [{"pid": 28940, "start": AGY_START}, {"pid": 28940, "start": OLD_START}]},
+    {WIN_IN: ["6220 <셸 시작 시각>", "28940 -"], "요청 표식": ["28940 <agy 시작 시각>", "28940 <옛 시작 시각>"]})
+win("Windows 등록: PowerShell 부모 사슬 조회 실패",
+    {"pid": 6220, "fail": True, "out": "", "markers": [{"pid": 28940, "start": AGY_START}]},
+    {WIN_IN: "실행 실패", "요청 표식": ["28940 <agy 시작 시각>"]})
+STATE["label"] = "0.9.21 Windows 등록 명령 글과 도구 전 훅 판정(주입: windows 플랫폼)"
+win("Windows 플러그인 폴더별 등록 명령 글과 PreToolUse 판정",
+    {"op": "command", "roots": ["C:\\Users\\u\\.gemini\\config\\plugins\\head-context", "\\\\server\\share\\head-context",
+                                "C:\\Users\\100%\\.gemini\\config\\plugins\\head-context", "C:\\Users\\a&b\\head-context"]},
+    {"플러그인 폴더": ["C:\\Users\\u\\.gemini\\config\\plugins\\head-context", "\\\\server\\share\\head-context",
+                    "C:\\Users\\100%\\.gemini\\config\\plugins\\head-context", "C:\\Users\\a&b\\head-context"]})
+
+# A48: 상대 경로 훅 — 설치본 hooks.json의 세 명령 글을 agy처럼 셸 없이 플러그인 폴더(cwd)에서 그대로 돌린다
+STATE["label"] = "0.9.21 상대 경로 훅(설치본 hooks.json 명령 글, 셸 없이 플러그인 폴더에서)"
+MANIFEST = json.loads((APKG / "hooks.json").read_text())
+HOOK_CMDS = {ev: h["command"] for g in MANIFEST.values() for ev, hs in g.items()
+             for h in (x for item in hs for x in (item.get("hooks") or [item]))}
+measure("설치본 hooks.json의 훅 명령 글", {"파일": "hooks.json"},
+        "\n".join(f"{ev}: {cmd} · ${{PLUGIN_ROOT}} {'있음' if '${PLUGIN_ROOT}' in cmd else '없음'} · || {'있음' if '||' in cmd else '없음'}"
+                  for ev, cmd in HOOK_CMDS.items()))
+
+
+def agy_manifest(event, stdin, what):
+    p = subprocess.run(HOOK_CMDS[event].split(" "), input=stdin, capture_output=True, text=True,
+                       env={**ENV, "PLUGIN_ROOT": str(APKG), "PLUGIN_DATA": str(APKG_DATA)}, cwd=APKG)
+    out = p.stdout
+    try:
+        j = json.loads(out.strip().splitlines()[-1]) if out.strip() else None
+        if j and "injectSteps" in j:
+            out = "\n\n".join(x["systemMessage"]["systemMessage"] for x in j["injectSteps"])
+    except Exception:
+        pass
+    record("hook", what, {"명령 글": f"설치본 hooks.json {event} command(읽어서 그대로, 셸 없이)", "실행 자리": "플러그인 폴더(cwd)",
+                          "입력": scrub(stdin)}, out, p.stderr, p.returncode)
+
+
+G40 = gid(40)
+agy_manifest("SessionStart", json.dumps(agy_in(G40, "SessionStart")), "Antigravity SessionStart (hooks.json 명령 글 그대로, 새 대화 G40)")
+agy_manifest("PreInvocation", json.dumps(agy_in(G40, "PreInvocation", lastUserInput="안녕")), "Antigravity PreInvocation (hooks.json 명령 글 그대로, G40)")
+agy_manifest("PreToolUse", json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": REG_CMD}}}),
+             "Antigravity PreToolUse (hooks.json 명령 글 그대로, 등록 명령)")
+agy_manifest("PreToolUse", json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}),
+             "Antigravity PreToolUse (hooks.json 명령 글 그대로, 다른 셸 명령)")
+
 OUT.write_text(json.dumps(runs, ensure_ascii=False, indent=1))
 print(len(runs), "runs")

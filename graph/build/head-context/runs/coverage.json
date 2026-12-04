@@ -1,8 +1,9 @@
 {
  "tool:todo": {
-  "실행된 정의": 57,
+  "실행된 정의": 58,
   "그래프 도달 범위": 101,
   "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader",
    "code:hosts/claude/mcp.mjs#serveClaude.live@15"
   ],
   "닿는다고 했는데 안 돎": [
@@ -57,9 +58,10 @@
   ]
  },
  "tool:list": {
-  "실행된 정의": 61,
+  "실행된 정의": 62,
   "그래프 도달 범위": 94,
   "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader",
    "code:hosts/claude/mcp.mjs#serveClaude.live@15"
   ],
   "닿는다고 했는데 안 돎": [
@@ -103,15 +105,19 @@
   ]
  },
  "hook:claude:SubagentStart": {
-  "실행된 정의": 5,
+  "실행된 정의": 6,
   "그래프 도달 범위": 4,
-  "범위 밖에서 실행됨": [],
+  "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader"
+  ],
   "닿는다고 했는데 안 돎": []
  },
  "hook:claude:SessionStart:session": {
-  "실행된 정의": 98,
+  "실행된 정의": 99,
   "그래프 도달 범위": 140,
-  "범위 밖에서 실행됨": [],
+  "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader"
+  ],
   "닿는다고 했는데 안 돎": [
    "code:core/graph.mjs#Graph.applyFileDiff",
    "code:core/graph.mjs#Graph.diffNodes",
@@ -157,9 +163,10 @@
   ]
  },
  "cli:map": {
-  "실행된 정의": 50,
+  "실행된 정의": 51,
   "그래프 도달 범위": 76,
   "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader",
    "code:core/sessions.mjs#sessions"
   ],
   "닿는다고 했는데 안 돎": [
@@ -193,9 +200,10 @@
   ]
  },
  "tool:save": {
-  "실행된 정의": 89,
+  "실행된 정의": 90,
   "그래프 도달 범위": 112,
   "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader",
    "code:hosts/claude/mcp.mjs#serveClaude.live@15"
   ],
   "닿는다고 했는데 안 돎": [
@@ -229,9 +237,10 @@
   ]
  },
  "tool:read": {
-  "실행된 정의": 72,
+  "실행된 정의": 73,
   "그래프 도달 범위": 141,
   "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader",
    "code:hosts/claude/mcp.mjs#serveClaude.live@15"
   ],
   "닿는다고 했는데 안 돎": [
@@ -311,9 +320,11 @@
   ]
  },
  "hook:claude:PreCompact": {
-  "실행된 정의": 5,
+  "실행된 정의": 6,
   "그래프 도달 범위": 8,
-  "범위 밖에서 실행됨": [],
+  "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader"
+  ],
   "닿는다고 했는데 안 돎": [
    "code:core/platform.mjs#runtimeNeed",
    "code:core/protocol.mjs#hookOutput",
@@ -322,9 +333,11 @@
   ]
  },
  "hook:claude:SessionStart:context": {
-  "실행된 정의": 76,
+  "실행된 정의": 77,
   "그래프 도달 범위": 123,
-  "범위 밖에서 실행됨": [],
+  "범위 밖에서 실행됨": [
+   "code:core/platform.mjs#windowsProcessReader"
+  ],
   "닿는다고 했는데 안 돎": [
    "code:core/graph.mjs#Graph.applyFileDiff",
    "code:core/graph.mjs#Graph.diffNodes",

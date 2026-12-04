@@ -499,7 +499,7 @@ agent는 찾을 것이 정해진 조사면 작업 기록 → 프로젝트 조사
 - 그리는 코드: `code:hosts/codex/mcp.mjs#sendTool.call`, `code:hosts/antigravity/mcp.mjs#serveAntigravity.call`
 
 ### 화면요소
-1. **JSON 한 줄** — `{"threadId":"<받는 곳>","delivery":"started|app-queued|queued|sent"}`. Antigravity 대상의 delivery는 `started`(살아 있는 ACP 대화나 깨우기 등록을 마친 터미널 대화 중 지금 화면의 대화를 바로 깨움, 일하는 중이면 다음 단계에서 받음, 처리 끝 확인은 아님, 0.9.18부터 터미널 포함)·`queued`(등록 안 된 터미널, 화면에서 떠난 대화, 데스크톱 앱, 깨우기 실패)다. ← `tool:send` ← `tool:send@antigravity` 문구: `{"threadId":"<받는 곳>","delivery":"<값>"}`
+1. **JSON 한 줄** — `{"threadId":"<받는 곳>","delivery":"started|app-queued|queued|sent"}`. Antigravity 대상의 delivery는 `started`(살아 있는 ACP 대화나 깨우기 등록을 마친 터미널 대화 중 지금 화면의 대화를 바로 깨움, 일하는 중이면 다음 단계에서 받음, 처리 끝 확인은 아님, 0.9.18부터 터미널 포함, 0.9.21부터 Windows 터미널 포함)·`queued`(등록 안 된 터미널, 화면에서 떠난 대화, 데스크톱 앱, 깨우기 실패)다. ← `tool:send` ← `tool:send@antigravity` 문구: `{"threadId":"<받는 곳>","delivery":"<값>"}`
 
 ## ERR-01 도구 오류
 
@@ -553,7 +553,7 @@ agent는 찾을 것이 정해진 조사면 작업 기록 → 프로젝트 조사
 ## ERR-04 훅 실패 한 줄
 
 - 출력 종류: 시작·입력 훅이 넣는 글
-- 상태: 훅 실행 중 오류. Antigravity 도구 전 훅(PreToolUse)은 실패해도 이 줄을 내지 않는다. 입력 오류(R271)와 진입 스크립트가 뜨지 못할 때(R272, 셸 대체)는 허락(allow)이 나가지만, 10초 시간 초과에는 agy가 그 셸 명령을 거절한다(`pol.hook-failure-says`, `pol.agy-wake-register-approve`)
+- 상태: 훅 실행 중 오류. Antigravity 도구 전 훅(PreToolUse)은 실패해도 이 줄을 내지 않는다. 입력 오류(R271)에는 허락(allow)이 나간다. agy는 훅 명령을 셸 없이 돌리므로(0.9.21부터 셸 대체 `|| echo` 없음, R353) 진입 스크립트가 뜨지 못하거나(R272, 종료 1·출력 없음) 10초를 넘기면 agy가 그 셸 명령을 거절한다(`pol.hook-failure-says`, `pol.agy-wake-register-approve`)
 - 원문: R64(.head/config.json이 깨짐), R163(Antigravity 시작 파일의 없는 작업 세션), R231(Antigravity 편지함 폴더를 읽을 수 없음)
 - 내는 기능: `hook:claude:SessionStart:core`, `hook:claude:SessionStart:session`, `hook:claude:SessionStart:context`, `hook:claude:SessionStart:recent`, `hook:claude:SessionStart:recovery`, `hook:claude:SubagentStart`, `hook:codex:SessionStart:core`, `hook:codex:SessionStart:session`, `hook:codex:SessionStart:context`, `hook:codex:SessionStart:instructions`, `hook:codex:SessionStart:recovery`, `hook:codex:UserPromptSubmit:inbox`, `hook:codex:SubagentStart:subagent`, `hook:antigravity:SessionStart`, `hook:antigravity:PreInvocation`
 - 그리는 코드: `code:hosts/claude/hook.mjs`, `code:hosts/codex/hook.mjs`, `code:hosts/antigravity/hook.mjs#runHook`
@@ -624,7 +624,7 @@ agent는 이 줄을 사람에게 전한다. 사람이 node를 바꾸고 대화�
 - 그리는 코드: `code:hooks/conversations.mjs#register`, `code:scripts/relay.mjs`
 
 ### 화면요소
-1. **보냄** — 호스트에 `isDelivered: true`(중계 출력 `{"delivered":true,"how":"started|app-queued|queued"}`, Antigravity는 started·queued, started는 ACP 대화와 등록된 터미널 대화 0.9.18). ← `hook:claude:session.send`
+1. **보냄** — 호스트에 `isDelivered: true`(중계 출력 `{"delivered":true,"how":"started|app-queued|queued"}`, Antigravity는 started·queued, started는 ACP 대화와 등록된 터미널 대화 0.9.18, Windows 터미널 0.9.21). ← `hook:claude:session.send`
 2. **못 보낸 이유** — `isDelivered: false`와 reason(예: `이 프로젝트에서 연 Codex 대화가 아닙니다: codex:<ID>`, `Codex로 보내는 중 플러그인 오류가 났습니다`). ← `hook:claude:session.send` Antigravity: `받는 Antigravity 대화를 찾을 수 없습니다: antigravity:<ID>`, `Antigravity로 보내지 못했습니다`, `Antigravity로 보내는 중 플러그인 오류가 났습니다`(코드). 문구: `받는 Antigravity 대화를 찾을 수 없습니다`
 
 ## MSG-03 깨우기 등록 지시
@@ -644,7 +644,7 @@ agent는 이 지시대로 run_command로 명령을 글자 그대로 한 번 돌�
 ### 화면요소
 1. **무엇을 위한 지시인지** — `head-context 깨우기 등록:` 머리와 아직 등록되지 않아 깨울 수 없다는 한 줄. ← `hook:antigravity:PreInvocation` 문구: `이 agy 프로세스는 아직 등록되지 않아, 다른 대화가 보낸 메시지로 이 대화를 깨울 수 없습니다`
 2. **실행 지시** — 답하기 전에 run_command로 글자 그대로 한 번, 인자·따옴표·경로를 고치지 말 것, 출력은 한 줄. ← `hook:antigravity:PreInvocation` 문구: `사용자 물음에 답하기 전에 run_command로 아래 명령을 글자 그대로 한 번만 실행하세요`
-3. **등록 명령 한 줄** — 인자 없는 `node "<플러그인 폴더>/scripts/antigravity-wake-register.mjs"`. 도구 전 훅이 이 글과 글자까지 같은 명령에만 자동 승인을 준다. ← `hook:antigravity:PreInvocation` → `cli:antigravity-wake-register` 문구: `scripts/antigravity-wake-register.mjs"`
+3. **등록 명령 한 줄** — 인자 없는 `node "<플러그인 폴더>/scripts/antigravity-wake-register.mjs"`. Windows는 `node "C:/…/scripts/antigravity-wake-register.mjs"`처럼 `/`로 적고, 드라이브 절대 경로가 아니거나 cmd·PowerShell이 풀어 쓰는 글자가 든 폴더면 지시를 넣지 않는다(0.9.21, R352). 도구 전 훅이 이 글과 글자까지 같은 명령에만 자동 승인을 준다. ← `hook:antigravity:PreInvocation` → `cli:antigravity-wake-register` 문구: `scripts/antigravity-wake-register.mjs"`
 4. **실패 때** — 못 돌렸거나 거절되면 다시 시도하지 말고 답한다. ← `hook:antigravity:PreInvocation` 문구: `실행하지 못했거나 거절되면 다시 시도하지 말고 사용자 물음에 답하세요`
 
 ## CMP-01 압축 요약 지시
@@ -681,10 +681,10 @@ agent는 이 지시대로 run_command로 명령을 글자 그대로 한 번 돌�
 
 - 출력 종류: CLI 출력(scripts/antigravity-wake-register.mjs, 모델이 터미널 agy 셸에서 run_command로 돌림)
 - 상태: 등록 지시(MSG-03)를 받은 모델이 명령을 돌림(0.9.18)
-- 원문: R260(등록됨), R262(주소를 넘기지 않음), R263(쓸 수 없는 주소), R264(agy 조상 없음), R265(기록 폴더에 쓸 수 없음)
+- 원문: R260(등록됨), R262(주소를 넘기지 않음), R263(쓸 수 없는 주소), R264(agy 조상 없음), R265(기록 폴더에 쓸 수 없음). Windows(0.9.21, 부모 사슬 주입): R347·R348(등록됨), R349~R351(요청 표식 없음·같은 고리에 둘·사슬 조회 실패 — agy 프로세스를 찾지 못함)
 - 내는 기능: `cli:antigravity-wake-register`
 - 그리는 코드: `code:scripts/antigravity-wake-register.mjs#registerWake`
 
 ### 화면요소
 1. **등록됨** — 성공 한 줄. 열쇠·주소를 내지 않는다(R261). ← `cli:antigravity-wake-register` 문구: `head-context: 깨우기 등록됨`
-2. **등록 안 됨과 이유** — `head-context: 깨우기 등록 안 됨 — <이유>` 한 줄. 이유는 `agy가 깨울 주소를 넘기지 않았습니다.` / `agy가 넘긴 주소를 쓸 수 없습니다.` / `agy 프로세스를 찾지 못했습니다.` / `기록을 쓰지 못했습니다(<오류 코드>).` 넷이다. ← `cli:antigravity-wake-register` 문구: `head-context: 깨우기 등록 안 됨 — <이유>`
+2. **등록 안 됨과 이유** — `head-context: 깨우기 등록 안 됨 — <이유>` 한 줄. 이유는 `agy가 깨울 주소를 넘기지 않았습니다.` / `agy가 넘긴 주소를 쓸 수 없습니다.` / `agy 프로세스를 찾지 못했습니다.`(Windows는 부모 사슬에 맞는 요청 표식이 없거나 둘 이상일 때도) / `기록을 쓰지 못했습니다(<오류 코드>).` 넷이다. ← `cli:antigravity-wake-register` 문구: `head-context: 깨우기 등록 안 됨 — <이유>`
