@@ -5,8 +5,10 @@ const AGY = /(?:^|[/\\])agy(?:\.exe|\.cmd|\.js|\.mjs)?$/;
 // Windows file names are case-insensitive (AGY.EXE, Agy.cmd).
 const AGY_WINDOWS = new RegExp(AGY.source, 'i');
 
-// agy 1.5.13 launches hooks through `sh -c node ...`. Never record the
-// short-lived shell or hook as the owner of the conversation.
+// A shell may stand between agy and a hook or the registration command: agy 1.5.13 (Linux)
+// launched hooks through `sh -c node ...`; on Windows 1.5.24 (measured) a hook runs without a
+// shell and the model's command runs under powershell. Never record a short-lived shell or hook
+// as the owner of the conversation.
 export function agyOwner(pid = process.ppid, inspect = processOf, birth = processBirth, { windows = isWindows } = {}) {
   const name = windows ? AGY_WINDOWS : AGY;
   const seen = new Set();

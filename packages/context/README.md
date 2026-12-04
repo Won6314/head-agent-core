@@ -1,4 +1,4 @@
-# head-context 0.9.20 — 작업 세션·작업 브랜치·저장
+# head-context 0.9.21 — 작업 세션·작업 브랜치·저장
 
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
@@ -152,7 +152,7 @@ Row = {conversation_id,host:'claude'|'codex',title,address,reachable,last_at,ent
 
 ## Antigravity CLI·ACP 포장 (0.9.18)
 
-Google Antigravity CLI 1.5.13의 `agy acp`가 기준이다. Claude·Codex와 같은 프로젝트 기록을 읽고 쓴다.
+Google Antigravity CLI 1.5.13의 `agy acp`로 만들었고, 0.9.21의 훅·터미널 깨우기는 1.5.24(Linux·Windows)에서 확인했다. Claude·Codex와 같은 프로젝트 기록을 읽고 쓴다.
 루트 `plugin.json`, `hooks.json`, `mcp_config.json`만 Antigravity가 읽고, 기존 `skills/`를 공유한다.
 HEAD_CORE는 rules가 아니라 시작 훅으로만 넣으며 프로젝트 초기설정 동의를 그대로 따른다.
 
@@ -169,7 +169,7 @@ agy plugin install https://github.com/Won6314/head-agent-core/tree/main/packages
 - `invoke_subagent`로 뜬 서브에이전트는 대화 안 작업으로 다룬다. 훅 입력 `artifactDirectoryPath`의 `.system_generated/messages/`에 다른 대화가 보낸 `Message from Parent Agent` 메시지가 있으면 서브에이전트다. 서브에이전트에는 시작과 새 CHECKPOINT 뒤에 Claude·Codex 하위 에이전트와 같은 읽기만 안내 하나만 넣는다. 코어 지침, 서버 안내문, 작업 맥락, 최근 원문, `/compact` 지시는 넣지 않고, 작업 세션에 붙이거나 시작 파일을 건드리지 않으며, presence를 쓰지 않는다. 편지함은 사람 대화와 같게 넣는다. 이 판정은 공개되지 않은 agy 내부 파일에 기대므로, 찾지 못하면 사람 대화로 다룬다.
 - 주소는 **`antigravity:<ACP sessionId>`**, 앱 표시는 **`antigravity`**다. Antigravity 보내기의 delivery는 `started`(살아 있는 ACP 대화나 깨우기 등록을 마친 터미널 대화를 바로 깨움), `queued`(다음 입력 때 받음)다. `started`는 깨우기 신호가 수락됐다는 뜻이지 메시지 처리가 끝났다는 확인은 아니다. 일하는 중이면 다음 단계에서 받는다. 등록 안 된 터미널 대화·화면에서 떠난 대화·데스크톱 앱·살아 있지 않은 대화·깨우기 실패는 `queued`다.
 - 먼저 inbox에 넣고, 그 대화를 쥔 살아 있는 agy 프로세스에만(ACP는 로그의 LS 포트로, 터미널은 깨우기 열쇠 기록으로) 깨우기 신호를 보낸다. 다른 프로세스로 대신 보내지 않고, 신호가 실패해도 inbox 저장은 성공으로 남는다(`queued`). 이 신호는 공개되지 않은 agy 내부 통로에 기댄다.
-- **터미널 깨우기 등록(0.9.18)**: 터미널에서 띄운 `agy`는 프로세스마다 무작위 CSRF 토큰을 요구하고, 그 값은 모델이 돌리는 셸 명령에만 주어진다. 그래서 사람 대화의 PreInvocation 훅은 그 agy 프로세스에 한 번, 답하기 전에 `node "<플러그인>/scripts/antigravity-wake-register.mjs"`를 돌리라고 넣는다(ACP·print 모드·`--remote-agent`·서브에이전트·`/compact` 턴 제외). 이 명령은 `~/.gemini/antigravity-cli/plugin_data/head-context/wake/<pid>-<시작 시각 해시>.json`(0600)에 LS 주소와 토큰을 남기고 한 줄만 낸다. 같은 판의 PreToolUse 훅(`run_command`만)은 이 명령과 글자까지 같은 호출에만 `auto_approve`, 그 밖에는 `allow`(기본 정책에 맡김)를 돌려준다. agy는 훅 명령을 셸 없이 플러그인 폴더에서 실행하고 Windows에서는 명령 글의 `${PLUGIN_ROOT}`를 풀지 않으므로, 세 훅 명령은 `node scripts/…` 상대 경로다. 이 훅이 실패하면(node·진입을 못 찾음·시간 초과) agy는 그 셸 명령을 거절한다(1.5.15 측정). 사용자 확인·차단 규칙, `--sandbox`, 관리자 정책이 있으면 허락 창이 뜰 수 있고, 거절하면 그 턴이 멈춘다. 같은 프로세스에는 다시 요청하지 않는다. 등록이 든 첫 턴은 몇 초 늦어질 수 있다. 보내기는 그 대화를 쥔 프로세스가 agy 내부 잠금 파일 `~/.gemini/antigravity-cli/presence/<ID>.lock`을 열어 둔 때(= 지금 화면의 대화)만 신호를 보낸다. Linux에서 확인했고 Mac은 확인하지 않았다. agy를 기본이 아닌 앱 데이터 폴더로 띄우면 터미널 깨우기는 `queued`가 된다. 이 길도 공개되지 않은 agy 내부 통로에 기댄다.
+- **터미널 깨우기 등록(0.9.18)**: 터미널에서 띄운 `agy`는 프로세스마다 무작위 CSRF 토큰을 요구하고, 그 값은 모델이 돌리는 셸 명령에만 주어진다. 그래서 사람 대화의 PreInvocation 훅은 그 agy 프로세스에 한 번, 답하기 전에 `node "<플러그인>/scripts/antigravity-wake-register.mjs"`를 돌리라고 넣는다(ACP·print 모드·`--remote-agent`·서브에이전트·`/compact` 턴 제외). 이 명령은 `~/.gemini/antigravity-cli/plugin_data/head-context/wake/<pid>-<시작 시각 해시>.json`(0600)에 LS 주소와 토큰을 남기고 한 줄만 낸다. 같은 판의 PreToolUse 훅(`run_command`만)은 이 명령과 글자까지 같은 호출에만 `auto_approve`, 그 밖에는 `allow`(기본 정책에 맡김)를 돌려준다. 세 훅 명령은 `node scripts/…` 상대 경로다(0.9.21). agy 1.5.24는 훅을 플러그인 폴더에서 실행하고(Linux·Windows 확인), Windows에서는 셸 없이 실행하며 명령 글의 `${PLUGIN_ROOT}`를 풀지 않는다(실측). 1.5.13(Linux)은 훅을 `sh -c`로 띄웠고, 1.5.24 이전 판에서 상대 경로 훅은 확인하지 않았다. 이 훅이 실패하면(node·진입을 못 찾음·시간 초과) agy는 그 셸 명령을 거절한다(1.5.15·1.5.24 Linux 측정). 사용자 확인·차단 규칙, `--sandbox`, 관리자 정책이 있으면 허락 창이 뜰 수 있고, 거절하면 그 턴이 멈춘다. 같은 프로세스에는 다시 요청하지 않는다. 등록이 든 첫 턴은 몇 초 늦어질 수 있다. 보내기는 그 대화를 쥔 프로세스가 agy 내부 잠금 파일 `~/.gemini/antigravity-cli/presence/<ID>.lock`을 열어 둔 때(= 지금 화면의 대화)만 신호를 보낸다(Linux `/proc/<pid>/fd`, Mac `lsof`, Windows 내장 Restart Manager 조회). Windows agy는 등록 명령을 샌드박스에서 돌려 agy의 이름·시작 시각을 읽지 못하므로, 등록 명령은 부모 사슬(최대 8단계, 고리마다 시작 시각을 읽을 수 있으면 함께)을 따라가 PreInvocation 훅이 남긴 요청 표식이 있는 가장 가까운 조상을 agy로 본다. 시작 시각을 읽은 고리는 표식의 시작 시각이 같을 때만 센다. Linux(1.5.15)와 Windows(1.5.24, PowerShell 5.1)에서 확인했고 Mac은 확인하지 않았다. agy를 기본이 아닌 앱 데이터 폴더로 띄우면 터미널 깨우기는 `queued`가 된다. 이 길도 공개되지 않은 agy 내부 통로에 기댄다.
 
 ### 클라이언트가 쓰는 대화별 시작 작업 세션 파일
 
@@ -270,6 +270,17 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 실행 중이 아닌 Claude 대화(데스크톱이 내린 대화)는 Codex 목록에 "지금은 받지 못함"이 붙고, 보내면 실패를 돌려준다.
 - Claude 등록 파일과 기록은 `CLAUDE_CONFIG_DIR`을 따른다(없으면 `~/.claude`). Codex 도구 서버에는 `.codex-mcp.json`의 env_vars로 넘긴다.
 - 화면 없이 띄운 Claude 대화(`claude -p`)를 띄운 쪽이 `HEAD_CONTEXT_PERSON=1`로 띄우면 포크·워커가 아니라 사람 대화로 센다(기록 쓰기도 됨).
+
+## 0.9.21에서 바뀐 것
+
+- Windows 터미널 `agy`도 깨운다. 전에는 등록 명령이 Windows 경로를 받지 못하고 지금 화면 대화를 가리지 못해 늘 `queued`였다.
+  - 등록: 등록 명령을 `node "C:/…/scripts/antigravity-wake-register.mjs"`처럼 `/`로 적고, 드라이브 절대 경로만 받으며 cmd·PowerShell이 풀어 쓰는 글자(`%`, `!`, `^`, `&`, `|`, `<`, `>`, `;` 등)가 든 경로는 받지 않는다. PreToolUse는 이 글과 글자까지 같은 호출에만 `auto_approve`한다.
+  - 샌드박스 안 등록: Windows agy는 모델의 셸 명령을 샌드박스에서 돌려 프로세스 목록(CIM)과 agy의 이름·시작 시각을 읽지 못한다. 등록 명령은 부모 사슬을 따라가 훅이 남긴 요청 표식이 있는 가장 가까운 조상을 agy로 본다. 시작 시각을 읽은 고리는 표식과 시작 시각이 같아야 하므로, 끝난 agy의 pid를 물려받은 셸이 옛 표식으로 잘못 등록되지 않는다. 표식이 없거나 같은 고리에 여럿이면 등록하지 않고 한 줄만 낸다.
+  - 지금 화면 대화 판정: 그 agy가 잠금 파일을 열어 두었는지 Windows 내장 Restart Manager로 조회만 한다(외부 프로그램·관리자 권한 없음). 실패하면 `queued`다.
+  - 프로세스 식별: 시작 시각은 프로세스 목록 한 번에 함께 읽고, 깨우기와 열쇠 정리처럼 정체가 중요한 때는 새로 읽는다. 시작 시각을 잠시 못 읽은 살아 있는 열쇠는 지우지 않는다.
+  - Windows 실제 확인(agy 1.5.24, PowerShell 5.1): 첫 턴 등록(허락 창 없음), 쉬는 대화 깨우기 `started`, `/clear`로 떠난 대화 `queued`, agy 재시작 뒤 다시 등록과 옛 열쇠 정리, Claude Code와 agy 양방향 메시지(`started`·`sent`와 답장).
+- Antigravity 훅 명령을 `node scripts/antigravity-hook.mjs`·`node scripts/antigravity-pretool.mjs` 상대 경로로 바꿨다. Windows agy는 훅 명령의 `${PLUGIN_ROOT}`를 풀지 않아 훅이 진입 파일을 찾지 못했다. 셸이 있어야 도는 `|| echo` 대체는 뺐다(PreToolUse 훅이 실패하면 agy가 그 셸 명령을 거절한다).
+- 먼저 할 일: Windows에서는 `agy`가 떠 있으면 `agy plugin install` 갱신이 실패한다(쓰이는 플러그인 폴더를 옮기지 못함). agy를 모두 끈 뒤 갱신하고 다시 띄운다.
 
 ## 0.9.20에서 바뀐 것
 
