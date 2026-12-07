@@ -1,4 +1,4 @@
-# head-context 0.9.22 — 작업 세션·작업 브랜치·저장
+# head-context 0.9.23 — 작업 세션·작업 브랜치·저장
 
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
@@ -270,6 +270,11 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 실행 중이 아닌 Claude 대화(데스크톱이 내린 대화)는 Codex 목록에 "지금은 받지 못함"이 붙고, 보내면 실패를 돌려준다.
 - Claude 등록 파일과 기록은 `CLAUDE_CONFIG_DIR`을 따른다(없으면 `~/.claude`). Codex 도구 서버에는 `.codex-mcp.json`의 env_vars로 넘긴다.
 - 화면 없이 띄운 Claude 대화(`claude -p`)를 띄운 쪽이 `HEAD_CONTEXT_PERSON=1`로 띄우면 포크·워커가 아니라 사람 대화로 센다(기록 쓰기도 됨).
+
+## 0.9.23에서 바뀐 것
+
+- 플러그인 폴더에서 OpenCode용 코드(`hosts/opencode/`)를 지웠다. 이 코드는 포장(manifest)에 들어 있지 않았고 지금 쓰는 곳이 없다.
+- Claude Code·Codex·Antigravity 세 앱의 동작과 도구, 서버 안내문은 바뀌지 않았다.
 
 ## 0.9.22에서 바뀐 것
 
