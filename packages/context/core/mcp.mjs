@@ -47,7 +47,7 @@ export const APP_INSTRUCTIONS = {
 - 에이전트(하위 에이전트를 새 컨텍스트로 부르기): spawn_agent에 fork_turns "none". 브리프는 message에 줍니다.`,
 };
 // The instructions one app's model reads: the shared part, then that app's part (none for a
-// host without one, e.g. OpenCode).
+// host without one).
 export const instructionsFor = (host) =>
   APP_INSTRUCTIONS[host] ? `${INSTRUCTIONS}\n\n${APP_INSTRUCTIONS[host]}` : INSTRUCTIONS;
 export const VERSION = JSON.parse(

@@ -36,12 +36,6 @@
       ]
     },
     {
-      "name": "opencode-runtime",
-      "paths": [
-        "packages/opencode-runtime/runtime"
-      ]
-    },
-    {
       "name": "head-runtime",
       "paths": [
         "packages/head-runtime"

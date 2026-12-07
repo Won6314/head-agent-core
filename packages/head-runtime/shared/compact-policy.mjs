@@ -8,51 +8,40 @@ export const KEEP_FULL_TAIL = 5;
 export const HEAD_CHARS = 300;
 export const USER_TURNS_MARKER = "# 컴팩션된 구간의 사용자 발화 원문";
 
-function commonTail(runtime) {
-  return [
-    ...(runtime === "claude" ? ["Keep <analysis> to one line."] : []),
-    "Do not repeat or paraphrase what the user said (their turns are attached verbatim after this summary).",
-    "Do not write next steps, pending tasks, recommendations, or any instruction about how to continue.",
-  ];
-}
+const COMMON_TAIL = [
+  "Keep <analysis> to one line.",
+  "Do not repeat or paraphrase what the user said (their turns are attached verbatim after this summary).",
+  "Do not write next steps, pending tasks, recommendations, or any instruction about how to continue.",
+];
 
-function claudeWrap(innerLines) {
+function wrap(innerLines) {
   return [
     "OVERRIDE FOR THIS SUMMARY: do not produce the numbered sections described above.",
     ...innerLines,
-  ];
+    ...COMMON_TAIL,
+  ].join("\n");
 }
 
-export function overridePointerOnly({ runtime = "opencode" } = {}) {
-  const body = runtime === "claude"
-    ? ["Inside <summary> write exactly this one line and nothing else:", POINTER, ...commonTail(runtime)]
-    : ["Write exactly this one line as the entire summary and nothing else:", POINTER, ...commonTail(runtime)];
-  return (runtime === "claude" ? claudeWrap(body) : body).join("\n");
+export function overridePointerOnly() {
+  return wrap(["Inside <summary> write exactly this one line and nothing else:", POINTER]);
 }
 
-export function overrideSinceCheckpoint(checkpointIso, userTurns, { runtime = "opencode" } = {}) {
-  const progress = runtime === "claude"
-    ? "what HEAD did, what it found or concluded, and what it was in the middle of"
-    : "what was done, what was found or concluded, and what was in the middle of";
-  const intro = runtime === "claude" ? "Inside <summary> write, in Korean:" : "Write, in Korean:";
-  const body = [
-    intro,
+export function overrideSinceCheckpoint(checkpointIso, userTurns) {
+  return wrap([
+    "Inside <summary> write, in Korean:",
     `Line 1, exactly: ${POINTER}`,
     `Then a section headed "마지막 체크포인트(${checkpointIso}) 이후 진행분" covering ONLY what happened after that timestamp (${userTurns} user turn(s) since then).`,
-    `In at most 8 short lines: ${progress} at the moment of compaction. Facts and results only, with file paths or identifiers where they matter.`,
+    "In at most 8 short lines: what HEAD did, what it found or concluded, and what it was in the middle of at the moment of compaction. Facts and results only, with file paths or identifiers where they matter.",
     "Everything before that timestamp is already recorded in the session canon; do not summarise it.",
-    ...commonTail(runtime),
-  ];
-  return (runtime === "claude" ? claudeWrap(body) : body).join("\n");
+  ]);
 }
 
-export function overrideCurrentOnly({ runtime = "opencode" } = {}) {
-  const line2 = runtime === "claude"
-    ? "Line 2: one sentence stating what HEAD was doing at the moment of compaction. Nothing else."
-    : "Line 2: one sentence stating what was being done at the moment of compaction. Nothing else.";
-  const intro = runtime === "claude" ? "Inside <summary> write, in Korean:" : "Write, in Korean:";
-  const body = [intro, `Line 1, exactly: ${POINTER}`, line2, ...commonTail(runtime)];
-  return (runtime === "claude" ? claudeWrap(body) : body).join("\n");
+export function overrideCurrentOnly() {
+  return wrap([
+    "Inside <summary> write, in Korean:",
+    `Line 1, exactly: ${POINTER}`,
+    "Line 2: one sentence stating what HEAD was doing at the moment of compaction. Nothing else.",
+  ]);
 }
 
 export function lastCheckpointIso(historyText) {
@@ -60,23 +49,22 @@ export function lastCheckpointIso(historyText) {
   return entries.length ? entries[entries.length - 1].timestamp : "";
 }
 
-export function chooseCompactPrompt({ userTurnsSinceCheckpoint, checkpointResolved, runtime = "opencode" } = {}) {
-  const options = { runtime };
+export function chooseCompactPrompt({ userTurnsSinceCheckpoint, checkpointResolved } = {}) {
   if (!checkpointResolved) {
-    return { mode: "current-only", text: overrideCurrentOnly(options) };
+    return { mode: "current-only", text: overrideCurrentOnly() };
   }
   const turns = userTurnsSinceCheckpoint;
   if (!Number.isFinite(turns) || turns < 0) {
-    return { mode: "current-only", checkpoint: checkpointResolved, turns, text: overrideCurrentOnly(options) };
+    return { mode: "current-only", checkpoint: checkpointResolved, turns, text: overrideCurrentOnly() };
   }
   if (turns === 0) {
-    return { mode: "pointer-only", checkpoint: checkpointResolved, turns, text: overridePointerOnly(options) };
+    return { mode: "pointer-only", checkpoint: checkpointResolved, turns, text: overridePointerOnly() };
   }
   return {
     mode: "since-checkpoint",
     checkpoint: checkpointResolved,
     turns,
-    text: overrideSinceCheckpoint(checkpointResolved, turns, options),
+    text: overrideSinceCheckpoint(checkpointResolved, turns),
   };
 }
 

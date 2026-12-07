@@ -20,7 +20,7 @@ const ALLOWED = {
 
 function walk(directory, files = []) {
   for (const name of fs.readdirSync(directory).sort()) {
-    if (name === "_platform" || name === "node_modules" || name === ".git") continue;
+    if (name === "node_modules" || name === ".git") continue;
     const full = path.join(directory, name);
     const stat = fs.lstatSync(full);
     if (stat.isDirectory()) walk(full, files);

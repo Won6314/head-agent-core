@@ -73,6 +73,4 @@ test("each app reads the shared part and its own part, never the other app's too
   assert.match(codex.instructions, /send\(threadId: 보낼 곳, prompt\)/);
   assert.match(codex.instructions, /fork_turns "all"/);
   none(codex.instructions + codex.tools, TOOLS.claude, 'Codex');
-  // A host without its own part (OpenCode) reads the shared part alone.
-  assert.equal(instructionsFor('opencode'), INSTRUCTIONS);
 });

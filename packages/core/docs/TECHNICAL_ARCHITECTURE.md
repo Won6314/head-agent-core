@@ -7,11 +7,9 @@ HEAD Agent Core is the product-neutral skeleton of a HEAD-led agent system. It s
 1. the coordinating principles a HEAD role always loads;
 2. the advertised work skills and the procedures they select;
 3. the worker role cores;
-4. the runtime meaning that Claude Code and OpenCode share — session recovery, semantic Runs, compaction policy, context composition — with one thin adapter per runtime.
+4. the runtime meaning — session recovery, semantic Runs, compaction policy, context composition — with thin Claude Code adapters.
 
 A project attaches Core by symlinking skills, importing runtime modules, and rendering `HEAD_CORE.md` into its own prompts. Core never reaches into a project by path, and the tree carries no product name, absolute path, or project session path (`packages/core/purity.test.mjs`).
-
-The install-shaped platform (host daemon, project initializer, onboarding) that earlier versions shipped is isolated under `packages/_platform/` and excluded from the release. It is not part of the current architecture.
 
 ## Packages and ownership
 
@@ -27,12 +25,9 @@ packages/
   head-runtime/
     shared/                    runtime-neutral meaning, one module each
     claude/                    Claude hook adapters
-    opencode/                  OpenCode plugin entrypoints
-  opencode-runtime/            re-export shims at the old paths (no implementation)
-  _platform/                   isolated, not released
 ```
 
-Ownership rule: a meaning lives in exactly one place. `shared/` owns what to restore, what to summarize, which decision set a Run uses, and where state lives. Adapters own only the runtime API binding — reading a hook's stdin, registering a plugin event — and call `shared/`. An adapter that carries a policy constant is a defect.
+Ownership rule: a meaning lives in exactly one place. `shared/` owns what to restore, what to summarize, which decision set a Run uses, and where state lives. Adapters own only the runtime API binding — reading a hook's stdin — and call `shared/`. An adapter that carries a policy constant is a defect.
 
 ## Shared runtime (`head-runtime/shared/`)
 
@@ -40,21 +35,20 @@ Ownership rule: a meaning lives in exactly one place. `shared/` owns what to res
 |---|---|
 | `session-lifecycle.mjs` | Session identity, the start payload derived from `history.md` (`projectSessionRecovery`), and `parseHistoryEntries` — the single parser for checkpoint headings (`## <ISO>` with an optional `work:<slug>`; a pre-2026-09-17 `run:<id>` still reads as that entry's label) |
 | `checkpoint-ledger.mjs` | Legacy ledger records; reads `REVISE` as `LOCAL_CORRECTION`, writes only the semantic set |
-| `compact-policy.mjs` | Compaction summary policy: pointer-only when no real user turn followed the latest checkpoint, a short factual summary of the checkpoint gap otherwise, one sentence of current work when the checkpoint cannot be resolved; plus the user-turn restoration budget. Runtime-neutral inputs, `{ runtime }` selects the wrapping |
+| `compact-policy.mjs` | Compaction summary policy: pointer-only when no real user turn followed the latest checkpoint, a short factual summary of the checkpoint gap otherwise, one sentence of current work when the checkpoint cannot be resolved; plus the user-turn restoration budget. Runtime-neutral inputs, wrapped as a Claude summary override |
 | `context-composition.mjs` | Base files, the HEAD prompt (`buildHeadPrompt`), the agent state directory (`<agent dir>/state/`), session records, and size-rotated JSONL logs |
 | `work-items.mjs`, `herdr-runtime.cjs` | Durable work items; Herdr caller validation (Herdr is the host adapter, not a product) |
 
 ## Runtime adapters
 
-| Concern | Claude (`head-runtime/claude/`) | OpenCode (`head-runtime/opencode/`) |
-|---|---|---|
-| Recovery after start or compaction | `session-recovery.mjs` — CLI the project's SessionStart hook executes | `compact-recovery.mjs` — plugin, same `projectSessionRecovery` |
-| Compaction summary instruction | `compaction-prompt.mjs` — PreCompact hook reading the transcript JSONL | inside `compact-recovery.mjs` |
-| Restoring compacted user turns | `compact-user-turns.mjs` — SessionStart(compact) hook | `compact-recovery.mjs` with `state/compact-spans/` |
-| Core first in the system prompt | project renders `HEAD_CORE.md` into `--system-prompt-file` | `head-core-first.mjs` moves the Core block first |
-| Restore identity | `upsert-restore-id.py` | `save-session-id.js` |
+| Concern | Claude (`head-runtime/claude/`) |
+|---|---|
+| Recovery after start or compaction | `session-recovery.mjs` — CLI the project's SessionStart hook executes |
+| Compaction summary instruction | `compaction-prompt.mjs` — PreCompact hook reading the transcript JSONL |
+| Restoring compacted user turns | `compact-user-turns.mjs` — SessionStart(compact) hook |
+| Core first in the system prompt | project renders `HEAD_CORE.md` into `--system-prompt-file` |
 
-The project owns the registration: which hook event runs which adapter, which plugin file is listed. Core owns what the adapter does.
+The project owns the registration: which hook event runs which adapter. Core owns what the adapter does.
 
 ## Session canon
 
@@ -87,10 +81,9 @@ Worker task execution (dispatch, logs, handoffs), messaging between roles, produ
 |---|---|
 | Coordinating principles | `packages/core/head/HEAD_CORE.md` |
 | Shared runtime meaning | `packages/head-runtime/shared/` |
-| Claude adapters · OpenCode plugins | `packages/head-runtime/claude/` · `packages/head-runtime/opencode/` |
+| Claude adapters | `packages/head-runtime/claude/` |
 | Advertised skills · procedures | `packages/skills/` · `packages/procedures/` |
 | Method skills (add-on plugin) | `packages/method/skills/` |
 | Worker role cores | `packages/agents/` |
 | Release composition | `release-manifest.json` |
 | Purity guard | `packages/core/purity.test.mjs` |
-| Isolated platform | `packages/_platform/README.md` |

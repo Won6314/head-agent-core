@@ -58,7 +58,7 @@ Claude Code에서는 `mcp__plugin_head-context_session__<도구>`, Codex에서�
 
 데이터만 담는다. 무슨 뜻인지는 서버 안내문(`core/mcp.mjs` instructions)에 한 번만 있다.
 
-서버 안내문은 공용 부분과 앱별 부분으로 나뉜다. 공용 부분(`instructions`)과 `start-job` 스킬, 도구 설명은 앱의 도구 이름을 쓰지 않고 "이 앱의 보내기 도구", "하위 에이전트를 이 대화의 컨텍스트를 이어받게 부르기(기본 포크)", "하위 에이전트를 새 컨텍스트로 부르기(에이전트)"처럼 쓴다. 앱별 부분(`APP_INSTRUCTIONS`의 "이 앱에서 부르는 도구")이 그 앱에서 실제로 부르는 도구를 적는다: Claude Code는 SendMessage(to)·Agent 도구 subagent_type "fork"·다른 subagent_type(브리프는 prompt), Codex는 이 플러그인의 send(threadId, prompt)·spawn_agent fork_turns "all"·"none"(브리프는 message). 각 앱은 공용 부분 뒤에 자기 앱 부분만 받는다(`instructionsFor`; Claude Code는 서버 안내문, Codex는 시작 훅). OpenCode는 공용 부분만 받는다. load는 두 부분을 이어서 돌려준다.
+서버 안내문은 공용 부분과 앱별 부분으로 나뉜다. 공용 부분(`instructions`)과 `start-job` 스킬, 도구 설명은 앱의 도구 이름을 쓰지 않고 "이 앱의 보내기 도구", "하위 에이전트를 이 대화의 컨텍스트를 이어받게 부르기(기본 포크)", "하위 에이전트를 새 컨텍스트로 부르기(에이전트)"처럼 쓴다. 앱별 부분(`APP_INSTRUCTIONS`의 "이 앱에서 부르는 도구")이 그 앱에서 실제로 부르는 도구를 적는다: Claude Code는 SendMessage(to)·Agent 도구 subagent_type "fork"·다른 subagent_type(브리프는 prompt), Codex는 이 플러그인의 send(threadId, prompt)·spawn_agent fork_turns "all"·"none"(브리프는 message). 각 앱은 공용 부분 뒤에 자기 앱 부분만 받는다(`instructionsFor`; Claude Code는 서버 안내문, Codex는 시작 훅). load는 두 부분을 이어서 돌려준다.
 
 ```
 # 작업 세션: <이름>                    ← 작업 세션 부분: 반드시 들어온다

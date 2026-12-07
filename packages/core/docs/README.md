@@ -1,6 +1,6 @@
 # HEAD Agent Core Documentation
 
-HEAD Agent Core is the product-neutral skeleton of a HEAD-led agent system: coordinating principles, advertised work skills and their procedures, worker role cores, and the runtime meaning Claude Code and OpenCode share.
+HEAD Agent Core is the product-neutral skeleton of a HEAD-led agent system: coordinating principles, advertised work skills and their procedures, worker role cores, and the runtime meaning behind the Claude Code adapters.
 
 Choose the document that matches your question:
 

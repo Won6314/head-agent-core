@@ -73,14 +73,13 @@ function historyTextFor(root, sessionName) {
 }
 
 export function chooseOverride({ root, sessionName, transcriptPath }) {
-  if (!root || !sessionName) return chooseCompactPrompt({ runtime: "claude" });
+  if (!root || !sessionName) return chooseCompactPrompt();
   const checkpoint = lastCheckpointIso(historyTextFor(root, sessionName));
-  if (!checkpoint || !transcriptPath) return chooseCompactPrompt({ runtime: "claude" });
+  if (!checkpoint || !transcriptPath) return chooseCompactPrompt();
   const turns = userTurnsSince(transcriptPath, checkpoint);
   return chooseCompactPrompt({
     userTurnsSinceCheckpoint: turns,
     checkpointResolved: checkpoint,
-    runtime: "claude",
   });
 }
 

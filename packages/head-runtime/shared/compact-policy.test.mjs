@@ -49,15 +49,12 @@ test("chooseCompactPrompt branches pointer-only, since-checkpoint, and current-o
   assert.equal(chooseCompactPrompt({}).text, overrideCurrentOnly());
 });
 
-test("runtime wrapping keeps Claude override/summary/analysis and OpenCode unwrapped body", () => {
-  const claude = overridePointerOnly({ runtime: "claude" });
-  const opencode = overridePointerOnly({ runtime: "opencode" });
+test("override prompts keep the Claude override/summary/analysis wrapping", () => {
+  const claude = overridePointerOnly();
   assert.match(claude, /OVERRIDE FOR THIS SUMMARY/);
   assert.match(claude, /Inside <summary>/);
   assert.match(claude, /Keep <analysis> to one line/);
-  assert.doesNotMatch(opencode, /OVERRIDE FOR THIS SUMMARY/);
-  assert.doesNotMatch(opencode, /Keep <analysis>/);
-  assert.match(opencode, new RegExp(POINTER));
+  assert.match(claude, new RegExp(POINTER));
   assert.equal(BUDGET_CHARS, 20_000);
   assert.equal(KEEP_FULL_TAIL, 5);
   assert.equal(HEAD_CHARS, 300);

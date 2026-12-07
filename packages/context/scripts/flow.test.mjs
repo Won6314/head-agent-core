@@ -6,7 +6,6 @@ import path from 'node:path';
 import { sessions } from '../core/sessions.mjs';
 import { withGraph } from '../core/graph.mjs';
 import { parseHistory, mapSummary } from '../core/history.mjs';
-import opencode from '../hosts/opencode/plugin.mjs';
 import { callTool } from '../core/mcp.mjs';
 import { fittedContext } from '../core/recovery.mjs';
 import { runStart, runHook } from './hook-run.mjs';
@@ -172,47 +171,4 @@ test('overview: a work session read without connecting — context.md whole, ope
   assert.doesNotMatch(out, /이 대화|HEAD ->/);
   assert.equal(callTool(s, 'read', { action: 'overview', name: 'demo', agent_id: 'f' }, 'x'), out);
   assert.match(callTool(s, 'read', { action: 'overview' }, 'seed'), /^# 작업 세션: demo/); // a connected conversation may leave the name out
-});
-test('OpenCode pushes the work context with the instructions and fills the tool ids; a native child may only read', async () => {
-  const { dir, s } = fixture();
-  const before = process.env.HEAD_CONTEXT_SESSION;
-  try {
-    process.env.HEAD_CONTEXT_SESSION = 'demo';
-    const hooks = await opencode.server({
-      directory: dir,
-      client: {
-        session: {
-          get: async ({ path }) => ({
-            data: { id: path.id, parentID: path.id === 'ses_child' ? 'ses_parent' : undefined },
-          }),
-        },
-      },
-    });
-    const out = { system: [] };
-    await hooks['experimental.chat.system.transform']({ sessionID: 'ses_parent' }, out);
-    assert.match(out.system.join('\n'), /작업 세션\n- 무엇/);
-    assert.match(out.system.join('\n'), /FLOW DIRECTION/);
-    const args = { action: 'map', agent_id: 'forged' };
-    await hooks['tool.execute.before']({ sessionID: 'ses_parent', tool: 'head_context_read' }, { args });
-    assert.deepEqual(args, { action: 'map', conversation_id: 'ses_parent' });
-    const child = { summary: 'x', history: 'y' };
-    await hooks['tool.execute.before']({ sessionID: 'ses_child', tool: 'head_context_save' }, { args: child });
-    assert.deepEqual(child, { summary: 'x', history: 'y', conversation_id: 'ses_parent', agent_id: 'ses_child' });
-    assert.throws(
-      () =>
-        callTool(
-          sessions(dir, { host: 'opencode' }),
-          'save',
-          { summary: 'x', history: 'y', agent_id: 'ses_child' },
-          'ses_parent',
-        ),
-      /저장합니다/,
-    );
-    const again = { system: [] };
-    await hooks['experimental.chat.system.transform']({ sessionID: 'ses_parent' }, again);
-    assert.match(again.system.join('\n'), /FLOW DIRECTION/);
-  } finally {
-    if (before === undefined) delete process.env.HEAD_CONTEXT_SESSION;
-    else process.env.HEAD_CONTEXT_SESSION = before;
-  }
 });
