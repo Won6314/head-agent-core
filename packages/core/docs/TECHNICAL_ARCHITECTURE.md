@@ -20,7 +20,8 @@ packages/
   core/
     head/HEAD_CORE.md          always-loaded principles — a link to packages/context/instructions/HEAD_CORE.md, the only copy
     docs/  theory/             this documentation and its background
-  skills/                      start-job · product-planning · delegate-once · plan-run · agent-reply
+  method/                      head-method add-on: product-planning · development · product-graph (+ references/)
+  skills/                      delegate-once · agent-reply
   procedures/                  condition-selected branches a skill links to
   agents/                      coder · developer · reviewer role cores
   head-runtime/
@@ -74,7 +75,7 @@ Compaction keeps: the canon above (re-read, not summarized), the user's own word
 
 ## Work shaping
 
-`HEAD_CORE.md` defines the coordinating behavior. The advertised surface: `start-job` (before proposing or making a solution: problem → goal → what already exists → how it gets solved → the smallest set) → direct work, `delegate-once` (one bounded result, one worker), or `plan-run` (dependent results, checkpoints, recovery). Procedures under `packages/procedures/` are linked from exactly the skill that needs them and are not independently discovered.
+`HEAD_CORE.md` defines the coordinating behavior. The advertised surface: `start-job` (before proposing or making a solution: problem → goal → what already exists → how it gets solved → the smallest set) → direct work or `delegate-once` (one bounded result, one worker). Larger product changes chain single results by risk tier under the head-method `development` skill; the durable `plan-run` Run is retired. Procedures under `packages/procedures/` are linked from exactly the skill that needs them and are not independently discovered.
 
 ## What Core does not contain
 
@@ -88,6 +89,7 @@ Worker task execution (dispatch, logs, handoffs), messaging between roles, produ
 | Shared runtime meaning | `packages/head-runtime/shared/` |
 | Claude adapters · OpenCode plugins | `packages/head-runtime/claude/` · `packages/head-runtime/opencode/` |
 | Advertised skills · procedures | `packages/skills/` · `packages/procedures/` |
+| Method skills (add-on plugin) | `packages/method/skills/` |
 | Worker role cores | `packages/agents/` |
 | Release composition | `release-manifest.json` |
 | Purity guard | `packages/core/purity.test.mjs` |

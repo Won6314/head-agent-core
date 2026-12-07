@@ -33,8 +33,7 @@ The reference project's generator is `scripts/sync_claude_from_opencode.py`: edi
 Talk to HEAD in terms of outcomes. HEAD runs `start-job` before proposing or making a solution and selects the smallest execution shape that preserves the result:
 
 - **direct work** when the result stays connected to HEAD's context;
-- **one bounded worker** (`delegate-once`) when one independent result can return once;
-- **a durable Run** (`plan-run`) when production has dependent outcomes, checkpoints, or recovery needs.
+- **one bounded worker** (`delegate-once`) when one independent result can return once. A larger product change runs as a sequence of such results — change planning, blank-slate plan review, implementation — following the head-method `development` skill (the durable `plan-run` Run is retired).
 
 Material product, policy, architecture, cost, publication, or workflow choices come back to you. Ordinary implementation choices stay with the owner of the bounded result.
 

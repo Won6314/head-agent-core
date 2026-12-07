@@ -1,6 +1,6 @@
 {
   "name": "head-method",
-  "version": "0.1.0",
-  "description": "HEAD가 개발하고 제품 그래프로 기획할 때 읽는 방식(development, product-graph 스킬).",
+  "version": "0.2.0",
+  "description": "HEAD가 기획하고 개발하고 제품 그래프로 일할 때 읽는 방식(product-planning, development, product-graph 스킬).",
   "author": "Won6314"
 }

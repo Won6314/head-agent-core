@@ -15,7 +15,8 @@ The product-neutral skeleton for a HEAD-led agent installation: the coordinating
 |---|---|
 | `packages/context/` | The `head-context` Claude Code plugin, published through this repository's marketplace. Install and upgrade: [packages/context/README.md](packages/context/README.md) |
 | `packages/core/` | `head/HEAD_CORE.md` (always-loaded principles), `docs/`, `theory/` |
-| `packages/skills/` | Advertised top-level skills: `start-job`, `product-planning`, `delegate-once`, `plan-run`, `agent-reply` |
+| `packages/method/` | The `head-method` add-on plugin: the `product-planning`, `development`, and `product-graph` skills, each with condition-selected `references/`. See [packages/method/README.md](packages/method/README.md) |
+| `packages/skills/` | Advertised top-level skills: `delegate-once`, `agent-reply` (`start-job` and `research` ship in `head-context`; the durable `plan-run` Run workflow is retired) |
 | `packages/procedures/` | Condition-selected procedures a skill links to |
 | `packages/agents/` | Worker role cores: `coder`, `developer`, `reviewer` |
 | `packages/head-runtime/` | Runtime meaning shared by both runtimes (`shared/`), plus the thin Claude adapters (`claude/`) and OpenCode plugin entrypoints (`opencode/`) |

@@ -2,7 +2,7 @@
 
 [Back to task instructions](01-instructions-on-demand.md) · [한국어](ko/instruction-routing-map.md)
 
-This map shows how advertised Skills select a top-level workflow and how that workflow reads one exact procedure for the current condition. `HEAD_CORE.md` supplies stable ownership and judgment principles; it is not a file or workflow router.
+This map shows how advertised Skills select a top-level workflow and how a Skill body reads one exact reference or procedure for the current condition. `HEAD_CORE.md` supplies stable ownership and judgment principles; it is not a file or workflow router.
 
 ## Instruction Surfaces
 
@@ -11,9 +11,12 @@ Always loaded principles
 └── packages/core/head/HEAD_CORE.md
 
 Advertised workflow surface
-└── packages/skills/*/SKILL.md
+├── packages/context/skills/*/SKILL.md      (head-context: start-job, research)
+├── packages/method/skills/*/SKILL.md       (head-method: product-planning, development, product-graph)
+└── packages/skills/*/SKILL.md              (delegate-once, agent-reply)
 
-Condition-selected procedure surface
+Condition-selected detail surface
+├── packages/method/skills/*/references/*.md
 └── packages/procedures/**/*.md
 ```
 
@@ -22,51 +25,48 @@ Condition-selected procedure surface
 ```mermaid
 flowchart TD
     R["User request"] --> SJ["start-job/SKILL.md"]
-    SJ --> S{"advertised Skill descriptions<br/>and current whole-outcome context"}
-    S -->|"context and result are already sufficient"| M{"select execution ownership"}
+    SJ --> KIND{"kind of work"}
+    KIND -->|"method or quality bar still unknown"| EXPLORE["exploration and quality research<br/>(scoring, 2-3 approaches, entry check, stop condition)"]
+    KIND -->|"product or code change"| DEV["development/SKILL.md<br/>risk tier 0 / 1 / 2"]
+    KIND -->|"other work"| M{"select execution ownership"}
+    DEV -->|"tier 1 or 2"| CP["development/references/change-planning.md"]
     M -->|"execution remains connected to HEAD context"| DIRECT["Direct HEAD execution"]
     M -->|"one bounded result can return once"| ONCE["delegate-once/SKILL.md"]
-    M -->|"accepted whole design needs dependent Results, checkpoints, or recovery"| PLAN["plan-run/SKILL.md"]
-    PLAN --> PROCEDURE["one exact plan-run procedure"]
+    CP --> ONCE
+    ONCE --> WORKER["one exact delegate-once worker branch"]
 ```
 
-## Routing Inside `plan-run`
+## Routing Inside head-method
 
 ```mermaid
 flowchart TD
-    PLAN["plan-run/SKILL.md"] --> CONDITION{"current semantic condition"}
-    CONDITION --> PB["Problem Baseline → Plan Draft → Result Graph → Accepted Plan Baseline"]
-    PB --> RUNNER["Runner activation and Run initialization"]
-    RUNNER --> CONTRACT["prepare-execution-contract.md"]
-    CONTRACT --> DISPATCH["dispatch-horizon.md"]
-    DISPATCH --> WORKER["Worker Produced Result + Worker Report/Evidence"]
-    WORKER --> REVIEW["review-checkpoint.md<br/>saved-Planner Checkpoint review"]
-    REVIEW --> APPLY["apply-checkpoint.md"]
-    APPLY -->|"CONTINUE or LOCAL_CORRECTION"| CONTRACT
-    APPLY -->|"PLAN_CHANGE_REQUIRED"| PLAN
-    APPLY -->|"USER_DECISION"| USER["User"]
-    APPLY -->|"DONE or FAILED"| FINISH["finish-run.md"]
+    PP["product-planning/SKILL.md"] -->|"new product without code"| Z["references/zero-to-one.md"]
+    DEV["development/SKILL.md"] -->|"tier 1 or 2 change"| CP["references/change-planning.md"]
+    PG["product-graph/SKILL.md"] -->|"pre-release diff and post-release snapshot swap"| RS["references/release-sync.md"]
+    PG -->|"existing product without current documents"| PH["references/post-hoc-restore.md"]
+    CP -->|"Tier-1 implementation or change planning"| DW["procedures/delegate-once/workers/developer.md"]
+    CP -->|"Tier-2 specification-locked implementation"| CW["procedures/delegate-once/workers/coder.md"]
 ```
 
-The Accepted Plan Baseline selects Results and checkpoint meaning. The Runner authors Execution Contracts and dispatches only selected work. Workers produce Results and Report/Evidence; they do not supply planning authority. A local correction is an explicit delta against its original frozen Execution Contract.
+A change advances one single result at a time: independent change planning, HEAD confirmation, one blank-slate plan review, then implementation. Each step is a separate one-shot delegation, and HEAD reintegrates its result before the next.
 
 ## Role Index
 
 | Instruction surface | Role | Selection condition |
 |---|---|---|
-| `packages/context/skills/start-job/SKILL.md` | Problem → goal → solution | Before proposing or making a solution |
-| `packages/skills/plan-run/SKILL.md` | Route durable Plan production | Dependent Results, checkpoints, or recovery are needed |
-| `packages/procedures/plan-run/planning/` | Planner: preserve Problem Baseline, form Plan Draft and Result Graph, accept Plan Baseline, activate Runner | Current planning transition |
-| `packages/procedures/plan-run/results/` | Runner: select horizon, prepare Execution Contract, dispatch horizon | Selected Result or horizon operation |
-| `packages/procedures/plan-run/workers/` | Worker readiness | Result selects a worker class |
-| `packages/procedures/plan-run/run/` | Run initialization, saved-Planner checkpoint review, checkpoint application, recovery, stopping, and finishing | Current Run lifecycle transition |
+| `packages/context/skills/start-job/SKILL.md` | Problem → goal → conditions, kind of work, execution shape | Before proposing or making a solution |
+| `packages/method/skills/product-planning/SKILL.md` | User-facing planning, decision PRD, observation → metric → measurement | Planning a product, service, or user-facing system |
+| `packages/method/skills/development/SKILL.md` | Development criteria, risk tier, two independent review gates | Before writing, planning, delegating, or reviewing code changes |
+| `packages/method/skills/product-graph/SKILL.md` | Graph-first, source-confirmed inquiry | Planning or investigating an app that has a product graph |
+| `packages/skills/delegate-once/SKILL.md` | One decided kind of work to one worker | One bounded result can return once |
+| `packages/procedures/delegate-once/workers/` | Worker execution contracts (`developer`, `coder`) | `delegate-once` selects that worker |
 
 ## Loaded Volume
 
 ```text
 Always loaded = Core and project base instructions
 Advertised = genuine top-level Skills
-Conditionally loaded = one Skill body + one exact procedure + only authority/evidence that can change it
+Conditionally loaded = one Skill body + one exact reference or procedure + only authority/evidence that can change it
 ```
 
-Run `start-job` before proposing or making a solution. It selects direct work, `delegate-once`, or `plan-run`. Always-on Core is not a substitute once work context has grown. Do not re-inject Core into the system prefix.
+Run `start-job` before proposing or making a solution. It separates exploration from product change and selects direct work or `delegate-once`. Always-on Core is not a substitute once work context has grown. Do not re-inject Core into the system prefix.

@@ -4,4 +4,4 @@
 
 Load it before project-owned instructions. Projects provide domain authority, repository locations, and current-work records; runtime helpers preserve session state without changing this prompt.
 
-Top-level workflows live under `packages/skills/`; condition-selected Run, result, worker, and phase procedures live under `packages/procedures/`. Neither belongs in the portable Core principles.
+Top-level workflows live under `packages/skills/`; condition-selected worker procedures live under `packages/procedures/`, and the head-method skills' condition-selected details live under `packages/method/skills/*/references/`. Neither belongs in the portable Core principles.
