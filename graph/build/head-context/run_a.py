@@ -1271,5 +1271,50 @@ agy_manifest("PreToolUse", json.dumps({"toolCall": {"name": "run_command", "args
 agy_manifest("PreToolUse", json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}),
              "Antigravity PreToolUse (hooks.json 명령 글 그대로, 다른 셸 명령)")
 
+# 0.9.24: 작업 세션에 연결되지 않은 대화는 컴팩트 요약 덮어쓰기 지시·컴팩트 뒤 복원 블록·최근 원문을 받지 않는다
+STATE["label"] = "0.9.24 연결 안 된 Claude 대화의 압축"
+CU = "cccccccc-0000-4000-8000-000000000356"
+cu_transcript = HOME / ".claude" / "projects" / "demo" / f"{CU}.jsonl"
+cu_transcript.write_text("\n".join(json.dumps({**l, "sessionId": CU}, ensure_ascii=False) for l in lines) + "\n")  # C1과 같은 주고받기 2번
+claude_start("startup", CU, parts=("session",), transcript=str(cu_transcript))
+hook("hook.mjs", [], {"hook_event_name": "PreCompact", "session_id": CU, "cwd": str(PROJ), "trigger": "auto", "transcript_path": str(cu_transcript)},
+     "Claude PreCompact (연결 안 된 대화)")
+hook("hook.mjs", [], {"hook_event_name": "PreCompact", "session_id": CU, "cwd": str(PROJ), "trigger": "manual", "transcript_path": str(cu_transcript)},
+     "Claude PreCompact (연결 안 된 대화, /compact)")
+claude_start("compact", CU, parts=("core 1 2", "session", "recovery", "recent"), transcript=str(cu_transcript))
+STATE["label"] = "0.9.24 /clear 앞 대화의 작업 세션이 없어진 Claude 대화"
+CG, CK, CL = "cccccccc-0000-4000-8000-000000000357", "cccccccc-0000-4000-8000-000000000358", "cccccccc-0000-4000-8000-000000000359"
+registry56 = HOME / ".claude" / "sessions" / "987656.json"
+registry56.write_text(json.dumps({"pid": 987656, "sessionId": CG}))
+cg_transcript = HOME / ".claude" / "projects" / "demo" / f"{CG}.jsonl"
+cg_transcript.write_text("\n".join(json.dumps({**l, "sessionId": CG}, ensure_ascii=False) for l in lines) + "\n")
+s = Server("mcp.mjs")
+s.rpc("initialize", {"protocolVersion": "2025-06-18"})
+s.call("create", {"name": "gone", "context": "# gone\n\n곧 지울 작업 세션.", "conversation_id": CG}, "지울 작업 세션 만들기(CG)")
+s.close()
+claude_start("startup", CG, parts=("session",), transcript=str(cg_transcript))
+registry56.write_text(json.dumps({"pid": 987656, "sessionId": CK}))
+hook("hook.mjs", ["recent"], {"hook_event_name": "SessionStart", "session_id": CK, "cwd": str(PROJ), "source": "clear",
+                              "transcript_path": str(cg_transcript.parent / f"{CK}.jsonl")},
+     "Claude SessionStart(clear) · recent (앞 대화의 작업 세션 gone이 있을 때 — 대조)")
+shutil.rmtree(PROJ / ".head" / "sessions" / "gone")
+STATE["label"] = "0.9.24 /clear 앞 대화의 작업 세션 gone을 지운 뒤"
+registry56.write_text(json.dumps({"pid": 987656, "sessionId": CL}))
+claude_start("clear", CL, parts=("session", "recovery", "recent"), transcript=str(cg_transcript.parent / f"{CL}.jsonl"))
+STATE["label"] = "0.9.24 연결 안 된 Codex 대화의 압축"
+XU = "019a0000-0000-7000-8000-000000000356"
+cxu = {"hook_event_name": "SessionStart", "session_id": XU, "cwd": str(PROJ), "source": "startup", "transcript_path": str(HOME / ".codex" / "sessions" / f"{XU}.jsonl")}
+hook("codex-hook.mjs", ["session"], cxu, "Codex SessionStart(startup) · session (연결 안 된 대화 XU)")
+hook("codex-hook.mjs", ["session"], {**cxu, "source": "compact"}, "Codex SessionStart(compact) · session (연결 안 된 대화)")
+hook("codex-hook.mjs", ["recovery"], {**cxu, "source": "compact"}, "Codex SessionStart(compact) · recovery (연결 안 된 대화)")
+STATE["label"] = "0.9.24 연결 안 된 Antigravity 대화의 압축"
+G56 = gid(56)
+agy(agy_in(G56, "SessionStart"), "Antigravity SessionStart (연결 안 된 대화 G56)")
+exchange(G56, "로그인 버튼이 두 번 눌려", "요청이 끝날 때까지 버튼을 막겠습니다.")
+exchange(G56, "그렇게 해", "구현했고 시험이 통과했습니다.")
+agy(agy_in(G56, "PreInvocation", lastUserInput="/compact"), "Antigravity PreInvocation (/compact, 연결 안 된 대화)")
+trow(G56, "CHECKPOINT", "# Resuming from a compaction")
+agy(agy_in(G56, "PreInvocation", lastUserInput="계속"), "Antigravity PreInvocation (압축 뒤 첫 단계: 새 CHECKPOINT, 연결 안 된 대화)")
+
 OUT.write_text(json.dumps(runs, ensure_ascii=False, indent=1))
 print(len(runs), "runs")

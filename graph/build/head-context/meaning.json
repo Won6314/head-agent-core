@@ -17,9 +17,9 @@
     "hook:claude:SessionStart:core": "시작·/clear·압축 때 코어 지침을 넣는다. 출력 상한(9,000자)을 넘을 때만 두 출력으로 나누고, 0.9.10 코어는 첫 출력 하나에 `(HEAD Core 1/1)`로 들어가 둘째는 빈다(0.7 import 줄은 빼고)",
     "hook:claude:SessionStart:session": "대화를 등록하고 이어받을 자리를 찾아 작업 세션 머리(또는 연결 안 됨)와 첫 실행 안내를 넣는다. node:sqlite 없는 Node면 그 이유 한 줄만 넣는다. 0.9.20부터 압축 뒤 복원 블록은 붙이지 않는다(recovery가 따로 낸다). 프로그램 실행(sdk-*, HEAD_CONTEXT_PERSON=1 아님)이 연결되지 않았으면 연결 안 됨과 첫 실행 안내를 넣지 않는다(바로잡은 기록 알림은 나간다, 0.9.17)",
     "hook:claude:SessionStart:context": "연결된 대화에 작업 맥락을 9,000자 안으로 줄여(자르지 않고) 넣는다",
-    "hook:claude:SessionStart:recent": "압축·/clear 직후 직전 주고받기를 원문으로 넣는다",
-    "hook:claude:SessionStart:recovery": "압축·/clear 뒤 사람 대화에 「컴팩트 뒤 먼저 할 것」·「/clear 뒤 먼저 할 것」과 이 대화(와 이어짐·/clear 앞 대화)가 저장한 기록의 지도를 넣는다. 옛 기록은 대화 기록 파일의 save 호출로 맞춘다(0.9.20)",
-    "hook:claude:PreCompact": "호스트 요약을 한 줄 포인터로 바꾸라는 지시를 낸다(node:sqlite 없는 Node에서는 내지 않는다)",
+    "hook:claude:SessionStart:recent": "압축·/clear 직후, 작업 세션에 연결된 대화에 직전 주고받기를 원문으로 넣는다(0.9.24. node:sqlite 없는 Node와 연결 판단 실패 때는 연결과 상관없이 넣는다)",
+    "hook:claude:SessionStart:recovery": "압축·/clear 뒤 작업 세션에 연결된 사람 대화에 「컴팩트 뒤 먼저 할 것」·「/clear 뒤 먼저 할 것」과 이 대화(와 이어짐·/clear 앞 대화)가 저장한 기록의 지도를 넣는다. 옛 기록은 대화 기록 파일의 save 호출로 맞춘다(0.9.20). 연결되지 않은 대화에는 아무것도 넣지 않는다(0.9.24)",
+    "hook:claude:PreCompact": "작업 세션에 연결된 대화(그 순간 locate가 자리를 줄 때)에만 호스트 요약을 한 줄 포인터로 바꾸라는 지시를 낸다. 연결되지 않은 대화, 연결 판단 실패, node:sqlite 없는 Node에서는 내지 않아 호스트 요약이 남는다(0.9.24)",
     "hook:claude:PreToolUse": "setup을 뺀 이 플러그인 도구 호출에 대화 ID(대화 안 작업이면 agent_id도)를 채운다",
     "hook:claude:SubagentStart": "대화 안 작업이 시작되면 읽기만 된다는 안내를 넣는다",
     "hook:claude:session.send": "Claude SendMessage 중 codex:<ID>·antigravity:<ID> 대상을 가로채 중계 스크립트로 그 앱의 대화에 보낸다",
@@ -27,7 +27,7 @@
     "hook:codex:SessionStart:instructions": "Codex 시작 때 서버 안내문(공용 + Codex 부분)을 넣는다",
     "hook:codex:SessionStart:session": "Codex 대화의 폴더와 엔진을 등록하고 작업 세션 머리(또는 연결 안 됨)와 첫 실행 안내를 넣는다. node:sqlite 없는 Node면 그 이유 한 줄만 넣는다. 0.9.20부터 압축 뒤에도 작업 세션 머리를 자르지 않고 복원 블록은 recovery가 따로 낸다",
     "hook:codex:SessionStart:context": "Codex 연결된 대화에 작업 맥락을 넣는다",
-    "hook:codex:SessionStart:recovery": "Codex 압축 뒤(하위 에이전트 아님) 「컴팩트 뒤 먼저 할 것」과 이 대화가 저장한 기록의 지도를 넣는다(대화 줄로만 찾는다, 0.9.20)",
+    "hook:codex:SessionStart:recovery": "Codex 압축 뒤(하위 에이전트 아님) 작업 세션에 연결된 대화에 「컴팩트 뒤 먼저 할 것」과 이 대화가 저장한 기록의 지도를 넣는다(대화 줄로만 찾는다, 0.9.20). 연결되지 않은 대화에는 아무것도 넣지 않는다(0.9.24)",
     "hook:codex:UserPromptSubmit:inbox": "Codex 입력 때 대화 정보(presence)를 다시 쓰고(없거나 깨졌으면 새로) 편지함에 쌓인 메시지를 넣고 비운다",
     "hook:codex:SubagentStart:subagent": "Codex 하위 에이전트에 읽기만 된다는 안내를 넣는다",
     "cli:map": "명령줄에서 작업 세션의 흐름 지도를 출력한다",
@@ -37,7 +37,7 @@
     "skill:research": "판단에 쓸 사실을 모으거나 만드는 법·원인·해결책을 찾기 시작할 때 부르는 조사 절차를 agent에게 준다 — 찾을 것이 정해진 조사는 직접 읽는 것이 기본(양이 많을 때만 에이전트 하나), 무엇이 나올지 모르는 탐색은 서로 모르는 여럿에게 따로, 결과는 항목마다 확인한 위치를 달아 원본과 대조한다(0.9.19)",
     "tool:send@antigravity": "Antigravity 대화에서 다른 Claude·Codex·Antigravity 대화로 메시지를 보낸다(Antigravity 도구 서버에만)",
     "hook:antigravity:SessionStart": "Antigravity 대화가 처음 시작될 때 대화 정보(presence)와 등록을 쓰고, 코어 지침·서버 안내문·작업 세션 머리(또는 연결 안 됨)·작업 맥락·첫 실행 안내를 시스템 메시지로 넣는다. 클라이언트가 둔 시작 파일이 있으면 그 작업 세션(·작업 브랜치)에 도구 호출 없이 연결한다. 시작 파일이 없고 agy 입력 기록에서 이 대화 첫 줄 바로 앞의 같은 workspace 줄이 같은 agy 프로세스에서 돈 대화의 /clear면 그 대화의 자리를 이어받고 「/clear 뒤 먼저 할 것」·기록 지도·앞 대화 최근 주고받기를 넣는다(0.9.20). 서브에이전트(invoke_subagent)로 판정되면 대화 안 작업 안내 하나만 넣고 대화 정보·작업 세션 연결을 쓰지 않으며 판정을 등록 파일에 남긴다",
-    "hook:antigravity:PreInvocation": "Antigravity 대화의 매 단계 앞에서 대화 정보를 다시 쓰고 편지함 메시지를 넣는다. /compact 입력이면 압축 요약 지시를 넣고, 새 압축 표시(CHECKPOINT)가 보이면 코어·작업 세션·작업 맥락·「컴팩트 뒤 먼저 할 것」과 기록 지도(0.9.20)·최근 대화 원문을 한 번 되살린다. 등록 파일에 판정이 없으면 서브에이전트인지 한 번 판정하고, 서브에이전트면 대화 정보를 쓰지 않고 남은 것은 지우며 압축 지시 없이 압축 뒤 대화 안 작업 안내 하나만 넣는다. 터미널 agy(ACP·print·--remote-agent 아님)의 사람 대화이고 그 프로세스에 처음이면 깨우기 열쇠 기록에 요청 표시를 만들고 등록 지시를 넣는다(0.9.18, /compact 단계 제외, 옛 Node도)",
+    "hook:antigravity:PreInvocation": "Antigravity 대화의 매 단계 앞에서 대화 정보를 다시 쓰고 편지함 메시지를 넣는다. /compact 입력이면 작업 세션에 연결된 대화에만 압축 요약 지시를 넣고(0.9.24, 연결 판단 실패면 넣지 않는다), 새 압축 표시(CHECKPOINT)가 보이면 코어·작업 세션·작업 맥락·「컴팩트 뒤 먼저 할 것」과 기록 지도(0.9.20)·최근 대화 원문을 한 번 되살린다(연결되지 않은 대화는 코어와 연결 안 됨 한 줄만, 0.9.24). 등록 파일에 판정이 없으면 서브에이전트인지 한 번 판정하고, 서브에이전트면 대화 정보를 쓰지 않고 남은 것은 지우며 압축 지시 없이 압축 뒤 대화 안 작업 안내 하나만 넣는다. 터미널 agy(ACP·print·--remote-agent 아님)의 사람 대화이고 그 프로세스에 처음이면 깨우기 열쇠 기록에 요청 표시를 만들고 등록 지시를 넣는다(0.9.18, /compact 단계 제외, 옛 Node도)",
     "hook:antigravity:PreToolUse": "Antigravity 대화가 셸 명령(run_command)을 부르기 직전, 플러그인 자기 깨우기 등록 명령과 글자까지 같으면 자동 승인(auto_approve)을, 그 밖과 입력 오류에는 허락(allow, agy 기본 정책에 맡김)을 돌려준다. hooks.json 명령은 상대 경로이고 셸 대체(|| echo)가 없다(agy 1.5.24는 훅 명령을 플러그인 폴더에서 돌리고(Linux·Windows), Windows에서는 셸 없이 돈다(1.5.13 Linux는 sh -c로 띄웠고, 1.5.24 이전 판의 상대 경로 훅은 확인 안 함)). 진입 스크립트가 뜨지 못하거나 훅이 10초(hooks.json timeout)를 넘기면 agy가 그 셸 명령을 거절한다 — 그 agy 프로세스의 모든 셸 명령이 막히는 실패다",
     "cli:antigravity-wake-register": "터미널 agy 셸에서 모델이 인자 없이 돌리는 깨우기 등록 명령. agy가 그 셸에 넘긴 LS 주소·열쇠와 자기 agy 프로세스(pid·시작 시각, Windows는 부모 사슬에서 매 턴 훅의 요청 표식이 있는 조상 — 0.9.21)를 깨우기 열쇠 기록에 남기고 '깨우기 등록됨' 한 줄(실패면 이유 한 줄)만 낸다. 열쇠는 내지 않는다"
   },
@@ -231,14 +231,14 @@
     {
       "id": "pol.compact-pointer",
       "kind": "처리",
-      "condition": "Claude 대화가 압축되기 직전, 또는 Antigravity 사람 대화에 /compact가 들어와 그 단계를 돌기 직전이고, node:sqlite를 쓸 수 있는 Node일 때",
+      "condition": "Claude 대화가 압축되기 직전, 또는 Antigravity 사람 대화에 /compact가 들어와 그 단계를 돌기 직전이고, node:sqlite를 쓸 수 있는 Node이며, 그 대화가 작업 세션에 연결됐을 때(그 순간 locate가 자리를 줄 때, 0.9.24)",
       "subject": "Claude 압축 훅과 Antigravity 매 턴 훅은",
-      "action": "호스트의 번호 절 요약 대신 한 줄 포인터만 쓰라고 지시한다. Antigravity 서브에이전트에는 이 지시를 넣지 않아 agy 요약이 그대로 남는다(되살릴 작업 세션이 없어 포인터의 약속이 사실이 아니다)",
+      "action": "호스트의 번호 절 요약 대신 한 줄 포인터만 쓰라고 지시한다. 작업 세션에 연결되지 않은 대화와 연결 판단에 실패한 때(색인 잠금 등)는 지시를 내지 않아 호스트 요약이 남는다(0.9.24: 포인터는 뒤에 작업 맥락이 들어온다는 약속에 기대므로 확실할 때만 낸다). Antigravity 서브에이전트에도 이 지시를 넣지 않아 agy 요약이 그대로 남는다(되살릴 작업 세션이 없어 포인터의 약속이 사실이 아니다)",
       "features": [
         "hook:claude:PreCompact",
         "hook:antigravity:PreInvocation"
       ],
-      "evidence": "R51 · R137(옛 Node — 빈 출력) · R165(Antigravity), R188(옛 Node — 없음), R195(서브에이전트 — 없음)"
+      "evidence": "R51 · R137(옛 Node — 빈 출력) · R165(Antigravity), R188(옛 Node — 없음), R195(서브에이전트 — 없음) · 0.9.24: R357·R358(Claude 연결 안 된 대화 — 빈 출력), R373(Antigravity 연결 안 된 대화 — 없음) · hosts/claude/hook.mjs PreCompact · hosts/antigravity/hook.mjs PreInvocation /compact"
     },
     {
       "id": "pol.send-not-self",
@@ -357,14 +357,14 @@
     {
       "id": "pol.recent-after-compact-clear",
       "kind": "표시",
-      "condition": "압축·/clear 직후에만",
+      "condition": "압축·/clear 직후, 작업 세션에 연결된 대화만(0.9.24). node:sqlite 없는 Node(연결을 읽을 수 없음)와 Claude 연결 판단 실패 때는 연결과 상관없이 넣는다(압축 요약이 이미 포인터일 수 있어 내용을 잃지 않는 쪽)",
       "subject": "Claude 시작 훅, Antigravity 매 턴 훅(압축 뒤 처음 한 번, 사람 대화만)과 Antigravity 시작 훅(터미널 /clear 이어받기 뒤, 앞 대화 기록 파일에서, 0.9.20)은",
       "action": "직전 주고받기 최대 5번의 원문을 넣는다(도구 호출·생각·알림 제외, 예산을 넘으면 오래된 것부터 빼고 한 번도 길면 본문을 자름). 한 번만 남았는데도 길면 사용자 말 1/3, 모델 답 2/3로 자르고 원문 경로를 적는다. Antigravity 서브에이전트의 압축 뒤에는 넣지 않는다",
       "features": [
         "hook:antigravity:PreInvocation",
         "hook:antigravity:SessionStart"
       ],
-      "evidence": "R50(시작: 빈 출력), R55(압축 뒤) · 0.9.15: core/recent.mjs renderRecent(두 앱 공용) · R166, R186(Antigravity), R342(Antigravity /clear 이어받기)"
+      "evidence": "R50(시작: 빈 출력), R55(압축 뒤) · 0.9.15: core/recent.mjs renderRecent(두 앱 공용) · R166, R186(Antigravity), R342(Antigravity /clear 이어받기) · 0.9.24: R362(Claude 연결 안 된 대화의 압축 — 빈 출력), R365·R368(/clear 앞 대화의 작업 세션이 있을 때 원문, 지운 뒤 빈 출력), R374(Antigravity 연결 안 된 대화의 압축 뒤 — 원문 없음), R136·R186(옛 Node — 들어감)"
     },
     {
       "id": "pol.no-host-tool-names",
@@ -920,14 +920,14 @@
       "kind": "표시",
       "condition": "Claude·Codex·Antigravity 사람 대화가 압축 뒤 시작할 때(Claude·Codex source compact, Antigravity 새 CHECKPOINT), Claude는 /clear 뒤에도, Antigravity는 터미널 /clear 이어받기 뒤에도(pol.agy-clear-same-process). Claude 프로그램 실행(sdk-*, HEAD_CONTEXT_PERSON=1 아님)·Codex 하위 에이전트(agent_id)·Antigravity 서브에이전트·재개는 제외",
       "subject": "Claude·Codex 시작 훅(recovery)과 Antigravity 훅은",
-      "action": "「컴팩트 뒤 먼저 할 것」(/clear면 「/clear 뒤 먼저 할 것」: 사용자가 이으라고 하면 복원, 새 일을 말하면 그 일)을 따로 낸다: 작업 브랜치면 첫 기록 `read entry` ID·요약과 마지막 다음(사용자가 정한 일인지 확인한 뒤 잇기), 메인이면 '메인의 다른 기록은 다른 대화 것일 수 있다, 할 일은 이 대화가 남긴 기록과 최근 대화에서 찾는다', 연결이 없으면 최근 대화에서 사용자가 정한 일. 그 뒤에 「이 대화가 남긴 기록」 지도를 붙인다(0.9.17, 0.9.20에 session 꼬리에서 떼어 따로) /clear 뒤 이어받을 자리가 없으면 아무것도 내지 않는다. 연결이 없고 이 대화의 기록도 없으면 지도는 빠진다",
+      "action": "「컴팩트 뒤 먼저 할 것」(/clear면 「/clear 뒤 먼저 할 것」: 사용자가 이으라고 하면 복원, 새 일을 말하면 그 일)을 따로 낸다: 작업 브랜치면 첫 기록 `read entry` ID·요약과 마지막 다음(사용자가 정한 일인지 확인한 뒤 잇기), 메인이면 '메인의 다른 기록은 다른 대화 것일 수 있다, 할 일은 이 대화가 남긴 기록과 최근 대화에서 찾는다', 그 뒤에 「이 대화가 남긴 기록」 지도를 붙인다(0.9.17, 0.9.20에 session 꼬리에서 떼어 따로). 작업 세션에 연결되지 않은 대화(압축·/clear 모두, /clear 뒤 이어받을 자리가 없는 경우 포함)에는 아무것도 내지 않는다(0.9.24, 그 전에는 압축 뒤 '최근 대화에서 사용자가 정한 일' 한 줄을 냈다)",
       "features": [
         "hook:claude:SessionStart:recovery",
         "hook:codex:SessionStart:recovery",
         "hook:antigravity:PreInvocation",
         "hook:antigravity:SessionStart"
       ],
-      "evidence": "core/conversation-map.mjs recoveryBlock·recoveryText · hosts/claude/hook.mjs recovery · hosts/codex/hook.mjs recovery · hosts/antigravity/hook.mjs · R324(작업 브랜치), R325(메인), R327(/clear), R329(/clear 뒤 압축), R330(sdk-cli — 없음), R334(Codex), R335(Codex 하위 에이전트 — 없음), R336(startup — 없음), R341(Antigravity 압축), R342(Antigravity /clear), R344(연결 안 됨 — 블록만)"
+      "evidence": "core/conversation-map.mjs recoveryBlock·recoveryText · hosts/claude/hook.mjs recovery · hosts/codex/hook.mjs recovery · hosts/antigravity/hook.mjs · R324(작업 브랜치), R325(메인), R327(/clear), R329(/clear 뒤 압축), R330(sdk-cli — 없음), R334(Codex), R335(Codex 하위 에이전트 — 없음), R336(startup — 없음), R341(Antigravity 압축), R342(Antigravity /clear), R344·R361(Claude 연결 안 됨 — 없음, 0.9.24), R367(/clear 앞 대화의 작업 세션이 없어짐 — 없음), R371(Codex 연결 안 됨 — 없음), R374(Antigravity 연결 안 됨 — 블록 없음)"
     },
     {
       "id": "pol.save-conversation-line",

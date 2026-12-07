@@ -439,7 +439,7 @@ for ev, groups in sorted(xj["hooks"].items()):
             features[f"hook:codex:{ev}:{part}"]["명령"] = f"scripts/codex-hook.mjs {part}"
 # Antigravity hook: 패키지 루트 hooks.json({<묶음>: {<이벤트>: [{command}]}}). 처리 = hosts/antigravity/hook.mjs#runHook 한 함수.
 # 두 이벤트가 한 함수를 지나므로, 이벤트마다 실행하지 않는 줄을 뺀 범위를 준다(독립 검수 1, 11-23).
-# SessionStart(start=true, restore=false): PreInvocation 블록, 복원 때만의 recentPart, 삼항의 store.locate 쪽을 지나지 않는다.
+# SessionStart(start=true, restore=false): PreInvocation 블록, 복원 때만의 recentPart 문(0.9.24부터 두 줄), 삼항의 store.locate 쪽을 지나지 않는다.
 # PreInvocation(start=false): 시작 때만의 instructionsFor·takeStart·시작 파일 처리 블록·store.start·guide를 지나지 않는다.
 AH = "hosts/antigravity/hook.mjs"
 aj = json.loads((pkg / "hooks.json").read_text())
@@ -465,7 +465,7 @@ def one(rel, text):
     ln = line_of(rel, text, AW)
     return (ln, ln) if ln else None
 AGY_CUTS = {
-    "SessionStart": [branch_range(AH, "if (event === 'PreInvocation') {", AW), one(AH, "if (restore) parts.push(recentPart("),
+    "SessionStart": [branch_range(AH, "if (event === 'PreInvocation') {", AW), branch_range(AH, "if (restore && (problem || place))", AW),
                      one(AH, ": store.locate(where)")],
     "PreInvocation": [one(AH, "if (start) parts.push(instructionsFor("), one(AH, "const request = start ? takeStart("),
                       branch_range(AH, "if (request) {", AW), one(AH, "? store.start("), one(AH, "if (start) parts.push(guide(")],

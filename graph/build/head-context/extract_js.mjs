@@ -135,6 +135,23 @@ function defOfSymbol(sym) {
   }
   return null;
 }
+// `let x = null; … x = F(…)` 뒤의 x.m(…): JavaScript라 x의 선언 타입이 비어 m을 찾지 못한다. 같은 블록에서 x에 넣는 값의
+// 타입마다 m을 찾아, 하나로 모이면 그것으로 잇는다(0.9.24 hosts/claude/hook.mjs의 store = sessions(…)).
+function assignedMember(pa) {
+  if (!ts.isIdentifier(pa.expression)) return null;
+  const sym = checker.getSymbolAtLocation(pa.expression), decl = sym?.valueDeclaration;
+  if (!decl || !ts.isVariableDeclaration(decl) || !(decl.parent.flags & ts.NodeFlags.Let)) return null;
+  const hits = new Set();
+  const walk = n => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && checker.getSymbolAtLocation(n.left) === sym) {
+      const d = defOfSymbol(checker.getTypeAtLocation(n.right).getProperty(pa.name.text));
+      if (d) hits.add(d);
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(decl.parent.parent.parent);
+  return hits.size === 1 ? [...hits][0] : null;
+}
 const refs = new Map(); // from|to -> {from,to,kinds:[],line}
 // 함수인 정의: 부르지 않고 가리키면 callback. 값(맨 위 변수 등)을 읽는 것은 02a의 reference 종류가 아니라 잇지 않는다.
 const FUNC_KINDS = new Set(['function', 'local_function', 'method', 'property_function', 'class']);
@@ -191,7 +208,7 @@ for (const sf of sources) {
         return [ts.isPropertyAccessExpression(e) ? e.name : e];
       };
       for (const target of callees(node.expression)) {
-      const d = defOfSymbol(checker.getSymbolAtLocation(target));
+      const d = defOfSymbol(checker.getSymbolAtLocation(target)) ?? (ts.isPropertyAccessExpression(target.parent) && target.parent.name === target ? assignedMember(target.parent) : null);
       if (d) addRef(from, d, 'call', line());
       // new C(…)는 C의 constructor도 부른다
       if (d && ts.isNewExpression(node) && defs.get(d).kind === 'class' && defs.has(`${d}.constructor`)) addRef(from, `${d}.constructor`, 'call', line());
