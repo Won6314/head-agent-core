@@ -17,8 +17,7 @@
       "modules": [
         "hosts/claude",
         "hosts/codex",
-        "hosts/antigravity",
-        "hosts/opencode"
+        "hosts/antigravity"
       ]
     },
     {
@@ -70,9 +69,6 @@
     },
     "hosts/antigravity": {
       "does": "Antigravity CLI·ACP 대화 등록, 시작·매 단계 주입, 시작 파일 연결, 살아 있음 판정, 편지함·깨우기, 보내기, 서브에이전트 판정, 터미널 깨우기 등록(요청·열쇠 기록·잠금 판정)·등록 명령 자동 승인, /clear 앞 대화 찾기(입력 기록)"
-    },
-    "hosts/opencode": {
-      "does": "요청마다 작업 맥락 넣기, 도구 호출에 대화 ID 채우기"
     },
     "core": {
       "does": "작업 세션·작업 브랜치·기록·할 일의 규칙과 저장, 작업 맥락 조립, 도구 서버",

@@ -233,9 +233,9 @@ INJECT = [
                                                           "code:hosts/codex/peer.mjs#codexPeer.accepts"]),
     ("hosts/antigravity/mcp.mjs", "peer.send(target", [AGY_PEER + ".send", "code:hosts/claude/peer.mjs#claudePeer.send",
                                                        "code:hosts/codex/peer.mjs#codexPeer.send"]),
-    # serve()가 받은 함수들: 앱마다 serveClaude·serveCodex·serveAntigravity·OpenCode 입구가 넘긴다
+    # serve()가 받은 함수들: 앱마다 serveClaude·serveCodex·serveAntigravity 입구가 넘긴다
     ("core/mcp.mjs", "conversationOf(request)", ["code:hosts/claude/mcp.mjs#serveClaude.conversationOf", "code:hosts/codex/mcp.mjs#serveCodex.conversationOf",
-                                                "code:hosts/opencode/mcp.mjs#conversationOf", "code:hosts/antigravity/mcp.mjs#serveAntigravity.conversationOf"]),
+                                                "code:hosts/antigravity/mcp.mjs#serveAntigravity.conversationOf"]),
     ("core/mcp.mjs", "agentOf(request)", ["code:hosts/codex/mcp.mjs#serveCodex.agentOf", "code:hosts/antigravity/mcp.mjs#serveAntigravity.agentOf"]),
     ("core/mcp.mjs", "projectOf(request)", ["code:hosts/codex/mcp.mjs#projectOf", "code:hosts/antigravity/mcp.mjs#serveAntigravity.projectOf"]),
     ("core/mcp.mjs", "readOnly(request)", ["code:hosts/claude/mcp.mjs#serveClaude.readOnly"]),
@@ -345,7 +345,7 @@ for name in json.loads(defs_js):
     sb = branch_range("core/mcp.mjs", "if (name === 'setup')", (ct["line"], ct["end_line"]))
     # 입구 callTool의 줄 범위: setup이 아닌 tool은 setup 분기를 지나지 않는다
     irng = None if name == "setup" else [(ct["line"], sb[0] - 1), (sb[1] + 1, ct["end_line"])]
-    feature(f"tool:{name}", "MCP tool", handler, 입구="code:core/mcp.mjs#callTool", 앱="Claude Code · Codex · OpenCode · Antigravity",
+    feature(f"tool:{name}", "MCP tool", handler, 입구="code:core/mcp.mjs#callTool", 앱="Claude Code · Codex · Antigravity",
             근거="core/mcp.mjs DEFINITIONS", 입구rng=irng, 공통=TOOLS_CALL)
 codex_mcp = (pkg / "hosts/codex/mcp.mjs").read_text()
 for name in re.findall(r"definition: \{\s*name: '(\w+)'", codex_mcp):
@@ -360,7 +360,7 @@ for meth in re.findall(r"method === '([\w/]+)'", mcp_src):
     if meth == "tools/call":
         continue
     feature(f"mcp:{meth}", "MCP 요청", "code:core/mcp.mjs#serve", rng=[branch_range("core/mcp.mjs", f"method === '{meth}'")],
-            앱="Claude Code · Codex · OpenCode · Antigravity", 근거="core/mcp.mjs serve")
+            앱="Claude Code · Codex · Antigravity", 근거="core/mcp.mjs serve")
 def preamble(rel, first_pattern):
     """'try {' 줄부터 첫 분기 앞까지: 모든 분기가 같이 지나는 줄."""
     L = src_lines(rel)
@@ -484,11 +484,6 @@ for group, evs in sorted(aj.items()):
         feature(f"hook:antigravity:{ev}", "hook", f"code:hosts/antigravity/hook.mjs#runHook", rng=rng, 앱="Antigravity",
                 근거=f"hooks.json(루트) {group} {ev}")
         features[f"hook:antigravity:{ev}"]["명령"] = "scripts/antigravity-hook.mjs"
-# OpenCode hook: 플러그인이 돌려주는 훅 객체의 키(이 패키지 manifest에는 없음 — 바깥 런타임이 싣는다).
-for d in code["defs"]:
-    if d["file"] == "hosts/opencode/plugin.mjs" and d["kind"] == "property_function" \
-            and d["parent"] == "code:hosts/opencode/plugin.mjs#server":
-        feature(f"hook:opencode:{d['qualname'][7:]}", "hook", d["id"], 앱="OpenCode", 근거="hosts/opencode/plugin.mjs (manifest 밖)")
 # CLI: process.argv를 읽는 scripts/ 파일 중 manifest·다른 코드가 실행하지 않는 것(그것은 그 기능의 코드).
 invoked = {r["to"] for r in code["refs"] if r["kind"] == "framework-invoked"}
 for f in sorted((pkg / "scripts").glob("*.mjs")):
@@ -684,7 +679,7 @@ for fid, f in features.items():
 reached |= {"code:scripts/hook.mjs", "code:scripts/codex-hook.mjs", "code:scripts/mcp.mjs", "code:scripts/codex-mcp.mjs",
             "code:scripts/antigravity-hook.mjs", "code:scripts/antigravity-mcp.mjs", "code:scripts/antigravity-pretool.mjs"}
 reached |= {f"code:scripts/{fid[4:]}.mjs" for fid in features if fid.startswith("cli:")}  # CLI 입구 파일
-for entry in ("code:scripts/mcp.mjs", "code:scripts/codex-mcp.mjs", "code:scripts/antigravity-mcp.mjs", "code:hosts/opencode/mcp.mjs"):
+for entry in ("code:scripts/mcp.mjs", "code:scripts/codex-mcp.mjs", "code:scripts/antigravity-mcp.mjs"):
     reached |= reach(entry)
 for n, v in nodes.items():  # 파일은 안의 정의 하나라도 도달하면 도달한 것
     if v["type"] == "코드" and v["props"].get("kind") not in ("product", "component", "module") and n in reached:

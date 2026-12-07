@@ -37,8 +37,7 @@
         ],
         "modules": [
           "hosts/claude",
-          "hosts/codex",
-          "hosts/opencode"
+          "hosts/codex"
         ],
         "what": "앱 포장이 파일을 직접 통째로 씀",
         "why": "앱 포장은 다른 앱의 파일도 다룬다. 남의 파일 쓰기에도 원자적 쓰기를 적용할지는 판단 거리다."

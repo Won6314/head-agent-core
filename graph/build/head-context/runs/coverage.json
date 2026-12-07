@@ -1,7 +1,7 @@
 {
  "tool:todo": {
   "실행된 정의": 58,
-  "그래프 도달 범위": 101,
+  "그래프 도달 범위": 100,
   "범위 밖에서 실행됨": [
    "code:core/platform.mjs#windowsProcessReader",
    "code:hosts/claude/mcp.mjs#serveClaude.live@15"
@@ -53,13 +53,12 @@
    "code:hosts/codex/register.mjs#dataDir",
    "code:hosts/codex/register.mjs#fileOf",
    "code:hosts/codex/register.mjs#registered",
-   "code:hosts/codex/register.mjs#threadOf",
-   "code:hosts/opencode/mcp.mjs#conversationOf"
+   "code:hosts/codex/register.mjs#threadOf"
   ]
  },
  "tool:list": {
   "실행된 정의": 62,
-  "그래프 도달 범위": 94,
+  "그래프 도달 범위": 93,
   "범위 밖에서 실행됨": [
    "code:core/platform.mjs#windowsProcessReader",
    "code:hosts/claude/mcp.mjs#serveClaude.live@15"
@@ -100,8 +99,7 @@
    "code:hosts/codex/register.mjs#dataDir",
    "code:hosts/codex/register.mjs#fileOf",
    "code:hosts/codex/register.mjs#registered",
-   "code:hosts/codex/register.mjs#threadOf",
-   "code:hosts/opencode/mcp.mjs#conversationOf"
+   "code:hosts/codex/register.mjs#threadOf"
   ]
  },
  "hook:claude:SubagentStart": {
@@ -201,7 +199,7 @@
  },
  "tool:save": {
   "실행된 정의": 90,
-  "그래프 도달 범위": 112,
+  "그래프 도달 범위": 111,
   "범위 밖에서 실행됨": [
    "code:core/platform.mjs#windowsProcessReader",
    "code:hosts/claude/mcp.mjs#serveClaude.live@15"
@@ -232,13 +230,12 @@
    "code:hosts/codex/register.mjs#dataDir",
    "code:hosts/codex/register.mjs#fileOf",
    "code:hosts/codex/register.mjs#registered",
-   "code:hosts/codex/register.mjs#threadOf",
-   "code:hosts/opencode/mcp.mjs#conversationOf"
+   "code:hosts/codex/register.mjs#threadOf"
   ]
  },
  "tool:read": {
   "실행된 정의": 73,
-  "그래프 도달 범위": 141,
+  "그래프 도달 범위": 140,
   "범위 밖에서 실행됨": [
    "code:core/platform.mjs#windowsProcessReader",
    "code:hosts/claude/mcp.mjs#serveClaude.live@15"
@@ -315,8 +312,7 @@
    "code:hosts/codex/register.mjs#dataDir",
    "code:hosts/codex/register.mjs#fileOf",
    "code:hosts/codex/register.mjs#registered",
-   "code:hosts/codex/register.mjs#threadOf",
-   "code:hosts/opencode/mcp.mjs#conversationOf"
+   "code:hosts/codex/register.mjs#threadOf"
   ]
  },
  "hook:claude:PreCompact": {

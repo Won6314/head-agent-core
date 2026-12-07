@@ -401,27 +401,6 @@ c.close()
 hook("codex-hook.mjs", ["context"], {"hook_event_name": "SessionStart", "session_id": X1, "cwd": str(PROJ), "source": "startup"}, "Codex SessionStart(startup) · context (작업 브랜치에 연결된 대화)")
 
 
-def opencode(what, session_id, parent=None, env=None):
-    js = """
-const [plugin, dir, sid, parent] = process.argv.slice(1);
-const m = await import(plugin);
-const client = { session: { get: async () => ({ data: { parentID: parent || null, title: 'demo-oc' } }) } };
-const hooks = await m.default.server({ directory: dir, client });
-const output = { system: [] };
-await hooks['experimental.chat.system.transform']({ sessionID: sid }, output);
-process.stdout.write(output.system.join('\\n\\n'));
-"""
-    p = subprocess.run(["node", "--input-type=module", "-e", js, str(PKG / "hosts" / "opencode" / "plugin.mjs"), str(PROJ), session_id, parent or ""],
-                       capture_output=True, text=True, env={**ENV, **(env or {})}, cwd=PROJ)
-    runs.append({"n": len(runs) + 1, "상태": STATE["label"], "종류": "opencode hook", "실행": what,
-                 "입력": {"훅": "experimental.chat.system.transform", "sessionID": session_id, **({"parentID": parent} if parent else {}), **({"env": env} if env else {})},
-                 "출력": scrub(p.stdout), "stderr": scrub(p.stderr), "종료": p.returncode})
-
-
-STATE["label"] = "OpenCode 대화(호스트 없이 플러그인 훅을 직접 부름, 검수 L5)"
-opencode("OpenCode 요청 · system.transform (HEAD_CONTEXT_SESSION=demo로 연결)", "ses_demo1", env={"HEAD_CONTEXT_SESSION": "demo"})
-opencode("OpenCode 요청 · system.transform (하위 세션)", "ses_child1", parent="ses_demo1")
-
 STATE["label"] = "대화 연결 파일이 깨진 뒤 도구 호출·Codex 훅(검수 L5)"
 for name in (f"claude-{C1}.json", f"codex-{X1}.json"):
     f = PROJ / ".head" / "state" / "conversations" / name
