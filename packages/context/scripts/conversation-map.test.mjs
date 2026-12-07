@@ -38,8 +38,6 @@ const compactHead = `${compactTitle}\n하던 일을 잇기 전에 복원부터 �
 const clearHead = `${clearTitle}\n이 대화는 /clear 전 대화의 자리(작업 세션·작업 브랜치)를 이어받았다. 사용자가 하던 일을 이으라고 하면 아래대로 복원부터 한다. 새 일을 말하면 그 일을 한다.`;
 const mainBody =
   '1. 최초 목적: 이 대화는 메인에서 일한다. 메인은 여러 대화가 함께 쓰므로, 메인의 다른 기록은 다른 대화 것일 수 있다. 할 일은 「이 대화가 남긴 기록」과 최근 대화에서 사용자가 정한 일에서 찾는다.\n2. 지금 할 일: 위에서 찾은 일이다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.';
-const looseBody =
-  '1. 최초 목적과 지금 할 일: 최근 대화에서 사용자가 정한 일을 찾는다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.';
 const blockOf = (text) => text.split(`\n\n${mapTitle}`)[0];
 const mapOf = (text) => text.slice(text.indexOf(mapTitle));
 const mapLines = (text) =>
@@ -408,11 +406,11 @@ test('map rendering: latest 15, summary/line caps, cross-session labels, closed 
   assert.ok(!claude(dir, 'unconnected').includes(mapTitle));
 });
 
-test('recovery blocks: literal compact/clear main, branch and loose; host gating and no session titles', () => {
+test('recovery blocks: literal compact/clear main and branch, none when unconnected; host gating and no session titles', () => {
   const { dir, s } = fixture();
   for (const source of ['compact', 'clear'])
     assert.equal(blockOf(claude(dir, 'A', source)), `${source === 'clear' ? clearHead : compactHead}\n${mainBody}`);
-  assert.equal(claude(dir, 'loose'), `${compactHead}\n${looseBody}`);
+  assert.equal(claude(dir, 'loose'), '');
   assert.equal(claude(dir, 'loose', 'clear'), '');
   s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
   save(s, 'A', 'purpose', { next: 'do this' });
@@ -436,10 +434,12 @@ test('recovery blocks: literal compact/clear main, branch and loose; host gating
   assert.equal(blockOf(codex(dir, 'X')), `${compactHead}\n${mainBody}`);
   for (const source of ['clear', 'resume', 'startup']) assert.equal(codex(dir, 'X', source), '');
   assert.equal(codex(dir, 'X', 'compact', { agent_id: 'a' }), '');
-  withGraphRead(dir, (g) => assert.equal(recoveryBlock(g, null, 'clear'), ''));
+  withGraphRead(dir, (g) => {
+    for (const source of ['compact', 'clear']) assert.equal(recoveryBlock(g, null, source), '');
+  });
 });
 
-test('Antigravity restore: context then compact map with old calls then recent; unconnected restore also recovers', () => {
+test('Antigravity restore: context then compact map with old calls then recent; unconnected restore keeps the host summary', () => {
   const { dir, s, main } = fixture('antigravity');
   save(s, 'A', 'new-agy');
   fs.appendFileSync(main, entry({ summary: 'old-agy', history: 'old', timestamp: new Date(at + 1000).toISOString() }));
@@ -467,9 +467,11 @@ test('Antigravity restore: context then compact map with old calls then recent; 
   const looseFile = jsonl(path.join(dir, 'loose.jsonl'), [
     { type: 'CHECKPOINT', status: 'DONE', step_index: 0, created_at: stamp },
   ]);
+  fs.writeFileSync(path.join(dir, '.head/config.json'), JSON.stringify({ first_run: { setup: 'done' } }));
   const loose = agy(dir, 'loose', 'PreInvocation', looseFile);
   assert.ok(loose.some((p) => p.includes('연결되지 않았')));
-  assert.ok(loose.includes(`${compactHead}\n${looseBody}`));
+  assert.ok(loose.some((p) => p.includes('# HEAD Core')));
+  assert.ok(!loose.some((p) => p.includes(compactTitle) || p.startsWith('# 최근 대화')));
 });
 
 test('Antigravity clear: history predecessor joins place, map and previous exchanges; negatives and start-file priority', () => {

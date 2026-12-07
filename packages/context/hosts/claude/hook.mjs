@@ -17,14 +17,16 @@ import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
 // for a task running inside it (fork, subagent) its agent id (writes are refused there).
 // SubagentStart tells such a task once that it reads records but does not write them. PreCompact turns the
-// host's summary into one pointer line. SessionStart runs three times, once per part,
+// host's summary into one pointer line, for a conversation that works in a work session only (any other
+// keeps the host's summary). SessionStart runs three times, once per part,
 // because the host caps each hook output separately (about 10,000 characters each,
 // measured on 2.1.303) and runs them side by side in no fixed order:
 //   session — the work session, context.md whole, this conversation's work branch. It
 //     gives the conversation its place and must always arrive.
 //   context — open work branches, to-dos, the record map, this branch's newest saves;
 //     over the cap it is cut down (fewer saves, shorter bodies, a shorter map).
-//   recent  — after a compact or /clear only: the last exchanges as they were said.
+//   recent  — after a compact or /clear of a conversation that works in a work session only: the last
+//     exchanges as they were said.
 //   core    — the core instructions, run as `core <i> <n>`: part i of n (one output holds
 //     about 10,000 characters). Not on resume or fork: the conversation already holds it.
 //     A project set up by 0.7 imported the core from CLAUDE.md; the core parts take that
@@ -54,6 +56,12 @@ try {
   const project = process.env.CLAUDE_PROJECT_DIR || input.cwd;
   event = input.hook_event_name;
   const source = input.source || 'startup';
+  let store = null;
+  const where = () => ({
+    conversation_id: input.session_id,
+    session_name: process.env.HEAD_CONTEXT_SESSION,
+    origins: store.connection(input.session_id) ? [] : ancestry(project, input),
+  });
   if (event === 'PreToolUse' && TOOL.test(input.tool_name || '')) {
     const { agent_id: _ignored, ...rest } = input.tool_input || {};
     const updatedInput = {
@@ -66,21 +74,20 @@ try {
     // A task inside this conversation (a fork or a subagent): one notice, nothing else.
     out('SubagentStart', SUBAGENT_NOTICE);
   } else if (event === 'PreCompact') {
-    // The one-line summary leans on the work context put back after the compact; an older Node
-    // cannot read it, so the host keeps its own summary there (the recent exchanges still come back).
-    if (!runtimeProblem()) process.stdout.write(compactInstruction());
+    // The one-line summary leans on the work context put back after the compact: only a conversation
+    // that works in a work session gets it. An older Node cannot read the work session, and a failure
+    // here outputs nothing: either way the host keeps its own summary.
+    if (!runtimeProblem()) {
+      store = sessions(project, { host: 'claude', hostInfo });
+      if (store.locate(where())) process.stdout.write(compactInstruction());
+    }
   } else if (event === 'SessionStart' && !input.agent_id && part !== 'core' && part !== 'recent' && runtimeProblem()) {
     // An older Node cannot read the work session: one line says why. The core and the recent
     // exchanges need no node:sqlite and still go in.
     if (part === 'session') out('SessionStart', runtimeProblem());
   } else if (event === 'SessionStart' && !input.agent_id) {
-    const store = sessions(project, { host: 'claude', hostInfo });
+    store = sessions(project, { host: 'claude', hostInfo });
     const quiet = source === 'resume' || source === 'fork'; // the conversation already holds its context
-    const where = () => ({
-      conversation_id: input.session_id,
-      session_name: process.env.HEAD_CONTEXT_SESSION,
-      origins: store.connection(input.session_id) ? [] : ancestry(project, input),
-    });
     if (part === 'session') {
       const info = {
         transcript_path: input.transcript_path,
@@ -158,16 +165,25 @@ try {
         out('SessionStart', store.recovery({ place, source, starts, read }));
       }
     } else if (part === 'recent' && (source === 'compact' || source === 'clear')) {
+      // Only a conversation that works in a work session gets its exchanges back. An older Node
+      // cannot tell, and a failure to tell puts them in: the summary may already be the pointer line.
+      let placed = true;
+      if (!runtimeProblem())
+        try {
+          placed = Boolean(store.locate(where()));
+        } catch (error) {
+          console.error(`head-context: ${error.message}`);
+        }
       // After /clear the exchanges are in the conversation /clear replaced.
       let transcript = input.transcript_path;
-      if (source === 'clear') {
+      if (placed && source === 'clear') {
         const before = ancestry(project, input).find((link) => link.kind === 'clear')?.conversation_id;
         const known = before && store.connection(before);
         transcript =
           known?.transcript_path ||
           (before && input.transcript_path ? path.join(path.dirname(input.transcript_path), `${before}.jsonl`) : null);
       }
-      if (transcript)
+      if (placed && transcript)
         out('SessionStart', recentPart(transcript, { timeZone: locations(project).timezone, budget: HOOK_BUDGET }));
     }
   }

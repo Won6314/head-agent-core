@@ -10,6 +10,8 @@ import { ownerOf, hostInfo, liveConversations, transcriptsOf } from '../hosts/cl
 import { ancestry, copiedFrom } from '../hosts/claude/recovery.mjs';
 import { runStart, runHook } from './hook-run.mjs';
 import { SUBAGENT_NOTICE } from '../core/mcp.mjs';
+import { UNCONNECTED } from '../core/recovery.mjs';
+import { locations } from '../core/storage.mjs';
 const root = process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir();
 // A fixture of what Claude Code writes down: one registry file per running conversation
 // (~/.claude/sessions), one record file per conversation (~/.claude/projects/<folder>),
@@ -482,6 +484,26 @@ test('after /clear the recent exchanges come from the conversation /clear replac
   );
   assert.match(parts.recent, /OLD-ASK-5[\s\S]*OLD-ANSWER-5$/);
   assert.doesNotMatch(parts.recent, /OLD-ASK-1 /);
+});
+test('after /clear a conversation whose predecessor\'s work session is gone gets no exchanges back', (t) => {
+  t.after(after);
+  const st = stage(),
+    s = api(st.dir);
+  s.create({ name: 'demo', context: 'D', conversation_id: 'old' });
+  const oldFile = st.transcript('old', [said('old', 'OLD-ASK', '2026-10-19T01:00:00.000Z'), shown('old', 'OLD-ANSWER')]);
+  st.running(process.pid, 'old');
+  s.start({ conversation_id: 'old', info: { transcript_path: oldFile } });
+  st.running(process.pid, 'new');
+  const newFile = st.transcript('new', [
+    said('new', '<command-name>/clear</command-name>', '2026-10-19T09:00:00.000Z'),
+  ]);
+  const input = { session_id: 'new', source: 'clear', cwd: st.dir, transcript_path: newFile };
+  const env = { env: { CLAUDE_PROJECT_DIR: st.dir } };
+  assert.match(runHook({ hook_event_name: 'SessionStart', ...input }, { ...env, part: 'recent' }), /OLD-ASK/);
+  fs.rmSync(path.join(locations(st.dir).topics, 'demo'), { recursive: true });
+  const { parts } = runStart(input, env);
+  assert.ok(parts.session.startsWith(UNCONNECTED));
+  assert.equal(parts.recent, '');
 });
 test('one work session with several live conversations: each has its own inbox address, kind and what it is doing', (t) => {
   t.after(after);

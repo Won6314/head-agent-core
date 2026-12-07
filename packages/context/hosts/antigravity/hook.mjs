@@ -65,7 +65,8 @@ export async function runHook() {
         if (start) parts.push(instructionsFor('antigravity'));
         const problem = runtimeProblem();
         let recovery = '',
-          clearedRecent = '';
+          clearedRecent = '',
+          place = null;
         if (problem) parts.push(problem);
         else {
           const store = sessions(project, { host: 'antigravity' });
@@ -90,7 +91,7 @@ export async function runHook() {
             session_name: process.env.HEAD_CONTEXT_SESSION || request?.session,
             origins: cleared ? [{ conversation_id: cleared, kind: 'clear' }] : [],
           };
-          const place = start
+          place = start
             ? store.start({ ...where, info: { transcript_path: transcript, entrypoint: 'antigravity-acp' } })
             : store.locate(where);
           if (place) {
@@ -122,11 +123,23 @@ export async function runHook() {
         if (start) parts.push(guide(project, { host: 'antigravity' }));
         if (recovery) parts.push(recovery);
         if (clearedRecent) parts.push(clearedRecent);
-        if (restore) parts.push(recentPart(rows, transcript, { timeZone: locations(project).timezone }));
+        // The exchanges come back to a conversation that works in a work session (an older Node cannot tell).
+        if (restore && (problem || place))
+          parts.push(recentPart(rows, transcript, { timeZone: locations(project).timezone }));
       }
     }
     if (event === 'PreInvocation') {
-      if (!parent && input.lastUserInput?.trim() === '/compact' && !runtimeProblem()) parts.push(compactInstruction());
+      // The one-line summary only for a conversation that works in a work session; any other, or a
+      // failure to tell, keeps the host's summary (and the inbox and wake below still go on).
+      if (!parent && input.lastUserInput?.trim() === '/compact' && !runtimeProblem()) {
+        try {
+          const store = sessions(project, { host: 'antigravity' });
+          if (store.locate({ conversation_id: id, session_name: process.env.HEAD_CONTEXT_SESSION, origins: [] }))
+            parts.push(compactInstruction());
+        } catch (error) {
+          console.error(`head-context: ${error.message}`);
+        }
+      }
       if (!parent && input.lastUserInput?.trim() !== '/compact') {
         try {
           const root = process.env.PLUGIN_ROOT;

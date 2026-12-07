@@ -80,12 +80,12 @@ Claude Code에서는 `mcp__plugin_head-context_session__<도구>`, Codex에서�
 
 - 작업 세션: 9,000자를 넘으면 context.md 앞부분과 전문 파일 경로. 연결이 없으면 연결 안 됨 한 줄. 첫 실행 안내도 여기.
 - 작업 맥락: 9,000자를 넘으면 이 순서로 줄여 맞춘다: 최근 본문 3→2→1개, 본문 앞부분 + `(전문: read entry <ID>)`, 지도 30→15줄. 열린 작업 브랜치·할 일·마지막 다음은 끝까지 남는다(load 결과는 줄이지 않음).
-- 복원(압축·/clear 직후만, 0.9.20): 「컴팩트 뒤 먼저 할 것」·「/clear 뒤 먼저 할 것」 블록과 「이 대화가 남긴 기록」 지도. 지도는 이 대화와 이어짐·/clear로 이어진 앞 대화가 저장한 기록의 최신 15줄(짧은 ID·시각·작업 브랜치·요약)이다. 메인 대화면 메인의 다른 기록은 다른 대화 것일 수 있다고 말한다. 기록은 머리의 `대화:` 줄로 찾고, 그 줄이 없는 옛 기록은 대화 기록 파일의 save 호출을 요약·시각으로 맞춰 찾는다(Claude Code·Antigravity). 복사·하위 에이전트에는 넣지 않는다.
-- 최근 대화(압축·/clear 직후만): 직전 주고받기 5번의 원문(사용자가 친 말·작업 중에 보낸 말·질문 창 답, 모델 답 중 보이는 글). 도구 호출·결과·생각·훅/시스템 알림·명령 줄은 빼고, 그 앞 사용자 말은 버린다. /clear 뒤에는 /clear 전 대화의 기록 파일에서 읽는다. 넘치면 앞쪽 주고받기부터 빼고 기록 파일 경로를 적는다.
+- 복원(작업 세션에 연결된 대화의 압축·/clear 직후만, 0.9.20·0.9.24): 「컴팩트 뒤 먼저 할 것」·「/clear 뒤 먼저 할 것」 블록과 「이 대화가 남긴 기록」 지도. 지도는 이 대화와 이어짐·/clear로 이어진 앞 대화가 저장한 기록의 최신 15줄(짧은 ID·시각·작업 브랜치·요약)이다. 메인 대화면 메인의 다른 기록은 다른 대화 것일 수 있다고 말한다. 기록은 머리의 `대화:` 줄로 찾고, 그 줄이 없는 옛 기록은 대화 기록 파일의 save 호출을 요약·시각으로 맞춰 찾는다(Claude Code·Antigravity). 복사·하위 에이전트에는 넣지 않는다.
+- 최근 대화(작업 세션에 연결된 대화의 압축·/clear 직후만, 0.9.24 — 연결을 읽을 수 없는 옛 Node와 연결 판단이 실패했을 때는 넣는다): 직전 주고받기 5번의 원문(사용자가 친 말·작업 중에 보낸 말·질문 창 답, 모델 답 중 보이는 글). 도구 호출·결과·생각·훅/시스템 알림·명령 줄은 빼고, 그 앞 사용자 말은 버린다. /clear 뒤에는 /clear 전 대화의 기록 파일에서 읽는다. 넘치면 앞쪽 주고받기부터 빼고 기록 파일 경로를 적는다.
 
 상한은 출력 하나마다 따로다(2.1.303 실측: 한 출력이 10,000자를 넘으면 2KB 미리보기와 파일 경로로 바뀌고, 9,000자 출력 넷은 합계 36,000자로 전부 들어옴). 출력들은 나란히 돌아 들어오는 순서가 정해져 있지 않다.
 
-압축 직전 훅(PreCompact)은 호스트의 요약 대신 한 줄 포인터만 쓰게 하는 지시를 낸다(`hosts/claude/compact.mjs`). 되살릴 것은 위 세 출력이 넣는다.
+압축 직전 훅(PreCompact)은 작업 세션에 연결된 대화에만(그 순간 `locate`가 자리를 줄 때, 0.9.24) 호스트의 요약 대신 한 줄 포인터만 쓰게 하는 지시를 낸다(`hosts/claude/compact.mjs`). 되살릴 것은 위 세 출력이 넣는다. 연결되지 않은 대화와 연결 판단이 실패한 때는 아무것도 내지 않아 호스트의 요약이 그대로 남고, 압축 뒤에는 코어 지침과 연결 안 됨 한 줄만 들어간다.
 
 ## 대화 알아보기 (Claude)
 
@@ -116,7 +116,7 @@ Row = {conversation_id,host:'claude'|'codex',title,address,reachable,last_at,ent
 
 ## 훅
 
-`hooks/hooks.json`: SessionStart 여섯 명령(`hook.mjs core 1 2|core 2 2|session|context|recent|recovery`), PreCompact 하나(요약 지시), SubagentStart 하나(대화 안 작업에 안내), PreToolUse 하나(`session` 서버 도구, setup 제외), 모드 하나(`hooks/conversations.mjs`: SendMessage의 `codex:` 대상). 하위 에이전트의 SessionStart는 건너뛴다. 파일 다시 붙이기 막기·스킬 목록 되살리기는 넣지 않았다(지금 버전에서 시험 뒤 정함).
+`hooks/hooks.json`: SessionStart 여섯 명령(`hook.mjs core 1 2|core 2 2|session|context|recent|recovery`), PreCompact 하나(요약 지시, 작업 세션에 연결된 대화만), SubagentStart 하나(대화 안 작업에 안내), PreToolUse 하나(`session` 서버 도구, setup 제외), 모드 하나(`hooks/conversations.mjs`: SendMessage의 `codex:` 대상). 하위 에이전트의 SessionStart는 건너뛴다. 파일 다시 붙이기 막기·스킬 목록 되살리기는 넣지 않았다(지금 버전에서 시험 뒤 정함).
 
 ## 파일·색인
 
@@ -164,7 +164,7 @@ agy plugin install https://github.com/Won6314/head-agent-core/tree/main/packages
 ```
 
 - SessionStart는 코어 지침, 서버 안내문, 작업 세션/연결 안 됨(+첫 실행 안내), 작업 맥락을 각각 `injectSteps` 시스템 메시지로 넣는다.
-- PreInvocation은 `/compact`에 공용 `compactInstruction()`을 넣고, 기록의 새 CHECKPOINT가 있으면 코어·작업 세션·작업 맥락·최근 주고받기 5번 원문을 한 번 되살린다. 새 프로세스 `session/load`는 새 CHECKPOINT가 없으면 아무것도 다시 넣지 않는다.
+- PreInvocation은 작업 세션에 연결된 대화의 `/compact`에 공용 `compactInstruction()`을 넣고(연결 판단이 실패하면 넣지 않는다), 기록의 새 CHECKPOINT가 있으면 코어·작업 세션·작업 맥락·복원 블록·최근 주고받기 5번 원문을 한 번 되살린다. 연결되지 않은 대화는 agy의 요약이 그대로 남고, 새 CHECKPOINT 뒤에는 코어와 연결 안 됨 한 줄만 넣는다(0.9.24). 새 프로세스 `session/load`는 새 CHECKPOINT가 없으면 아무것도 다시 넣지 않는다.
 - 매 도구 호출의 `_meta`의 `antigravity.google/conversation_id`가 대화 ID(ACP sessionId)다. `root_conversation_id`가 다르면 부른 대화의 프로젝트를 쓰고 기록 쓰기는 거절한다.
 - `invoke_subagent`로 뜬 서브에이전트는 대화 안 작업으로 다룬다. 훅 입력 `artifactDirectoryPath`의 `.system_generated/messages/`에 다른 대화가 보낸 `Message from Parent Agent` 메시지가 있으면 서브에이전트다. 서브에이전트에는 시작과 새 CHECKPOINT 뒤에 Claude·Codex 하위 에이전트와 같은 읽기만 안내 하나만 넣는다. 코어 지침, 서버 안내문, 작업 맥락, 최근 원문, `/compact` 지시는 넣지 않고, 작업 세션에 붙이거나 시작 파일을 건드리지 않으며, presence를 쓰지 않는다. 편지함은 사람 대화와 같게 넣는다. 이 판정은 공개되지 않은 agy 내부 파일에 기대므로, 찾지 못하면 사람 대화로 다룬다.
 - 주소는 **`antigravity:<ACP sessionId>`**, 앱 표시는 **`antigravity`**다. Antigravity 보내기의 delivery는 `started`(살아 있는 ACP 대화나 깨우기 등록을 마친 터미널 대화를 바로 깨움), `queued`(다음 입력 때 받음)다. `started`는 깨우기 신호가 수락됐다는 뜻이지 메시지 처리가 끝났다는 확인은 아니다. 일하는 중이면 다음 단계에서 받는다. 등록 안 된 터미널 대화·화면에서 떠난 대화·데스크톱 앱·살아 있지 않은 대화·깨우기 실패는 `queued`다.

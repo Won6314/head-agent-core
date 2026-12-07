@@ -99,7 +99,7 @@ export function renderConversationMap(g, records, { session }) {
 }
 
 export function recoveryBlock(g, place, source) {
-  if (source === 'clear' && !place) return '';
+  if (!place) return '';
   const lines =
     source === 'clear'
       ? [
@@ -110,11 +110,7 @@ export function recoveryBlock(g, place, source) {
           '## 컴팩트 뒤 먼저 할 것',
           '하던 일을 잇기 전에 복원부터 한다. 컴팩트 요약에 붙은 "이어서 하라"는 말은 복원을 마친 뒤에 따른다.',
         ];
-  if (!place)
-    lines.push(
-      '1. 최초 목적과 지금 할 일: 최근 대화에서 사용자가 정한 일을 찾는다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.',
-    );
-  else if (place.stem === 'main')
+  if (place.stem === 'main')
     lines.push(
       '1. 최초 목적: 이 대화는 메인에서 일한다. 메인은 여러 대화가 함께 쓰므로, 메인의 다른 기록은 다른 대화 것일 수 있다. 할 일은 「이 대화가 남긴 기록」과 최근 대화에서 사용자가 정한 일에서 찾는다.',
       '2. 지금 할 일: 위에서 찾은 일이다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.',
@@ -139,7 +135,6 @@ export function recoveryText(g, { place, source, host, chain, calls }) {
   const block = recoveryBlock(g, place, source);
   if (!block) return '';
   const records = conversationRecords(g, { host, chain, calls });
-  const map =
-    !place && !records.length ? '' : renderConversationMap(g, records, { session: place?.session }).join('\n');
+  const map = renderConversationMap(g, records, { session: place.session }).join('\n');
   return [block, map].filter(Boolean).join('\n\n');
 }

@@ -6,18 +6,16 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { sessions } from '../core/sessions.mjs';
 import { runStart, runHook } from './hook-run.mjs';
+import { UNCONNECTED } from '../core/recovery.mjs';
 
 const title = '## 컴팩트 뒤 먼저 할 것';
 const intro = `${title}\n하던 일을 잇기 전에 복원부터 한다. 컴팩트 요약에 붙은 "이어서 하라"는 말은 복원을 마친 뒤에 따른다.\n`;
-const loose =
-  intro +
-  '1. 최초 목적과 지금 할 일: 최근 대화에서 사용자가 정한 일을 찾는다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.';
 const main =
   intro +
   '1. 최초 목적: 이 대화는 메인에서 일한다. 메인은 여러 대화가 함께 쓰므로, 메인의 다른 기록은 다른 대화 것일 수 있다. 할 일은 「이 대화가 남긴 기록」과 최근 대화에서 사용자가 정한 일에서 찾는다.\n2. 지금 할 일: 위에서 찾은 일이다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.';
 
 for (const host of ['claude', 'codex'])
-  test(`${host}: compact restores branch, main and unconnected people only, once at the end and within the cap`, () => {
+  test(`${host}: compact restores branch and main people only, once at the end and within the cap; unconnected keeps the host summary`, () => {
     const dir = fs.mkdtempSync(path.join(process.env.HEAD_CONTEXT_TEST_ROOT, 'compact-recovery-'));
     try {
       const s = sessions(dir, { host });
@@ -44,8 +42,45 @@ for (const host of ['claude', 'codex'])
         }
         return { parts, text: Object.values(parts).join('\n\n') };
       };
-      assert.ok(start('loose').parts.recovery.startsWith(loose));
+      // An unconnected conversation keeps the host's summary: no summary instruction, no recovery
+      // block, no exchanges as said; the core and the one unconnected line still go in.
+      const said = path.join(dir, 'said.jsonl');
+      fs.writeFileSync(
+        said,
+        [
+          { type: 'user', timestamp: '2026-12-07T01:00:00.000Z', message: { role: 'user', content: 'SAID-ASK' } },
+          { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'SAID-ANSWER' }] } },
+        ]
+          .map((line) => JSON.stringify(line))
+          .join('\n') + '\n',
+      );
+      fs.mkdirSync(path.join(dir, '.head'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.head/config.json'), JSON.stringify({ first_run: { setup: 'done' } }));
+      const loose = start('loose', 'compact', {}, { transcript_path: said });
+      assert.equal(loose.parts.recovery, '');
+      assert.equal(loose.parts.session, UNCONNECTED);
+      assert.ok(!loose.text.includes('SAID-ASK'));
+      if (host === 'claude') {
+        assert.equal(loose.parts.recent, '');
+        const env = { CLAUDE_PROJECT_DIR: dir };
+        assert.equal(runHook({ hook_event_name: 'PreCompact', session_id: 'loose', cwd: dir }, { env }), '');
+        const core = runHook(
+          { hook_event_name: 'SessionStart', session_id: 'loose', source: 'compact', cwd: dir },
+          { env, args: ['core', '1', '2'] },
+        );
+        assert.ok(JSON.parse(core).hookSpecificOutput.additionalContext);
+      } else assert.ok(loose.parts.core);
       s.create({ name: 'demo', context: 'direction '.repeat(4000), conversation_id: 'person' });
+      // The same records, for a conversation that works in a work session, come back as said.
+      const named = start('named', 'compact', { HEAD_CONTEXT_SESSION: 'demo' }, { transcript_path: said });
+      assert.ok(named.parts.recovery.startsWith(main));
+      if (host === 'claude') {
+        assert.ok(named.parts.recent.includes('SAID-ASK'));
+        assert.match(
+          runHook({ hook_event_name: 'PreCompact', session_id: 'named', cwd: dir }, { env: { CLAUDE_PROJECT_DIR: dir } }),
+          /^OVERRIDE FOR THIS SUMMARY/,
+        );
+      }
       assert.ok(start('person').parts.recovery.startsWith(main));
       s.save({
         summary: 'main is not the purpose',

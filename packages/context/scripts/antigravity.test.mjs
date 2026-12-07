@@ -308,6 +308,8 @@ test('Antigravity: /compact instruction and new CHECKPOINT recovery once, across
   fs.writeFileSync(file, rows.map(JSON.stringify).join('\n') + '\n');
   hook(dir, data, { hookEventName: 'SessionStart', transcriptPath: file });
   assert.deepEqual(hook(dir, data, { transcriptPath: file, lastUserInput: '/compact' }), [compactInstruction()]);
+  // A conversation that does not work in a work session keeps agy's own summary.
+  assert.deepEqual(hook(dir, data, { conversationId: 'c2', transcriptPath: file, lastUserInput: '/compact' }), []);
   rows.push(row('CHECKPOINT', '# Resuming from a compaction'));
   const checkpoint = checkpointOf(rows);
   rows.push(row('USER_INPUT', '<USER_REQUEST>\nafter cut\n</USER_REQUEST>', 'USER_EXPLICIT'));
