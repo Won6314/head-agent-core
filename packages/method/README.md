@@ -12,6 +12,10 @@ HEAD가 일하는 방식을 더하는 애드온 플러그인이다. 코어 플�
 
 포장은 head-context와 같다. Claude Code는 `.claude-plugin/plugin.json`, Codex는 `.codex-plugin/plugin.json`(`skills: ./skills`), Antigravity는 루트 `plugin.json`을 읽고 셋이 `skills/`를 같이 쓴다. 도구 서버와 훅은 없다.
 
+## 0.2.1에서 바뀐 것
+
+- `product-graph/references/release-sync.md` · `development/SKILL.md`: 화면·안내·유저 활동에 영향이 있는 배포(및 주기적 판 갱신)에서는 배포 전 대조 3·4번에 코드·패치 미수령 새 맥락의 **바뀐 화면·흐름 유저 입장 점검**과 **유저 시선 ↔ 코드·정책 대조** 축을 함께 돌리도록 추가했다(순수 내부·백엔드 변경은 생략).
+
 ## 0.2.0에서 바뀐 것
 
 - `product-planning` 스킬을 이 애드온으로 옮겼다(전에는 코어 저장소의 `packages/skills/product-planning`). 사람 결정용 PRD 4주제, 관찰 → 지표 → 측정 도출 사슬, 결정 문서와 그래프 패치 분리, `0→1` 초기 구축 절차를 더했다.
