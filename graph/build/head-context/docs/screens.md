@@ -101,8 +101,8 @@ agent는 이 지침대로 일한다. 0.9.10 코어 지침(HEAD Core 1/1)은 HEAD
 ## STA-02 시작 때 작업 세션
 
 - 출력 종류: 시작 훅이 넣는 글
-- 상태: 연결된 대화의 시작·/clear·압축 Antigravity: 시작(시작 파일·HEAD_CONTEXT_SESSION으로 연결됐을 때)과 압축 뒤 첫 단계, 사람 대화만
-- 원문: R48, R53, R121, R159·R160(Antigravity 시작 파일로 연결), R166(Antigravity 압축 뒤)
+- 상태: 연결된 대화의 시작·/clear·압축 Antigravity: 시작(시작 파일·HEAD_CONTEXT_SESSION으로 연결됐을 때)과 압축 뒤 첫 단계, 사람 대화만. 0.9.25: Codex도 시작 파일(`codex-<thread ID>.json`)로 첫 턴에 연결되고, 시작 파일의 `previous`(클라이언트의 /clear)로 Antigravity·Codex 새 대화가 앞 대화의 자리(작업 세션·작업 브랜치)를 이어받는다. 앞 대화에 자리가 있으면 그 자리가 시작 파일의 session·branch보다 먼저다
+- 원문: R48, R53, R121, R159·R160(Antigravity 시작 파일로 연결), R166(Antigravity 압축 뒤), 0.9.25: R378(Antigravity 시작 파일 session·branch), R380(Antigravity previous만 — 앞 대화 GP1의 clear-job), R383(session demo·branch ctx-1과 previous — 앞 대화 자리 cleardemo/clear-job), R394(Codex previous — 앞 대화 X7의 메인), R400(Codex branch clear-job과 previous — 앞 대화 자리 메인), R403(Codex session·branch — clear-job)
 - 공통 영역: CMN-01, CMN-03
 - 내는 기능: `hook:claude:SessionStart:session`, `hook:codex:SessionStart:session`, `hook:antigravity:SessionStart`, `hook:antigravity:PreInvocation`
 - 그리는 코드: `code:core/sessions.mjs#sessions.parts`
@@ -123,7 +123,7 @@ node:sqlite를 쓸 수 없는 Node에서는 이 출력 대신 ERR-05의 이유 �
 
 - 출력 종류: 시작 훅이 넣는 글
 - 상태: 대화가 작업 세션에 연결되지 않음(첫 실행 전이면 안내가 붙음). 0.9.19부터 초기설정을 마쳤고 방법론 애드온 단계가 기록되지 않았으면 연결 여부와 상관없이 이어서 안내가 붙는다(연결된 대화는 STA-02 뒤) Antigravity: 시작, 또는 압축 뒤 복원 때 연결 없음(첫 실행 안내는 시작 때만, 서브에이전트에는 나오지 않음)
-- 원문: R3(첫 실행 전), R60(/clear 뒤 이어받을 대화를 못 찾음), R67(Codex, 초기설정 뒤), R157(Antigravity 첫 실행 전), R158(Antigravity 연결 안 됨), R238~R242(0.9.17 Claude 프로그램 실행 sdk-cli — 빈 출력, HEAD_CONTEXT_PERSON=1이면 연결 안 됨, 초기설정 전 사람 대화와 대조), R48·R60·R63·R67·R108·R158(0.9.19 이어서 안내 — 애드온 물음), R305·R306(0.9.19 애드온 단계를 끝낸 뒤 — 안내 없음), R360·R366·R370·R374(0.9.24 연결 안 된 대화의 압축·/clear 뒤 — 코어와 이 한 줄만, 복원 블록·최근 대화 없음)
+- 원문: R3(첫 실행 전), R60(/clear 뒤 이어받을 대화를 못 찾음), R67(Codex, 초기설정 뒤), R157(Antigravity 첫 실행 전), R158(Antigravity 연결 안 됨), R238~R242(0.9.17 Claude 프로그램 실행 sdk-cli — 빈 출력, HEAD_CONTEXT_PERSON=1이면 연결 안 됨, 초기설정 전 사람 대화와 대조), R48·R60·R63·R67·R108·R158(0.9.19 이어서 안내 — 애드온 물음), R305·R306(0.9.19 애드온 단계를 끝낸 뒤 — 안내 없음), R360·R366·R370·R374(0.9.24 연결 안 된 대화의 압축·/clear 뒤 — 코어와 이 한 줄만, 복원 블록·최근 대화 없음), R385(0.9.25 Antigravity 시작 파일 previous가 자리 없는 대화 — 연결 안 됨, 복원 블록 없음), R406(0.9.25 Codex 잘못된 시작 파일 — 알림 한 줄 ERR-04#5 뒤 연결 안 됨)
 - 공통 영역: CMN-03
 - 내는 기능: `hook:claude:SessionStart:session`, `hook:codex:SessionStart:session`, `hook:antigravity:SessionStart`, `hook:antigravity:PreInvocation`
 - 그리는 코드: `code:core/project.mjs#guide`
@@ -150,8 +150,8 @@ node:sqlite를 쓸 수 없는 Node에서는 이 출력 대신 ERR-05의 이유 �
 ## STA-04 시작 때 작업 맥락
 
 - 출력 종류: 시작 훅이 넣는 글
-- 상태: 연결된 대화의 시작·/clear·압축 Antigravity: 시작(시작 파일·HEAD_CONTEXT_SESSION으로 연결됐을 때, 0.9.20부터 터미널 /clear 이어받기 뒤도 R342)과 압축 뒤 첫 단계, 사람 대화만
-- 원문: R49, R54, R122(9,000자를 넘어 줄임), R154(Codex, 작업 브랜치에 연결), R135·R139(node:sqlite 없는 Node — 빈 출력), R159·R160(Antigravity 시작 파일로 연결), R166(Antigravity 압축 뒤)
+- 상태: 연결된 대화의 시작·/clear·압축 Antigravity: 시작(시작 파일·HEAD_CONTEXT_SESSION으로 연결됐을 때, 0.9.20부터 터미널 /clear 이어받기 뒤도 R342)과 압축 뒤 첫 단계, 사람 대화만. 0.9.25: Codex 시작 파일과 시작 파일 previous(클라이언트 /clear)로 이어받은 Antigravity·Codex 대화도
+- 원문: R49, R54, R122(9,000자를 넘어 줄임), R154(Codex, 작업 브랜치에 연결), R135·R139(node:sqlite 없는 Node — 빈 출력), R159·R160(Antigravity 시작 파일로 연결), R166(Antigravity 압축 뒤), R380(Antigravity 시작 파일 previous), R395·R401(Codex 시작 파일 previous — context 칸이 session 칸과 같은 자리)
 - 공통 영역: CMN-02, CMN-03
 - 내는 기능: `hook:claude:SessionStart:context`, `hook:codex:SessionStart:context`, `hook:antigravity:SessionStart`, `hook:antigravity:PreInvocation`
 - 그리는 코드: `code:core/sessions.mjs#sessions.parts`
@@ -168,18 +168,18 @@ node:sqlite를 쓸 수 없는 Node에서는 이 출력 대신 ERR-05의 이유 �
 
 ## STA-05 최근 대화
 
-- 출력 종류: 시작 훅(Claude)·매 단계 훅(Antigravity, 압축 뒤 처음 한 번)·Antigravity 시작 훅(터미널 /clear 이어받기 뒤)이 넣는 글
-- 상태: 압축·/clear 직후, 작업 세션에 연결된 대화만(0.9.24. node:sqlite 없는 Node와 Claude 연결 판단 실패 때는 연결과 상관없이 넣는다). Antigravity: 대화 기록에 새 CHECKPOINT가 보인 첫 단계(사람 대화만, 연결된 대화 또는 옛 Node). 마지막 CHECKPOINT 앞 구간만 쓰고 `/` 명령 입력은 뺀다. 0.9.20부터 터미널 /clear로 앞 대화의 자리를 이어받은 첫 시작에도 앞 대화 기록 파일의 주고받기를 넣는다(R342)
-- 원문: R55, R136(node:sqlite 없는 Node에서도 들어감), R166(Antigravity), R186(Antigravity, node:sqlite 없는 Node), R342(Antigravity /clear 이어받기), R365(/clear 앞 대화가 연결됨 — 들어감). 없음: R362(Claude 연결 안 된 대화의 압축), R368(/clear 앞 대화의 작업 세션이 없어짐), R374(Antigravity 연결 안 된 대화의 압축 뒤)
-- 내는 기능: `hook:claude:SessionStart:recent`, `hook:antigravity:PreInvocation`, `hook:antigravity:SessionStart`
+- 출력 종류: 시작 훅(Claude)·매 단계 훅(Antigravity, 압축 뒤 처음 한 번)·Antigravity 시작 훅(터미널 /clear·시작 파일 previous 이어받기 뒤)·Codex 시작 훅 recovery 칸(시작 파일 previous 이어받기 뒤, 0.9.25)이 넣는 글
+- 상태: 압축·/clear 직후, 작업 세션에 연결된 대화만(0.9.24. node:sqlite 없는 Node와 Claude 연결 판단 실패 때는 연결과 상관없이 넣는다). Antigravity: 대화 기록에 새 CHECKPOINT가 보인 첫 단계(사람 대화만, 연결된 대화 또는 옛 Node). 마지막 CHECKPOINT 앞 구간만 쓰고 `/` 명령 입력은 뺀다. 0.9.20부터 터미널 /clear로 앞 대화의 자리를 이어받은 첫 시작에도 앞 대화 기록 파일의 주고받기를 넣는다(R342). 0.9.25: 클라이언트(모바일챗)가 시작 파일에 `previous`(앞 대화 ID)를 적은 /clear도 같다 — Antigravity 시작 훅과 Codex recovery 칸이, 이어받을 자리가 있을 때 앞 대화 기록 파일(연결 기록이나 Codex 등록 파일의 `transcript_path`)에서 주고받기를 넣는다. Codex는 rollout의 `item_completed` UserMessage·AgentMessage 글만 읽고, 마지막 `compacted` 뒤 구간을 쓰며 `/` 명령 입력·도구 호출은 뺀다(hosts/codex/recent.mjs exchanges → 같은 renderRecent). Codex 압축 뒤에는 여전히 넣지 않는다
+- 원문: R55, R136(node:sqlite 없는 Node에서도 들어감), R166(Antigravity), R186(Antigravity, node:sqlite 없는 Node), R342(Antigravity /clear 이어받기), R365(/clear 앞 대화가 연결됨 — 들어감), R380(Antigravity 시작 파일 previous — 앞 대화 GP1 주고받기 2번), R396·R399(Codex 시작 파일 previous — 앞 대화 X7 rollout의 압축 뒤 2번, `/status`·도구 호출 빠짐, 답 두 개가 한 번에). 없음: R362(Claude 연결 안 된 대화의 압축), R368(/clear 앞 대화의 작업 세션이 없어짐), R374(Antigravity 연결 안 된 대화의 압축 뒤), R383(앞 대화 GP2에 대화 기록 파일이 없음), R385(앞 대화에 자리가 없음 — 연결 안 됨), R404(Codex 시작 파일에 previous 없음), R409(Codex 압축 뒤)
+- 내는 기능: `hook:claude:SessionStart:recent`, `hook:antigravity:PreInvocation`, `hook:antigravity:SessionStart`, `hook:codex:SessionStart:recovery`
 - 그리는 코드: `code:core/recent.mjs#renderRecent`(0.9.15부터 Claude·Antigravity가 같이 쓴다)
 
 ### 개요
 호스트 요약 대신 직전 주고받기를 원문 그대로 돌려준다.
 
 ### 화면요소
-1. **머리** — `# 최근 대화 (직전 주고받기 n번, 원문)`. ← `hook:claude:SessionStart:recent` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart`
-2. **주고받기** — 최대 5번. 번호마다 `## n · 사용자 MM-DD HH:MM`(사람이 친 말, 질문 창 답은 tool 결과에서 뽑음)과 `## n · 답`(모델 답 중 보이는 글). 도구 호출·결과·생각·훅 알림은 뺀다. 문구: `## n · 사용자` ← `hook:claude:SessionStart:recent` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart`
+1. **머리** — `# 최근 대화 (직전 주고받기 n번, 원문)`. ← `hook:claude:SessionStart:recent` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` ← `hook:codex:SessionStart:recovery`
+2. **주고받기** — 최대 5번. 번호마다 `## n · 사용자 MM-DD HH:MM`(사람이 친 말, 질문 창 답은 tool 결과에서 뽑음)과 `## n · 답`(모델 답 중 보이는 글). 도구 호출·결과·생각·훅 알림은 뺀다. Codex(0.9.25)는 사용자 말 하나 뒤의 AgentMessage 여러 개를 한 답에 빈 줄로 잇는다(R396). 문구: `## n · 사용자` ← `hook:claude:SessionStart:recent` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` ← `hook:codex:SessionStart:recovery`
 3. **넘칠 때 기록 파일 경로** — 오래된 주고받기부터 빼고, 한 번만 남아도 길면 본문을 자르고, 대화 기록 파일 경로를 적는다(코드). 문구: `번은 상한 때문에 뺐습니다. 대화 기록 파일:` ← `hook:claude:SessionStart:recent` ← `hook:antigravity:PreInvocation`
 
 ### 화면 정책
@@ -188,8 +188,8 @@ node:sqlite를 쓸 수 없는 Node에서는 이 출력 대신 ERR-05의 이유 �
 ## STA-07 컴팩트·/clear 뒤 먼저 할 것과 이 대화가 남긴 기록
 
 - 출력 종류: 시작 훅이 넣는 글(Claude·Codex는 따로 나오는 recovery 출력, Antigravity는 시스템 메시지 한 덩어리). 0.9.19까지는 session 출력의 끝이었다
-- 상태: Claude·Codex 사람 대화의 압축 뒤 시작(source compact), Claude 사람 대화의 /clear 뒤 시작, Antigravity 사람 대화의 새 CHECKPOINT 뒤 첫 단계와 터미널 /clear 이어받기 뒤 첫 시작. 작업 세션에 연결된 대화만: 연결되지 않은 대화(압축·/clear 모두, /clear 뒤 이어받을 자리가 없는 경우 포함)에는 아무것도 없다(0.9.24, R344·R361·R367·R371·R374). 하위 에이전트(Codex agent_id)·Claude 프로그램 실행(sdk-*, HEAD_CONTEXT_PERSON=1 아님)·재개·처음 시작에는 없다
-- 원문: R324(Claude 작업 브랜치 map-job), R325(Claude 메인), R344·R361(Claude 연결 안 됨 — 없음, 0.9.24 전에는 블록만), R327(Claude /clear), R329(/clear 뒤 압축 — 사슬), R330(sdk-cli — 없음), R334(Codex 메인), R335(Codex 하위 에이전트 — 없음), R336(Codex startup — 없음), R341(Antigravity 압축), R342(Antigravity /clear)
+- 상태: Claude·Codex 사람 대화의 압축 뒤 시작(source compact), Claude 사람 대화의 /clear 뒤 시작, Antigravity 사람 대화의 새 CHECKPOINT 뒤 첫 단계와 터미널 /clear 이어받기 뒤 첫 시작. 0.9.25: 클라이언트(모바일챗)가 시작 파일에 `previous`를 적어 연 Antigravity·Codex 새 대화의 첫 시작(「/clear 뒤 먼저 할 것」, Codex는 startup·clear 시작의 recovery 칸, 다섯 칸의 순서와 상관없이 같은 자리 R399). Codex 안에서 친 /clear(시작 파일 없음)는 여전히 이어받지 않는다. 작업 세션에 연결된 대화만: 연결되지 않은 대화(압축·/clear 모두, /clear 뒤 이어받을 자리가 없는 경우 포함)에는 아무것도 없다(0.9.24, R344·R361·R367·R371·R374). 하위 에이전트(Codex agent_id)·Claude 프로그램 실행(sdk-*, HEAD_CONTEXT_PERSON=1 아님)·재개·처음 시작에는 없다
+- 원문: R324(Claude 작업 브랜치 map-job), R325(Claude 메인), R344·R361(Claude 연결 안 됨 — 없음, 0.9.24 전에는 블록만), R327(Claude /clear), R329(/clear 뒤 압축 — 사슬), R330(sdk-cli — 없음), R334(Codex 메인), R335(Codex 하위 에이전트 — 없음), R336(Codex startup — 없음), R341(Antigravity 압축), R342(Antigravity /clear). 0.9.25(「2. 최근 경과」, 「지금 할 일」은 3번): R324·R327·R329·R412(작업 브랜치 — `read recent`), R325·R334·R166(메인 — 맨 위 기록부터 `read entry`), R380(Antigravity 시작 파일 previous — 작업 브랜치, 지도에 앞 대화 GP1 기록), R383(previous 사슬 GP3→GP2→GP1의 기록), R396(Codex 시작 파일 previous — 메인, 지도에 앞 대화 X7 기록 둘), R399(Codex recovery가 session보다 먼저 — 같은 블록), R409(Codex 압축 뒤 메인). 없음: R385(앞 대화에 자리가 없음), R404(시작 파일에 previous 없음), R408(잘못된 시작 파일)
 - 공통 영역: 없음
 - 내는 기능: `hook:claude:SessionStart:recovery`, `hook:codex:SessionStart:recovery`, `hook:antigravity:PreInvocation`, `hook:antigravity:SessionStart`
 - 그리는 코드: `code:core/conversation-map.mjs#recoveryBlock`, `code:core/conversation-map.mjs#renderConversationMap`
@@ -198,14 +198,15 @@ node:sqlite를 쓸 수 없는 Node에서는 이 출력 대신 ERR-05의 이유 �
 압축이나 /clear 뒤 하던 일을 잇기 전에, 이 대화가 처음 무엇을 하려 했는지와 지금 할 일을 먼저 되찾게 한다(0.9.17). 0.9.20부터 이 대화(와 이어짐·/clear로 이어진 앞 대화)가 저장한 기록만 모은 지도를 함께 보여, 여러 대화가 함께 쓰는 메인에서도 남의 기록을 자기 일로 잇지 않게 한다. 모델은 도구를 부르지 않고 훅이 넣는다.
 
 ### 화면 흐름
-agent는 이 블록대로 작업 브랜치를 시작한 목적을 `read entry`로 읽고, 마지막 기록의 다음이 사람이 정한 일인지 최근 대화에서 확인한 뒤 잇는다. 메인이면 할 일을 지도와 최근 대화에서 찾는다. 지도 줄의 짧은 ID로 `read entry`를 부르면 그 기록의 본문을 읽는다.
+agent는 이 블록대로 작업 브랜치를 시작한 목적을 `read entry`로 읽고, 0.9.25부터 `read recent`로 최근 기록 본문을 읽은 뒤(메인이면 지도 맨 위 기록부터 `read entry`), 마지막 기록의 다음이 사람이 정한 일인지 최근 대화에서 확인한 뒤 잇는다. 메인이면 할 일을 지도와 최근 대화에서 찾는다. 지도 줄의 짧은 ID로 `read entry`를 부르면 그 기록의 본문을 읽는다.
 
 ### 화면요소
 1. **머리** — `## 컴팩트 뒤 먼저 할 것`(압축) 또는 `## /clear 뒤 먼저 할 것`(/clear)과 그 아래 한 줄. 압축은 복원을 먼저 하라는 줄, /clear는 사용자가 하던 일을 이으라고 하면 아래대로 복원부터 하고, 새 일을 말하면 그 일을 하라는 줄이다. ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` 문구: `하던 일을 잇기 전에 복원부터 한다`
 2. **최초 목적** — 작업 브랜치면 read entry와 첫 기록 짧은 ID, 첫 기록 요약. 메인이면 '메인은 여러 대화가 함께 쓰므로, 메인의 다른 기록은 다른 대화 것일 수 있다'와 할 일을 이 대화가 남긴 기록과 최근 대화에서 찾으라는 말(0.9.20, read recent 권유는 뺌). ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` → `tool:read` 문구: `로 이 작업 브랜치를 시작한 목적(문제·목표·조건)을 읽는다`
-3. **지금 할 일** — 경우마다 다르다. 작업 브랜치: 마지막 기록의 다음과, 그것이 사용자가 정한 일인지 최근 대화에서 확인한 뒤 이으라는 말(다음이 없으면 최근 대화에서 사용자가 마지막으로 정한 일). 메인: 위에서 찾은 일이고 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인하라는 말(R325). ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` 문구: `이 다음은 기록을 남긴 대화가 적은 계획이다`
-4. **기록 지도 머리** — `## 이 대화가 남긴 기록 (최신이 위)`와 이 대화·앞 대화가 저장한 기록이라는 설명, 본문은 read entry로 읽는다는 줄(0.9.20). 연결됐는데 기록이 없으면 `(이 대화가 저장한 기록은 아직 없다)`(R166). ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` → `tool:read` 문구: `이 대화와 /clear·이어짐으로 이어진 앞 대화가 저장한 기록이다`
-5. **기록 지도 줄** — `- <짧은 ID> <MM-DD HH:MM> [<다른 작업 세션>] <작업 브랜치 또는 메인>( (끝남)·(중단)) · <요약>`. 최신 15줄, 요약 120자, 더 있으면 `(그 앞 n개 — 흐름 지도에 있다)`. 짧은 ID는 흐름 지도와 같다. 대화 줄로 찾은 기록과, 대화 기록 파일의 save 호출로 맞춘 옛 기록(R324의 A0, R341의 G0)이 함께 시각 순으로 나온다. ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` 문구: `— 흐름 지도에 있다`
+3. **최근 경과** — 0.9.25. 작업 브랜치(첫 기록이 있을 때): 「2. 최근 경과: `read recent`로 이 작업 브랜치의 최근 기록 본문을 읽는다.」. 메인: 「이 대화가 남긴 기록」에 줄이 있으면 맨 위 기록부터 `read entry <짧은 ID>`로 본문을 읽으라는 줄. 둘 다 '무엇을 했고 무엇이 정해졌는지 거기 있다'로 끝난다. 기록이 없는 작업 브랜치에는 이 줄이 없고 지금 할 일이 2번이다(코드). 세 앱 같은 글이다. ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` → `tool:read` 문구: `2. 최근 경과:`
+4. **지금 할 일** — 0.9.25부터 번호 3(기록 없는 작업 브랜치는 2). 경우마다 다르다. 작업 브랜치: 마지막 기록의 다음과, 그것이 사용자가 정한 일인지 최근 대화에서 확인한 뒤 이으라는 말(다음이 없으면 최근 대화에서 사용자가 마지막으로 정한 일). 메인: 위에서 찾은 일이고 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인하라는 말(R325). ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` 문구: `이 다음은 기록을 남긴 대화가 적은 계획이다`
+5. **기록 지도 머리** — `## 이 대화가 남긴 기록 (최신이 위)`와 이 대화·앞 대화가 저장한 기록이라는 설명, 본문은 read entry로 읽는다는 줄(0.9.20). 연결됐는데 기록이 없으면 `(이 대화가 저장한 기록은 아직 없다)`(R166). ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` → `tool:read` 문구: `이 대화와 /clear·이어짐으로 이어진 앞 대화가 저장한 기록이다`
+6. **기록 지도 줄** — `- <짧은 ID> <MM-DD HH:MM> [<다른 작업 세션>] <작업 브랜치 또는 메인>( (끝남)·(중단)) · <요약>`. 최신 15줄, 요약 120자, 더 있으면 `(그 앞 n개 — 흐름 지도에 있다)`. 짧은 ID는 흐름 지도와 같다. 대화 줄로 찾은 기록과, 대화 기록 파일의 save 호출로 맞춘 옛 기록(R324의 A0, R341의 G0)이 함께 시각 순으로 나온다. ← `hook:claude:SessionStart:recovery` ← `hook:codex:SessionStart:recovery` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart` 문구: `— 흐름 지도에 있다`
 
 ### 화면 정책
 - `pol.compact-recovery`
@@ -538,15 +539,16 @@ agent는 찾을 것이 정해진 조사면 작업 기록 → 프로젝트 조사
 
 - 출력 종류: 시작·입력 훅이 넣는 글
 - 상태: 훅 실행 중 오류. Antigravity 도구 전 훅(PreToolUse)은 실패해도 이 줄을 내지 않는다. 입력 오류(R269)에는 허락(allow)이 나간다. 0.9.21부터 훅 명령은 상대 경로이고 셸 대체 `|| echo`가 없다(R351. agy 1.5.24는 훅을 플러그인 폴더에서 돌리고(Linux·Windows), Windows에서는 셸 없이 돈다). 진입 스크립트가 뜨지 못하거나(R270, 종료 1·출력 없음) 10초를 넘기면 agy가 그 셸 명령을 거절한다(1.5.15·1.5.24 Linux 측정)(`pol.hook-failure-says`, `pol.agy-wake-register-approve`)
-- 원문: R64(.head/config.json이 깨짐), R161(Antigravity 시작 파일의 없는 작업 세션), R229(Antigravity 편지함 폴더를 읽을 수 없음)
+- 원문: R64(.head/config.json이 깨짐), R161(Antigravity 시작 파일의 없는 작업 세션), R229(Antigravity 편지함 폴더를 읽을 수 없음), R386(0.9.25 Antigravity 시작 파일에 session 없이 branch만), R406(0.9.25 Codex 잘못된 시작 파일 — session 칸만 알림, R407·R408 context·recovery는 빈 출력)
 - 내는 기능: `hook:claude:SessionStart:core`, `hook:claude:SessionStart:session`, `hook:claude:SessionStart:context`, `hook:claude:SessionStart:recent`, `hook:claude:SessionStart:recovery`, `hook:claude:SubagentStart`, `hook:codex:SessionStart:core`, `hook:codex:SessionStart:session`, `hook:codex:SessionStart:context`, `hook:codex:SessionStart:instructions`, `hook:codex:SessionStart:recovery`, `hook:codex:UserPromptSubmit:inbox`, `hook:codex:SubagentStart:subagent`, `hook:antigravity:SessionStart`, `hook:antigravity:PreInvocation`
 - 그리는 코드: `code:hosts/claude/hook.mjs`, `code:hosts/codex/hook.mjs`, `code:hosts/antigravity/hook.mjs#runHook`
 
 ### 화면요소
 1. **실패 한 줄** — `head-context: 이 훅(<부분>)이 작업 맥락을 넣지 못했습니다: <이유>`. Claude는 시작·하위 에이전트 훅, Codex는 시작·입력·하위 에이전트 훅이 실패하면 낸다(각 훅의 catch). ← `hook:claude:SessionStart:session` ← `hook:claude:SessionStart:context` ← `hook:claude:SessionStart:core` ← `hook:claude:SessionStart:recent` ← `hook:claude:SessionStart:recovery` ← `hook:claude:SubagentStart` ← `hook:codex:SessionStart:session` ← `hook:codex:SessionStart:context` ← `hook:codex:SessionStart:core` ← `hook:codex:SessionStart:instructions` ← `hook:codex:SessionStart:recovery` ← `hook:codex:UserPromptSubmit:inbox` ← `hook:codex:SubagentStart:subagent`
 2. **설정 파일 이유** — `설정 파일을 읽을 수 없습니다(JSON 오류). 고치기 전에는 기록 위치를 알 수 없어 기록을 읽거나 쓰지 않습니다: <경로> …` 기록 위치를 읽는 훅이 낸다. ← `hook:claude:SessionStart:session` ← `hook:claude:SessionStart:context` ← `hook:codex:SessionStart:session` ← `hook:codex:SessionStart:context` ← `hook:codex:UserPromptSubmit:inbox`
-3. **Antigravity 실패 한 줄** — 부분 이름 없이 `head-context: 작업 맥락을 넣지 못했습니다: <이유>`. 시작 파일 오류(`시작 파일의 session은 …`, `작업 세션 '<이름>'이 없습니다.`)와 읽을 수 없는 편지함 폴더도 이 꼴이다(R229. Codex는 같은 경우 빈 편지함으로 보아 아무것도 내지 않는다 R230, `pol.inbox-unreadable-per-app`). 서브에이전트 판정은 실패해도 이 줄을 내지 않는다(R216). ← `hook:antigravity:SessionStart` ← `hook:antigravity:PreInvocation`
+3. **Antigravity 실패 한 줄** — 부분 이름 없이 `head-context: 작업 맥락을 넣지 못했습니다: <이유>`. 시작 파일 오류(`시작 파일의 session은 …`, `작업 세션 '<이름>'이 없습니다.`, 0.9.25 `시작 파일의 branch는 session과 함께 줍니다.`·`previous는 이전 대화 ID…`·`previous가 이 대화 자신입니다.`·`session(작업 세션 이름)이나 previous(이전 대화 ID)가 있어야 합니다.`)와 읽을 수 없는 편지함 폴더도 이 꼴이다(R229. Codex는 같은 경우 빈 편지함으로 보아 아무것도 내지 않는다 R230, `pol.inbox-unreadable-per-app`). 서브에이전트 판정은 실패해도 이 줄을 내지 않는다(R216). ← `hook:antigravity:SessionStart` ← `hook:antigravity:PreInvocation`
 4. **Antigravity 복원 실패 한 줄** — 압축 뒤 첫 단계나 터미널 /clear 이어받기에서 복원 블록·기록 지도·앞 대화 최근 주고받기를 만들다 실패하면 그 덩어리 자리에 이 줄이 들어가고, 코어·작업 세션·작업 맥락 등 나머지 출력은 그대로 나간다(0.9.20, 코드). 문구: `복원 블록과 이 대화가 남긴 기록 지도를 넣지 못했습니다` ← `hook:antigravity:PreInvocation` ← `hook:antigravity:SessionStart`
+5. **Codex 시작 파일 알림 한 줄** — 0.9.25. `head-context: 시작 파일을 쓰지 못했습니다: <이유>`(이유는 Antigravity 시작 파일 오류와 같은 글). startup·clear 시작에서 시작 파일이 잘못됐으면 session 칸만 작업 세션 머리(또는 연결 안 됨) 앞에 이 줄을 내고, 대화는 시작 파일 없이 시작한다(다른 칸은 아무것도 내지 않는다). 파일은 지우지 않고 1일 지나면 정리된다(R406~R408). 문구: `시작 파일을 쓰지 못했습니다` ← `hook:codex:SessionStart:session`
 
 ### 화면 정책
 - `pol.hook-failure-says`

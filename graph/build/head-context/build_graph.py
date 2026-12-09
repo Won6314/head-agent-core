@@ -440,7 +440,7 @@ for ev, groups in sorted(xj["hooks"].items()):
 # Antigravity hook: 패키지 루트 hooks.json({<묶음>: {<이벤트>: [{command}]}}). 처리 = hosts/antigravity/hook.mjs#runHook 한 함수.
 # 두 이벤트가 한 함수를 지나므로, 이벤트마다 실행하지 않는 줄을 뺀 범위를 준다(독립 검수 1, 11-23).
 # SessionStart(start=true, restore=false): PreInvocation 블록, 복원 때만의 recentPart 문(0.9.24부터 두 줄), 삼항의 store.locate 쪽을 지나지 않는다.
-# PreInvocation(start=false): 시작 때만의 instructionsFor·takeStart·시작 파일 처리 블록·store.start·guide를 지나지 않는다.
+# PreInvocation(start=false): 시작 때만의 instructionsFor·takeStart·시작 파일 처리 블록(0.9.25부터 'if (request?.session) {')·store.start·guide를 지나지 않는다.
 AH = "hosts/antigravity/hook.mjs"
 aj = json.loads((pkg / "hooks.json").read_text())
 arun = defs["code:hosts/antigravity/hook.mjs#runHook"]
@@ -468,7 +468,7 @@ AGY_CUTS = {
     "SessionStart": [branch_range(AH, "if (event === 'PreInvocation') {", AW), branch_range(AH, "if (restore && (problem || place))", AW),
                      one(AH, ": store.locate(where)")],
     "PreInvocation": [one(AH, "if (start) parts.push(instructionsFor("), one(AH, "const request = start ? takeStart("),
-                      branch_range(AH, "if (request) {", AW), one(AH, "? store.start("), one(AH, "if (start) parts.push(guide(")],
+                      branch_range(AH, "if (request?.session) {", AW), one(AH, "? store.start("), one(AH, "if (start) parts.push(guide(")],
 }
 # 0.9.18: 도구 전 훅(PreToolUse, matcher run_command)은 따로 된 진입(scripts/antigravity-pretool.mjs)과 결정 함수다.
 AGY_OWN_ENTRY = {"PreToolUse": ("code:hosts/antigravity/pretool.mjs#decide", "scripts/antigravity-pretool.mjs")}

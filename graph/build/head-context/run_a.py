@@ -1316,5 +1316,106 @@ agy(agy_in(G56, "PreInvocation", lastUserInput="/compact"), "Antigravity PreInvo
 trow(G56, "CHECKPOINT", "# Resuming from a compaction")
 agy(agy_in(G56, "PreInvocation", lastUserInput="계속"), "Antigravity PreInvocation (압축 뒤 첫 단계: 새 CHECKPOINT, 연결 안 된 대화)")
 
+# 0.9.25: 새 대화를 직접 여는 클라이언트(모바일챗)의 /clear — 시작 파일 previous로 Antigravity·Codex 새 대화가
+# Claude /clear처럼 앞 대화의 자리를 이어받고, 연결 기록에 previous, 「/clear 뒤 먼저 할 것」·기록 지도·앞 대화 최근 원문.
+# Codex도 시작 파일(codex-<thread>.json)을 읽는다. 복원 블록에 「2. 최근 경과」 단계(작업 브랜치 read recent, 메인 read entry).
+def state_file(kind, host, cid):
+    f = STATE_DIR / kind / f"{host}-{cid}.json"
+    return json.loads(f.read_text()) if f.exists() else None
+def start_files(what, inp):
+    names = sorted(x.name for x in start_dir.iterdir()) if start_dir.exists() else []
+    measure(what, inp, "\n".join(names) or "(없음)")
+def connection_of(what, host, cid):
+    c = state_file("conversations", host, cid)
+    keep = {k: c.get(k) for k in ("session", "branch", "previous") if k in c} if c else None
+    measure(what, {"파일": f".head/state/conversations/{host}-<{cid[-3:]}>.json", "본 칸": "session·branch·previous"},
+            json.dumps(keep, ensure_ascii=False) if keep is not None else "(없음)")
+STATE["label"] = "0.9.25 시작 파일 previous — 작업 세션 cleardemo 준비"
+CP0 = "cccccccc-0000-4000-8000-000000000375"
+s = Server("mcp.mjs")
+s.rpc("initialize", {"protocolVersion": "2025-06-18"})
+s.call("create", {"name": "cleardemo", "context": "# cleardemo\n\n모바일챗 /clear를 이어받는 시험.", "conversation_id": CP0}, "작업 세션 cleardemo 만들기(CP0)")
+s.call("branch", {"action": "create", "branch": "clear-job", "conversation_id": CP0}, "작업 브랜치 clear-job 열기(CP0)")
+s.call("save", {"summary": "clear-job 시작: 로그인 버튼 두 번 눌림을 막는다", "history": "문제: 버튼을 두 번 누르면 요청이 두 번 간다. 목표: 요청 중 버튼을 막는다.",
+                "next": "버튼 막기 구현", "conversation_id": CP0}, "clear-job 첫 기록(CP0)")
+s.close()
+STATE["label"] = "0.9.25 Antigravity 시작 파일 previous(모바일챗 /clear)"
+GP1, GP2, GP3, GP4, GP5 = (gid(i) for i in range(75, 80))
+(start_dir / f"antigravity-{GP1}.json").write_text(json.dumps({"session": "cleardemo", "branch": "clear-job"}))
+agy(agy_in(GP1, "SessionStart", lastUserInput="이어서"), "Antigravity SessionStart (시작 파일: session cleardemo, branch clear-job — GP1)")
+a = Server("antigravity-mcp.mjs", cwd=APKG)
+a.rpc("initialize", {"protocolVersion": "2025-06-18"})
+a.call("save", {"summary": "GP1 기록: 요청 중 버튼 막기 구현", "history": "요청이 끝날 때까지 disabled. 시험 통과.", "next": "모바일 화면에서 확인"},
+       "Antigravity GP1 저장(clear-job)", meta=M(GP1))
+a.close()
+exchange(GP1, "로그인 버튼이 두 번 눌려", "요청이 끝날 때까지 버튼을 막겠습니다.")
+exchange(GP1, "그렇게 해", "구현했고 시험이 통과했습니다. 기록을 남겼습니다.")
+(start_dir / f"antigravity-{GP2}.json").write_text(json.dumps({"previous": GP1}))
+agy(agy_in(GP2, "SessionStart", lastUserInput="/clear 뒤 계속"), "Antigravity SessionStart (시작 파일: previous GP1만 — 클라이언트 /clear)")
+start_files("Antigravity 시작 파일 폴더 (GP2 시작 뒤)", {"폴더": ".head/state/start/"})
+connection_of("Antigravity GP2 연결 기록", "antigravity", GP2)
+(start_dir / f"antigravity-{GP3}.json").write_text(json.dumps({"session": "demo", "branch": "ctx-1", "previous": GP2}))
+agy(agy_in(GP3, "SessionStart", lastUserInput="계속"), "Antigravity SessionStart (시작 파일: session demo·branch ctx-1과 previous GP2 — 앞 대화 자리가 먼저)")
+connection_of("Antigravity GP3 연결 기록", "antigravity", GP3)
+(start_dir / f"antigravity-{GP4}.json").write_text(json.dumps({"previous": gid(999)}))
+agy(agy_in(GP4, "SessionStart", lastUserInput="계속"), "Antigravity SessionStart (시작 파일: previous가 자리 없는 대화)")
+(start_dir / f"antigravity-{GP5}.json").write_text(json.dumps({"branch": "clear-job"}))
+agy(agy_in(GP5, "SessionStart", lastUserInput="계속"), "Antigravity SessionStart (시작 파일: session 없이 branch만 — 잘못된 파일)")
+start_files("Antigravity 시작 파일 폴더 (GP5 시작 뒤)", {"폴더": ".head/state/start/"})
+
+STATE["label"] = "0.9.25 Codex 시작 파일 previous(모바일챗 /clear)"
+X7, X8, X9, X10, X11 = (f"019a0000-0000-7000-8000-000000000{n}" for n in (375, 376, 377, 378, 379))
+cx7 = {"hook_event_name": "SessionStart", "session_id": X7, "cwd": str(PROJ), "source": "startup", "transcript_path": str(HOME / ".codex" / "sessions" / f"{X7}.jsonl")}
+hook("codex-hook.mjs", ["session"], cx7, "Codex SessionStart(startup) · session (앞 대화 X7 등록)")
+c = Server("codex-mcp.mjs", cwd=CPKG)
+c.rpc("initialize", {"protocolVersion": "2025-06-18"})
+c.call("load", {"name": "cleardemo"}, "Codex X7 cleardemo 메인 불러오기", meta={"threadId": X7, "sessionId": X7})
+c.call("save", {"summary": "X7 메인 기록 1: 결제 화면 문구 정함", "history": "결제 버튼 문구를 '결제하기'로 정했다."}, "Codex X7 메인 저장 1", meta={"threadId": X7, "sessionId": X7})
+c.call("save", {"summary": "X7 메인 기록 2: 환불 안내 위치", "history": "환불 안내는 결제 버튼 아래."}, "Codex X7 메인 저장 2", meta={"threadId": X7, "sessionId": X7})
+c.close()
+def cx_item(t, type_, text):
+    return {"timestamp": f"2026-12-09T01:{t:02d}:00.000Z", "type": "event_msg",
+            "payload": {"type": "item_completed", "item": {"type": type_, "content": [{"type": "text" if type_ == "UserMessage" else "Text", "text": text}]}}}
+Path(cx7["transcript_path"]).parent.mkdir(parents=True, exist_ok=True)
+Path(cx7["transcript_path"]).write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in (
+    cx_item(0, "UserMessage", "압축 전에 한 말"), cx_item(1, "AgentMessage", "압축 전 답"),
+    {"timestamp": "2026-12-09T01:02:00.000Z", "type": "compacted", "payload": {"message": ""}},
+    cx_item(3, "UserMessage", "결제 화면 문구 정하자"), cx_item(4, "AgentMessage", "'결제하기'로 하겠습니다."),
+    {"timestamp": "2026-12-09T01:05:00.000Z", "type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "ToolCall", "name": "shell"}}},
+    cx_item(6, "UserMessage", "/status"),
+    cx_item(7, "UserMessage", "환불 안내는 어디 둘까"), cx_item(8, "AgentMessage", "결제 버튼 아래에 두겠습니다."), cx_item(9, "AgentMessage", "기록을 남겼습니다."),
+)) + "\n")
+(start_dir / f"codex-{X8}.json").write_text(json.dumps({"previous": X7}))
+cx8 = {**cx7, "session_id": X8, "transcript_path": str(HOME / ".codex" / "sessions" / f"{X8}.jsonl")}
+for part in ("core", "instructions", "session", "context", "recovery"):
+    hook("codex-hook.mjs", [part], cx8, f"Codex SessionStart(startup) · {part} (시작 파일: previous X7 — 클라이언트 /clear)")
+start_files("Codex 시작 파일 폴더 (X8 다섯 칸 뒤 — 지우지 않음)", {"폴더": ".head/state/start/"})
+connection_of("Codex X8 연결 기록", "codex", X8)
+(start_dir / f"codex-{X9}.json").write_text(json.dumps({"session": "cleardemo", "branch": "clear-job", "previous": X7}))
+cx9 = {**cx7, "session_id": X9, "transcript_path": str(HOME / ".codex" / "sessions" / f"{X9}.jsonl")}
+for part in ("recovery", "session", "context"):
+    hook("codex-hook.mjs", [part], cx9, f"Codex SessionStart(startup) · {part} (시작 파일: branch clear-job과 previous X7, recovery 먼저)")
+connection_of("Codex X9 연결 기록", "codex", X9)
+stale_cx = start_dir / "codex-019a0000-0000-7000-8000-00000000dead.json"
+stale_cx.write_text(json.dumps({"session": "cleardemo"}))
+os.utime(stale_cx, (old, old))
+(start_dir / f"codex-{X10}.json").write_text(json.dumps({"session": "cleardemo", "branch": "clear-job"}))
+cx10 = {**cx7, "session_id": X10, "transcript_path": str(HOME / ".codex" / "sessions" / f"{X10}.jsonl")}
+for part in ("session", "recovery"):
+    hook("codex-hook.mjs", [part], cx10, f"Codex SessionStart(startup) · {part} (시작 파일: session cleardemo, branch clear-job — previous 없음)")
+start_files("Codex 시작 파일 폴더 (하루 지난 codex 파일이 있던 뒤)", {"폴더": ".head/state/start/"})
+(start_dir / f"codex-{X11}.json").write_text(json.dumps({"previous": X11}))
+cx11 = {**cx7, "session_id": X11, "transcript_path": str(HOME / ".codex" / "sessions" / f"{X11}.jsonl")}
+for part in ("session", "context", "recovery"):
+    hook("codex-hook.mjs", [part], cx11, f"Codex SessionStart(startup) · {part} (잘못된 시작 파일: previous가 자기 자신)")
+hook("codex-hook.mjs", ["recovery"], {**cx8, "source": "compact"}, "Codex SessionStart(compact) · recovery (X8 — 메인 「2. 최근 경과」)")
+STATE["label"] = "0.9.25 복원 블록 「최근 경과」 — Claude /clear(작업 브랜치)"
+CP1 = "cccccccc-0000-4000-8000-000000000376"
+registry75 = HOME / ".claude" / "sessions" / "987675.json"
+registry75.write_text(json.dumps({"pid": 987675, "sessionId": CP0}))
+claude_start("startup", CP0, parts=("session",))
+registry75.write_text(json.dumps({"pid": 987675, "sessionId": CP1}))
+claude_start("clear", CP1, parts=("session", "recovery"))
+
 OUT.write_text(json.dumps(runs, ensure_ascii=False, indent=1))
 print(len(runs), "runs")
