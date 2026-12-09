@@ -1,9 +1,10 @@
 import { serve } from '../../core/mcp.mjs';
-import { registered, callerOf, UNREGISTERED } from './register.mjs';
+import { registered, callerOf } from './register.mjs';
+import { remembered } from './trust.mjs';
 import { codexLive, readPresence } from './threads.mjs';
 import { deliverToCodex } from './deliver.mjs';
 // Codex names the conversation on every tool call (_meta.threadId); its folder is what the
-// start hook registered for it. With no register the call stops (PROJECT_UNKNOWN): a project
+// start hook registered for it. With no register the call stops with why (trust.mjs): a project
 // from the environment is not evidence of this conversation's project.
 // A task a conversation spawned is never registered itself: its conversation's folder is used.
 const projectOf = (request) => registered(callerOf(request).conversation)?.cwd || null;
@@ -57,7 +58,7 @@ const sendTool = (peers) => ({
 export function serveCodex({ peers = [] } = {}) {
   return serve({
     projectOf,
-    unknownProject: UNREGISTERED,
+    unknownProject: remembered(),
     host: 'codex',
     conversationOf: (request) => callerOf(request).conversation || request.params?.arguments?.conversation_id,
     agentOf: (request) => callerOf(request).agent,

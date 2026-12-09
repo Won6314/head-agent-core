@@ -13,7 +13,8 @@ The product-neutral skeleton for a HEAD-led agent installation: the coordinating
 
 | Package | Owns |
 |---|---|
-| `packages/context/` | The `head-context` Claude Code plugin, published through this repository's marketplace. Install and upgrade: [packages/context/README.md](packages/context/README.md) |
+| `packages/context/` | The `head-context` Claude Code (and Antigravity) plugin, published through this repository's marketplace. Install and upgrade: [packages/context/README.md](packages/context/README.md) |
+| `packages/context-codex/` | head-context의 Codex 설치 폴더(생성 사본, 손대지 않음; `packages/context/scripts/build-codex.mjs`가 만들고 `packages/context-codex.source.json`이 원본 커밋을 적음). Codex는 `.agents/plugins/marketplace.json`으로 이것을 설치한다 |
 | `packages/core/` | `head/HEAD_CORE.md` (always-loaded principles), `docs/`, `theory/` |
 | `packages/method/` | The `head-method` add-on plugin: the `product-planning`, `development`, and `product-graph` skills, each with condition-selected `references/`. See [packages/method/README.md](packages/method/README.md) |
 | `packages/skills/` | Advertised top-level skills: `delegate-once`, `agent-reply` (`start-job` and `research` ship in `head-context`; the durable `plan-run` Run workflow is retired) |

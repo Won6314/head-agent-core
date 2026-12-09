@@ -7,7 +7,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { runHook } from './hook-run.mjs';
 import { sessions } from '../core/sessions.mjs';
-import { UNREGISTERED } from '../hosts/codex/register.mjs';
+import { UNREGISTERED } from '../hosts/codex/trust.mjs';
 import { callTool, instructionsFor, PROJECT_UNKNOWN, FORK_WRITE_REFUSED, SUBAGENT_NOTICE } from '../core/mcp.mjs';
 import { CORE_SOURCE, coreParts, migrateImport, setupTool } from '../core/project.mjs';
 import { dataDir } from '../hosts/codex/register.mjs';
@@ -197,10 +197,14 @@ test('Codex tool server: the conversation from _meta.threadId, the project from 
   const bound = JSON.parse(fs.readFileSync(path.join(dir, '.head/state/conversations/codex-th1.json'), 'utf8'));
   assert.equal(bound.host, 'codex');
   assert.equal(bound.session, 'demo');
+  // Run from the source, not a Codex install: Codex is not asked; th1's register says hooks ran here before.
   assert.equal(unknown.result.isError, true);
-  assert.equal(unknown.result.content[0].text, UNREGISTERED);
-  assert.match(UNREGISTERED, /Hook → 플러그인에서 제공 → Head Context → 모두 신뢰/);
-  assert.match(UNREGISTERED, /Trust all and continue/);
+  assert.equal(unknown.result.content[0].text, UNREGISTERED.unknown(true));
+  for (const text of [UNREGISTERED.modified, UNREGISTERED.untrusted, UNREGISTERED.unknown(true)]) {
+    assert.match(text, /Hook → 플러그인에서 제공 → Head Context → 모두 신뢰/);
+    assert.match(text, /Trust all and continue/);
+  }
+  assert.match(UNREGISTERED.unknown(true), /업데이트 뒤일 가능성이 큽니다/);
 });
 test('Codex subagent: a thread the conversation spawned reads through its conversation and writes nothing; its hooks keep to it', () => {
   const dir = fresh(),
@@ -332,7 +336,9 @@ test('review B2: an unregistered Codex conversation stops at PROJECT_UNKNOWN eve
     HEAD_CONTEXT_CODEX_DATA: data,
   });
   assert.equal(reply.result.isError, true);
-  assert.equal(reply.result.content[0].text, UNREGISTERED);
+  // No conversation was ever registered in this data folder: the first trust is the likely cause.
+  assert.equal(reply.result.content[0].text, UNREGISTERED.unknown(false));
+  assert.match(reply.result.content[0].text, /처음 신뢰가 필요할 가능성이 큽니다/);
   assert.doesNotMatch(reply.result.content[0].text, /PROJECT_A_ONLY/);
 });
 test('review I1: migrateImport takes only the import lines out and keeps every other byte', () => {

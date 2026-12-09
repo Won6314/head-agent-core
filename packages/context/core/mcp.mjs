@@ -50,9 +50,12 @@ export const APP_INSTRUCTIONS = {
 // host without one).
 export const instructionsFor = (host) =>
   APP_INSTRUCTIONS[host] ? `${INSTRUCTIONS}\n\n${APP_INSTRUCTIONS[host]}` : INSTRUCTIONS;
-export const VERSION = JSON.parse(
-  fs.readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8'),
-).version;
+// The version of the manifest this copy ships with: the Claude one in the source package, the
+// Codex one in the Codex folder (packages/context-codex carries no .claude-plugin).
+const manifest = ['../.claude-plugin/plugin.json', '../.codex-plugin/plugin.json']
+  .map((f) => new URL(f, import.meta.url))
+  .find((url) => fs.existsSync(url));
+export const VERSION = JSON.parse(fs.readFileSync(manifest, 'utf8')).version;
 const string = { type: 'string' };
 // 필수 인자가 빠졌을 때 이유까지 알리는 문구. 없으면 일반 문구를 쓴다.
 const missing = { create: { context: CONTEXT_REQUIRED } };
@@ -229,6 +232,8 @@ export function callTool(store, name, args, conversation_id, project, readOnly =
 // options may then be a function of the project.
 export const PROJECT_UNKNOWN =
   '이 대화의 프로젝트를 알 수 없습니다. 대화를 새로 시작하거나 다시 열어 주세요(시작할 때 프로젝트를 등록합니다).';
+// unknownProject: what a call whose project is not known answers — text, or a function of the
+// request (awaited) for a host that works out why (Codex: hosts/codex/trust.mjs).
 // tools: a host's own tools beside these ([{definition, call({project, args, conversation_id,
 // request}) → text}], awaited): Codex's send.
 // agentOf(request): the task inside the conversation that makes this call, when the host names
@@ -282,7 +287,8 @@ export async function serve({
         const problem = runtimeProblem();
         if (problem) throw new Error(problem);
         const dir = projectOf ? projectOf(request) : project;
-        if (!dir) throw new Error(unknownProject);
+        if (!dir)
+          throw new Error(typeof unknownProject === 'function' ? await unknownProject(request) : unknownProject);
         const own = tools.find((t) => t.definition.name === params.name);
         const text = own
           ? await own.call({
