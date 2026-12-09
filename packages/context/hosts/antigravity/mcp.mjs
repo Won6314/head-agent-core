@@ -18,7 +18,7 @@ export function serveAntigravity({ peers = [] } = {}) {
         definition: {
           name: 'send',
           description:
-            '다른 대화에 보냅니다. threadId는 conversations의 보낼 곳 그대로. Antigravity의 delivery는 started(살아 있는 ACP 대화나 깨우기 등록을 마친 터미널 대화를 바로 깨움; 일하는 중이면 다음 단계에서 받음), queued(다음 입력 때 받음; 등록 안 된 터미널 대화·화면에서 떠난 대화·데스크톱 앱·깨우기 실패 포함)입니다. started는 처리가 끝났다는 확인이 아닙니다.',
+            '다른 대화에 보냅니다. threadId는 conversations의 보낼 곳 그대로. Antigravity의 delivery는 started(살아 있는 ACP 대화나 깨우기 등록을 마친 터미널 대화를 바로 깨움; 일하는 중이면 다음 단계에서 받음), queued(다음 입력 때 받음; 등록 안 된 터미널 대화·화면에서 떠난 대화·데스크톱 앱·깨우기 실패 포함)입니다. started는 처리가 끝났다는 확인이 아닙니다. 받는 대화가 터미널에서 돌다 끝나 있으면 그 앱 명령줄로 한 턴 이어 돌려 넣고 resumed(이어 돌림을 띄움; 넣지 못하면 이 대화로 알림과 원문이 옴)로 답합니다.',
           inputSchema: {
             type: 'object',
             properties: { threadId: { type: 'string' }, prompt: { type: 'string' } },

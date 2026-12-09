@@ -1,0 +1,68 @@
+import { socketThere } from '../../core/platform.mjs';
+import { pidAlive } from '../../core/liveness.mjs';
+import { readTail } from '../../core/storage.mjs';
+import { isCodexProcess } from './threads.mjs';
+
+// Codex for the command-line turn (core/app-turn.mjs). A conversation run from a terminal is one
+// whose presence names the shared engine or a window running its own (presence mode, mode.mjs);
+// the desktop app and editors are apps. It has ended when its engine is gone: the shared engine's
+// socket, or the window's codex process.
+export const isTerminal = (presence) => presence?.mode === 'shared' || presence?.mode === 'embedded';
+export const ended = (presence) =>
+  (presence?.mode === 'shared' && !socketThere(presence.socket)) ||
+  (presence?.mode === 'embedded' && !(pidAlive(Number(presence.pid)) && isCodexProcess(presence.pid)));
+// The last turn_context of the conversation's records: 'full' when its sandbox was full access.
+export function lastPermission(transcript) {
+  const text = transcript ? readTail(transcript, 16 * 1024 * 1024) : null;
+  if (!text) return null;
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"turn_context"')) continue;
+    try {
+      const row = JSON.parse(lines[i]);
+      if (row.type !== 'turn_context') continue;
+      return row.payload?.sandbox_policy?.type === 'danger-full-access' ? 'full' : 'other';
+    } catch {
+      /* a cut line */
+    }
+  }
+  return null;
+}
+export const newArgs = ({ prompt, permission }) => [
+  'exec',
+  '--skip-git-repo-check',
+  '--json',
+  ...(permission === 'project' ? [] : ['-s', 'danger-full-access']),
+  prompt,
+];
+// `exec resume` takes no -s (measured: "unexpected argument '-s'").
+export const resumeArgs = ({ id, message, full }) => [
+  'exec',
+  'resume',
+  '--skip-git-repo-check',
+  '--json',
+  ...(full ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+  id,
+  message,
+];
+// `codex exec --json` prints one event per line; the first names the thread.
+export function parse(stdout, stderr, code) {
+  let id = null,
+    failure = null;
+  for (const l of String(stdout || '').split('\n')) {
+    if (!l.trim()) continue;
+    try {
+      const event = JSON.parse(l);
+      if (event.type === 'thread.started' && event.thread_id) id = event.thread_id;
+      if (event.type === 'turn.failed') failure = event.error?.message || 'turn.failed';
+      if (event.type === 'error' && event.message) failure = failure || event.message;
+    } catch {
+      /* not an event */
+    }
+  }
+  const all = `${stdout || ''}\n${stderr || ''}`;
+  const activeWriter = /active writer/.test(all);
+  const ok = code === 0 && !failure;
+  const error = ok ? null : failure || (stderr || '').trim().split('\n').filter(Boolean).pop() || `종료 코드 ${code}`;
+  return { id, ok, denied: false, error, activeWriter };
+}

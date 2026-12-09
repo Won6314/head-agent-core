@@ -109,7 +109,7 @@ export function desktopIndex() {
   return out;
 }
 // Which app wrote a conversation: the entrypoint field its records carry.
-function entrypointOf(file) {
+export function entrypointOf(file) {
   try {
     const fd = fs.openSync(file, 'r'),
       data = Buffer.alloc(64 * 1024);

@@ -25,6 +25,24 @@ export function agyOwner(pid = process.ppid, inspect = processOf, birth = proces
   return {};
 }
 
+// How an agy process runs its conversation, from its command line (presence `run`):
+//   acp      — `agy acp`, the ACP server a client (mobile chat, an editor) holds;
+//   print    — `-p`/`--print`/`--prompt`, one turn from the command line;
+//   remote   — `--remote-agent`;
+//   terminal — anything else: a person at a terminal.
+// The start hook's terminal check (wake registration) asks this too.
+const RUN_FLAGS = { p: 'print', print: 'print', prompt: 'print', 'remote-agent': 'remote' };
+export function runOf(argv) {
+  if (!Array.isArray(argv)) return null;
+  if (argv.includes('acp')) return 'acp';
+  for (const arg of argv) {
+    if (!/^--?[a-z-]+(=.*)?$/.test(arg)) continue;
+    const flag = RUN_FLAGS[arg.replace(/^--?/, '').split('=')[0]];
+    if (flag) return flag;
+  }
+  return 'terminal';
+}
+
 // The single liveness rule for all Antigravity list consumers. `at` is only
 // activity/order metadata; legacy presence without a pid is not live.
 // `fresh` reads the start time anew instead of from the Windows process listing kept for 5s.

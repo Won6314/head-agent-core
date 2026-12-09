@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sessions } from '../../core/sessions.mjs';
 import { HOOK_BUDGET, UNCONNECTED } from '../../core/recovery.mjs';
 import { locations, takeNotices } from '../../core/storage.mjs';
@@ -13,6 +14,7 @@ import { SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
+import { hookText } from '../../core/tf.mjs';
 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
 // for a task running inside it (fork, subagent) its agent id (writes are refused there).
@@ -33,6 +35,9 @@ import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK 
 //     line out (migrateImport) before giving the core. A conversation begun under 0.7 held
 //     the core through that import only, and on resume the host swaps in the CLAUDE.md as
 //     it is now: such a conversation (its records carry no core from this hook) gets it once.
+//   tf      — on start, /clear, compact and resume: a managed TF's manager gets its instructions and
+//     the status, a member its short notice (core/tf.mjs hookText). A conversation that replaced
+//     one in the TF (continued, /clear) takes over its place; a spawned one fills its slot.
 // Every tool of this server but setup (a project's, not a conversation's).
 const TOOL = /^mcp__plugin_head-context_session__(?!setup$)/;
 // Whether a conversation's records already carry the core this hook gives (its first part's line).
@@ -100,6 +105,9 @@ try {
       // A headless conversation its starter marked as a person's is not a copy.
       const person = process.env.HEAD_CONTEXT_PERSON === '1';
       if (person) info.person = true;
+      // The app that holds this conversation (mobile chat): never run from the command line.
+      const client = process.env.HEAD_CONTEXT_CLIENT || '';
+      if (client) info.client = client;
       const copy = isCopy(entrypoint) && !person;
       if (copy) {
         const parent =
@@ -108,7 +116,8 @@ try {
         if (parent && parent !== input.session_id) info.parent = parent;
       }
       const place = store.start({ ...where(), info });
-      if (!place && person) store.note(input.session_id, { person: true, entrypoint });
+      if (!place && (person || client))
+        store.note(input.session_id, { ...(person && { person: true }), entrypoint, ...(client && { client }) });
       // First run: refresh the project copy of the core (applies next start, since CLAUDE.md
       // is read before this hook), and on a fresh start add the short setup/survey guide.
       let first = '';
@@ -164,6 +173,20 @@ try {
         const read = (id, transcript) => claudeSaves(transcript || (dir ? path.join(dir, `${id}.jsonl`) : null), id);
         out('SessionStart', store.recovery({ place, source, starts, read }));
       }
+    } else if (part === 'tf' && ['startup', 'clear', 'compact', 'resume'].includes(source)) {
+      const previous = () =>
+        ancestry(project, input)
+          .filter((l) => l.kind === 'continued' || l.kind === 'clear')
+          .map((l) => l.conversation_id);
+      const text = hookText(project, {
+        host: 'claude',
+        id: input.session_id,
+        previous,
+        slot: process.env.HEAD_CONTEXT_TF_SLOT,
+        pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
+        budget: HOOK_BUDGET,
+      });
+      if (text) out('SessionStart', text);
     } else if (part === 'recent' && (source === 'compact' || source === 'clear')) {
       // Only a conversation that works in a work session gets its exchanges back. An older Node
       // cannot tell, and a failure to tell puts them in: the summary may already be the pointer line.

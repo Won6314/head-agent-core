@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sessions } from '../../core/sessions.mjs';
 import { coreParts, guide, refreshCore } from '../../core/project.mjs';
 import { instructionsFor, SUBAGENT_NOTICE } from '../../core/mcp.mjs';
@@ -16,6 +17,8 @@ import { takeStart } from './start.mjs';
 import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
+import { runOf } from './process.mjs';
+import { hookText } from '../../core/tf.mjs';
 
 const hookOutput = (parts) => ({
   injectSteps: parts.filter(Boolean).map((text) => ({ systemMessage: { systemMessage: text } })),
@@ -23,11 +26,7 @@ const hookOutput = (parts) => ({
 
 // A terminal agy (not ACP, not print mode, not remote agents) can be woken only after it hands
 // its LS address and CSRF token to a command the model runs. Ask once per agy process.
-const REMOTE_OR_PRINT = new Set(['p', 'print', 'prompt', 'remote-agent']);
-const terminalAgy = (argv) =>
-  Array.isArray(argv) &&
-  !argv.includes('acp') &&
-  !argv.some((arg) => /^--?[a-z-]+(=.*)?$/.test(arg) && REMOTE_OR_PRINT.has(arg.replace(/^--?/, '').split('=')[0]));
+const terminalAgy = (argv) => runOf(argv) === 'terminal';
 const WAKE_ASK = (
   command,
 ) => `head-context 깨우기 등록: 이 agy 프로세스는 아직 등록되지 않아, 다른 대화가 보낸 메시지로 이 대화를 깨울 수 없습니다. 사용자 물음에 답하기 전에 run_command로 아래 명령을 글자 그대로 한 번만 실행하세요. 인자를 붙이거나 따옴표·경로를 고치지 마세요. 출력은 한 줄이며 사용자에게 따로 설명하지 않아도 됩니다. 실행하지 못했거나 거절되면 다시 시도하지 말고 사용자 물음에 답하세요.
@@ -66,7 +65,8 @@ export async function runHook() {
         const problem = runtimeProblem();
         let recovery = '',
           clearedRecent = '',
-          place = null;
+          place = null,
+          cleared = null;
         if (problem) parts.push(problem);
         else {
           const store = sessions(project, { host: 'antigravity' });
@@ -74,14 +74,15 @@ export async function runHook() {
           // A start file that names the conversation it replaces (mobile chat's /clear) says so
           // outright. Otherwise history.jsonl, shared by every agy on this machine: the /clear
           // line counts only when the conversation it left ran in this same agy process.
-          let cleared = request?.previous || null;
-          if (!request) try {
-            const left = start && !request ? clearedFrom(id) : null,
-              owner = left ? readPresence(project, left) : null;
-            if (owner?.pid && owner.pid === presence.pid && owner.start === presence.start) cleared = left;
-          } catch (error) {
-            console.error(`head-context: ${error.message}`);
-          }
+          cleared = request?.previous || null;
+          if (!request)
+            try {
+              const left = start && !request ? clearedFrom(id) : null,
+                owner = left ? readPresence(project, left) : null;
+              if (owner?.pid && owner.pid === presence.pid && owner.start === presence.start) cleared = left;
+            } catch (error) {
+              console.error(`head-context: ${error.message}`);
+            }
           if (request?.session) {
             if (!store.names().includes(request.session)) throw new Error(`작업 세션 '${request.session}'이 없습니다.`);
             // The place of the conversation it replaces comes first (as for a Claude /clear);
@@ -127,6 +128,23 @@ export async function runHook() {
         if (start) parts.push(guide(project, { host: 'antigravity' }));
         if (recovery) parts.push(recovery);
         if (clearedRecent) parts.push(clearedRecent);
+        // A managed TF's manager gets its instructions and the status, a member its notice; the
+        // conversation a /clear left hands its TF place over, a spawned one fills its slot.
+        try {
+          parts.push(
+            hookText(project, {
+              host: 'antigravity',
+              id,
+              previous: cleared ? [cleared] : [],
+              slot: process.env.HEAD_CONTEXT_TF_SLOT,
+              pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
+              budget: HOOK_BUDGET,
+            }),
+          );
+        } catch (error) {
+          console.error(`head-context: ${error.message}`);
+          parts.push(`head-context: 이 훅(tf)이 관리 TF 안내를 넣지 못했습니다: ${error.message}`);
+        }
         // The exchanges come back to a conversation that works in a work session (an older Node cannot tell).
         if (restore && (problem || place))
           parts.push(recentPart(rows, transcript, { timeZone: locations(project).timezone }));

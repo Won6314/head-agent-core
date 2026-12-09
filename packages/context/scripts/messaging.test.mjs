@@ -103,6 +103,15 @@ const base = (method, params) => {
       return {};
   }
 };
+// A process that stands for a Codex window running its own engine: alive, with codex in its
+// command line (a window whose process ended gets a command-line turn instead, core/app-turn.mjs).
+const codexWindows = [];
+function codexWindow() {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', 'codex-window'], { stdio: 'ignore' });
+  codexWindows.push(child);
+  return child.pid;
+}
+process.on('exit', () => codexWindows.forEach((c) => c.kill()));
 // A Claude conversation's inbox socket, registered as Claude Code registers a running one:
 // <pid>.json and the key file with its peer token. Like Claude Code on Windows, it takes a
 // message only after a first line {"type":"auth","token":<peer token>}; any other first line
@@ -301,7 +310,7 @@ test('Codex send: to a Claude conversation, to a Codex one (woken or queued), an
   registerThread(data, 'caller', dir);
   writePresence(dir, { thread_id: 'caller', cwd: dir, engine: { mode: 'embedded', pid: 1, home: dir }, title: '창 A' });
   writePresence(dir, { thread_id: 'shared-b', cwd: dir, engine: { mode: 'shared', socket, home: dir } });
-  writePresence(dir, { thread_id: 'inside-c', cwd: dir, engine: { mode: 'embedded', pid: 1, home: dir } });
+  writePresence(dir, { thread_id: 'inside-c', cwd: dir, engine: { mode: 'embedded', pid: codexWindow(), home: dir } });
   const inbox = await claudeInbox(dir, 'c-1'),
     eng = await fakeEngine(socket, base);
   try {
@@ -438,7 +447,7 @@ test('from Claude: a message to codex:<id> goes through the relay; off the share
   const dir = fresh('inbox'),
     script = path.resolve('scripts/codex-hook.mjs'),
     relay = path.resolve('scripts/relay.mjs');
-  writePresence(dir, { thread_id: 'th1', cwd: dir, engine: { mode: 'embedded', pid: 1, home: '/h' } });
+  writePresence(dir, { thread_id: 'th1', cwd: dir, engine: { mode: 'embedded', pid: codexWindow(), home: '/h' } });
   const r = spawnSync(process.execPath, [relay, dir, 'codex:th1', 'claude:c-9', 'head-a'], {
     input: '확인 부탁',
     encoding: 'utf8',

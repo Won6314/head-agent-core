@@ -10,6 +10,9 @@ for (const key of Object.keys(process.env))
   if (/^(CLAUDE_CODE_|CLAUDECODE$|CLAUDE_PROJECT_DIR$|CLAUDE_PLUGIN_|HEAD_CONTEXT_(?!TEST_ROOT$))/.test(key))
     delete process.env[key];
 process.env.HOME = home;
+// A message to a conversation whose terminal process ended runs that app's command line
+// (core/app-turn.mjs): never the real app from a test. A test that wants a turn gives its own stand-in.
+for (const app of ['CLAUDE', 'CODEX', 'AGY']) process.env[`HEAD_CONTEXT_BIN_${app}`] = path.join(home, 'no-app', app);
 process.env.CLAUDE_CONFIG_DIR = path.join(home, '.claude');
 process.env.CODEX_HOME = path.join(home, '.codex');
 process.on('exit', () => {

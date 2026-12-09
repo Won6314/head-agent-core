@@ -374,7 +374,7 @@ test('one package carries both hosts: Codex manifest, hooks and a relative tool 
   const claude = JSON.parse(fs.readFileSync('hooks/hooks.json', 'utf8')).hooks.SessionStart[0].hooks.map((h) =>
     h.args.slice(1).join(' '),
   );
-  assert.deepEqual(claude, ['core 1 2', 'core 2 2', 'session', 'context', 'recent', 'recovery']);
+  assert.deepEqual(claude, ['core 1 2', 'core 2 2', 'session', 'context', 'recent', 'recovery', 'tf']);
 });
 
 // Review findings (검수 B1 first branch, B2, I1, I2), each as the reviewer reproduced it.

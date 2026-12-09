@@ -102,6 +102,11 @@ test('Codex folder: only what Codex runs or reads — no README, Claude manifest
     'scripts/codex-mcp.mjs',
     'hosts/codex/query.mjs',
     'hosts/codex/trust.mjs',
+    'scripts/tf.mjs',
+    'scripts/app-turn.mjs',
+    'instructions/TF_MANAGER.md',
+    'assets/tf-board.html',
+    'skills/tf-manager/SKILL.md',
   ])
     assert.ok(files.includes(needed), needed);
   assert.equal(fs.existsSync(path.join(CODEX_FOLDER, 'packages')), false);

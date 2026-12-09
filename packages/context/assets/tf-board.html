@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>관리 TF 현황판</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --dim: #888; --warn: #c60; --ok: #2a7; --stop: #c33; }
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 12px; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  h2 { font-size: 14px; margin: 14px 0 6px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+  .dim { color: var(--dim); }
+  .closed { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--stop); color: #fff; font-size: 12px; }
+  .problem { display: none; margin: 8px 0; padding: 6px 8px; border: 1px solid var(--stop); border-radius: 6px; color: var(--stop); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .ask b { margin-right: 4px; }
+  .row-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .role { font-weight: 600; }
+  .status { padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); font-size: 12px; }
+  .s-진행 { color: var(--ok); } .s-막힘 { color: var(--stop); } .s-기다림 { color: var(--warn); } .s-끝남 { color: var(--dim); }
+  .running { color: var(--warn); font-size: 12px; }
+  button { font: inherit; font-size: 12px; padding: 1px 8px; cursor: pointer; }
+  .enter { margin-top: 4px; font-size: 12px; }
+  .enter code { user-select: all; }
+  .warn { color: var(--warn); }
+</style>
+</head>
+<body>
+<h1 id="title">관리 TF</h1>
+<div class="dim" id="meta"></div>
+<div class="problem" id="problem">현황판 파일을 읽지 못합니다 — 다시 열어 주세요</div>
+
+<h2>목표</h2>
+<div id="goal" class="dim"></div>
+
+<h2>정할 것</h2>
+<ul id="asks"></ul>
+
+<h2>구성원</h2>
+<ul id="rows"></ul>
+<div id="left" class="dim"></div>
+
+<h2>최근</h2>
+<ul id="recent"></ul>
+
+<script>
+  'use strict';
+  // board.js next to this page calls tfBoard(<data>). It is loaded again every 2 seconds as a
+  // script (a page opened from a file cannot fetch its neighbours, but it can load them as scripts).
+  var failures = 0;
+  var framed = (function () { try { return window.self !== window.top; } catch (e) { return true; } })();
+  var el = function (id) { return document.getElementById(id); };
+  var text = function (tag, value, cls) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    e.textContent = value;
+    return e;
+  };
+  // How a person goes on with a conversation outside a wrapping page, per app.
+  var resume = {
+    claude: function (id) { return 'claude --resume ' + id; },
+    codex: function (id) { return 'codex resume --include-non-interactive ' + id; },
+    antigravity: function (id) { return 'agy --conversation ' + id; }
+  };
+  function enter(row) {
+    var box = document.createElement('div');
+    box.className = 'enter';
+    if (!row.id) { box.appendChild(text('span', '띄우는 중', 'dim')); return box; }
+    if (row.running && (row.host === 'claude' || row.host === 'antigravity'))
+      box.appendChild(text('div', '지금 명령줄 턴이 돌고 있어 열면 기록이 겹칠 수 있습니다', 'warn'));
+    if (framed) {
+      var go = text('button', '들어가기');
+      go.onclick = function () { parent.postMessage({ type: 'head-tf-open', host: row.host, id: row.id }, '*'); };
+      box.appendChild(go);
+    } else {
+      box.appendChild(text('span', '이어 가기: '));
+      box.appendChild(text('code', (resume[row.host] || function (id) { return row.host + ':' + id; })(row.id)));
+      var copy = text('button', 'ID 복사');
+      copy.style.marginLeft = '6px';
+      copy.onclick = function () {
+        if (navigator.clipboard) navigator.clipboard.writeText(row.id);
+        copy.textContent = '복사함';
+      };
+      box.appendChild(copy);
+    }
+    return box;
+  }
+  window.tfBoard = function (data) {
+    failures = 0;
+    el('problem').style.display = 'none';
+    var title = el('title');
+    title.textContent = data.title + ' (' + data.name + ')';
+    if (data.status === 'closed') title.appendChild(text('span', '닫힘', 'closed'));
+    el('meta').textContent = '관리자 ' + (data.manager && data.manager.id ? data.manager.host + ':' + data.manager.id : '없음') +
+      ' · 권한 ' + data.permission + ' · 고친 때 ' + data.updated_at;
+    el('goal').textContent = data.goal || '(없음)';
+    var asks = el('asks');
+    asks.textContent = '';
+    if (!data.asks.length) asks.appendChild(text('li', '없음', 'dim'));
+    data.asks.forEach(function (a) {
+      var li = document.createElement('li');
+      li.className = 'ask';
+      li.appendChild(text('b', '[' + a.key + ']'));
+      li.appendChild(text('span', a.text));
+      if (a.recommend) li.appendChild(text('div', '추천: ' + a.recommend, 'dim'));
+      if (a.waiting) li.appendChild(text('div', '기다리는 일: ' + a.waiting, 'dim'));
+      asks.appendChild(li);
+    });
+    var rows = el('rows');
+    rows.textContent = '';
+    if (!data.rows.length) rows.appendChild(text('li', '없음', 'dim'));
+    data.rows.forEach(function (r) {
+      var li = document.createElement('li');
+      var head = document.createElement('div');
+      head.className = 'row-head';
+      head.appendChild(text('span', r.role, 'role'));
+      head.appendChild(text('span', r.status, 'status s-' + r.status));
+      if (r.running) head.appendChild(text('span', '도는 중', 'running'));
+      head.appendChild(text('span', r.host + (r.session ? ' · ' + r.session : ''), 'dim'));
+      li.appendChild(head);
+      if (r.next) li.appendChild(text('div', '다음: ' + r.next));
+      li.appendChild(enter(r));
+      rows.appendChild(li);
+    });
+    el('left').textContent = data.left ? '풀린 구성원 ' + data.left : '';
+    var recent = el('recent');
+    recent.textContent = '';
+    if (!data.recent.length) recent.appendChild(text('li', '없음', 'dim'));
+    data.recent.forEach(function (r) { recent.appendChild(text('li', '[' + r.kind + '] ' + r.text)); });
+  };
+  function load() {
+    var s = document.createElement('script');
+    s.src = './board.js?t=' + Date.now();
+    s.onload = function () { s.remove(); };
+    s.onerror = function () {
+      s.remove();
+      failures += 1;
+      if (failures >= 3) el('problem').style.display = 'block';
+    };
+    document.body.appendChild(s);
+  }
+  load();
+  setInterval(load, 2000);
+</script>
+</body>
+</html>

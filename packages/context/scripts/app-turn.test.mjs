@@ -1,0 +1,556 @@
+import './test-env.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { sessions } from '../core/sessions.mjs';
+import { takeFrom } from '../core/inbox.mjs';
+import { hold } from '../core/lock.mjs';
+import * as T from '../core/tf.mjs';
+import { runTurns, queueFor, turnHeld } from '../core/app-turn.mjs';
+import { claudePeer } from '../hosts/claude/peer.mjs';
+import { deliverToCodex } from '../hosts/codex/deliver.mjs';
+import { writePresence as codexPresence, drain } from '../hosts/codex/threads.mjs';
+import { antigravityPeer } from '../hosts/antigravity/peer.mjs';
+import { transcriptsOf } from '../hosts/claude/process.mjs';
+import { actions } from './tf.mjs';
+import { runHook } from './hook-run.mjs';
+
+// The receive branch (상세변경계획 B ⑤ R1~R12) and a spawn's first turn, with stand-ins for the
+// three command lines (HEAD_CONTEXT_BIN_*): each logs its arguments and the environment it was
+// given, and answers as the app does, as the plan file says (ok, fail, denied, sleep, wait).
+const root = process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir();
+const fresh = (name) => fs.mkdtempSync(path.join(root, `${name}-`));
+const work = fresh('fakes');
+const LOG = path.join(work, 'log.jsonl'),
+  PLAN = path.join(work, 'plan.json');
+const FAKE = `#!${process.execPath}
+const fs = require('fs');
+const app = process.argv[1].split('/').pop();
+const argv = process.argv.slice(2);
+let plan = {};
+try { plan = JSON.parse(fs.readFileSync(process.env.FAKE_PLAN, 'utf8')); } catch {}
+if (app === 'codex' && argv[0] === 'queue') process.exit(0);
+const entry = { app, argv, person: process.env.HEAD_CONTEXT_PERSON || null, session: process.env.HEAD_CONTEXT_SESSION || null,
+  slot: process.env.HEAD_CONTEXT_TF_SLOT || null, parent: process.env.HEAD_CONTEXT_PARENT || null, start: Date.now() };
+if (plan.started) fs.writeFileSync(plan.started, '1');
+if (plan.write) fs.writeFileSync(plan.write.file, JSON.stringify(plan.write.value));
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+if (plan.sleepMs) sleep(plan.sleepMs);
+if (plan.waitFor) while (!fs.existsSync(plan.waitFor)) sleep(50);
+entry.end = Date.now();
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\\n');
+const at = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
+const result = plan.result || 'ok';
+if (result === 'silent') process.exit(3);
+if (app === 'claude') {
+  console.log(JSON.stringify({ type: 'result', is_error: result === 'fail', result: result === 'fail' ? '시험 오류' : 'done',
+    session_id: at('--resume') || at('--session-id'), permission_denials: result === 'denied' ? [{ tool_name: 'Bash' }] : [] }));
+  process.exit(result === 'fail' ? 1 : 0);
+}
+if (app === 'codex') {
+  if (result === 'writer') { console.error('Error: thread/resume failed: thread x already has an active writer (code -32600)'); process.exit(1); }
+  const id = argv[1] === 'resume' ? argv[argv.length - 2] : plan.newId || 'cx-new';
+  console.log(JSON.stringify({ type: 'thread.started', thread_id: id }));
+  if (result === 'fail') { console.log(JSON.stringify({ type: 'turn.failed', error: { message: '시험 오류' } })); process.exit(1); }
+  console.log(JSON.stringify({ type: 'turn.completed' }));
+  process.exit(0);
+}
+const id = at('--conversation') || plan.newId || 'agy-new';
+console.log(JSON.stringify({ conversation_id: id, status: result === 'fail' ? 'ERROR' : 'SUCCESS',
+  response: result === 'denied' ? '' : 'ok', denied_actions: result === 'denied' ? [{ action: 'command' }] : [] }));
+`;
+const bins = fresh('bins');
+for (const name of ['claude', 'codex', 'agy']) {
+  fs.writeFileSync(path.join(bins, name), FAKE);
+  fs.chmodSync(path.join(bins, name), 0o755);
+}
+process.env.HEAD_CONTEXT_BIN_CLAUDE = path.join(bins, 'claude');
+process.env.HEAD_CONTEXT_BIN_CODEX = path.join(bins, 'codex');
+process.env.HEAD_CONTEXT_BIN_AGY = path.join(bins, 'agy');
+process.env.FAKE_LOG = LOG;
+process.env.FAKE_PLAN = PLAN;
+const plan = (value = {}) => {
+  fs.writeFileSync(PLAN, JSON.stringify(value));
+  fs.rmSync(LOG, { force: true });
+};
+const log = () => {
+  try {
+    return fs
+      .readFileSync(LOG, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+};
+async function until(check, what, ms = 20000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = check();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.fail(`기다렸지만 오지 않음: ${what}`);
+}
+const results = (dir, host, id) => {
+  try {
+    return fs
+      .readFileSync(path.join(dir, '.head/state/turn', `${host}-${id}.jsonl`), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+};
+const lockGone = (dir, host, id) => !fs.existsSync(path.join(dir, '.head/state/turn', `${host}-${id}.lock`));
+// Stand-ins for living app processes: a Codex window (codex in its command line), anything else.
+const living = [];
+function alive(tag) {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', tag], { stdio: 'ignore' });
+  living.push(child);
+  return child.pid;
+}
+process.on('exit', () => living.forEach((c) => c.kill()));
+const dead = () =>
+  new Promise((resolve) => {
+    const child = spawn(process.execPath, ['-e', '0']);
+    child.on('exit', () => resolve(child.pid));
+  });
+function project() {
+  const dir = fresh('turn');
+  fs.mkdirSync(path.join(dir, '.head'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, '.head/config.json'),
+    JSON.stringify({ first_run: { setup: 'never_ask', method: 'never_ask', survey: 'never_ask' } }),
+  );
+  sessions(dir, { host: 'claude' }).create({ name: 's1', context: '# s1\n\n시험', conversation_id: 'boot' });
+  return dir;
+}
+const note = (dir, host, id, info) => sessions(dir, { host }).note(id, info);
+const transcript = (dir, id, lines) => {
+  const file = path.join(transcriptsOf(dir), `${id}.jsonl`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  return file;
+};
+// A Codex conversation whose window is open: what reaches it waits in its inbox.
+const codexWindow = (dir, id) =>
+  codexPresence(dir, { thread_id: id, cwd: dir, engine: { mode: 'embedded', pid: alive('codex-window'), home: dir } });
+const agyPresence = (dir, id, value) => {
+  const file = path.join(dir, '.head/state/presence', `antigravity-${id}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ host: 'antigravity', conversation_id: id, cwd: dir, at: new Date().toISOString(), ...value }),
+  );
+};
+
+test('R1 R2 a Claude terminal conversation that ended: resumed by `claude -p --resume`, as a person, with its last permission mode', async () => {
+  const dir = project();
+  plan();
+  note(dir, 'claude', 'c1', { entrypoint: 'cli' });
+  transcript(dir, 'c1', [
+    { type: 'user', permissionMode: 'default' },
+    { type: 'user', permissionMode: 'acceptEdits' },
+  ]);
+  assert.equal(
+    await claudePeer.send('claude:c1', '숫자 2라고만 답해', { project: dir, from: 'codex:cx', fromName: '보낸 창' }),
+    'resumed',
+  );
+  const [turn] = await until(() => log().length && log(), 'claude turn');
+  assert.deepEqual(turn.argv.slice(0, 7), [
+    '-p',
+    '--resume',
+    'c1',
+    '--output-format',
+    'json',
+    '--permission-mode',
+    'acceptEdits',
+  ]);
+  assert.deepEqual(turn.argv.slice(7, 8), ['--']);
+  assert.equal(
+    turn.argv[8],
+    '<cross-session-message from="codex:cx" from-name="보낸 창">\n숫자 2라고만 답해\n</cross-session-message>',
+  );
+  assert.equal(turn.person, '1');
+  await until(() => results(dir, 'claude', 'c1').length, 'result line');
+  assert.deepEqual(
+    results(dir, 'claude', 'c1').map((r) => [r.result, r.notified]),
+    [['ok', false]],
+  );
+  await until(() => lockGone(dir, 'claude', 'c1'), 'lock released');
+  // R2: no connection file; the records say it ran at a terminal.
+  plan();
+  transcript(dir, 'c2', [{ type: 'user', entrypoint: 'cli', permissionMode: 'bypassPermissions' }]);
+  assert.equal(await claudePeer.send('claude:c2', '안녕', { project: dir, from: 'codex:cx' }), 'resumed');
+  const [second] = await until(() => log().length && log(), 'claude turn 2');
+  assert.deepEqual(second.argv.slice(0, 7), [
+    '-p',
+    '--resume',
+    'c2',
+    '--output-format',
+    'json',
+    '--permission-mode',
+    'bypassPermissions',
+  ]);
+  await until(() => lockGone(dir, 'claude', 'c2') && results(dir, 'claude', 'c2').length, 'turn 2 done');
+});
+
+test('R3 app conversations are left as they are: desktop entrypoint, desktop list, a client (connected or only noted)', async () => {
+  const dir = project();
+  plan();
+  note(dir, 'claude', 'd1', { entrypoint: 'claude-desktop' });
+  note(dir, 'claude', 'd2', { entrypoint: 'cli' });
+  const desk = fresh('desk');
+  fs.mkdirSync(path.join(desk, 'acct', 'org'), { recursive: true });
+  fs.writeFileSync(path.join(desk, 'acct', 'org', 'local_x.json'), JSON.stringify({ cliSessionId: 'd2' }));
+  process.env.HEAD_CONTEXT_DESKTOP_SESSIONS = desk;
+  // The mobile chat names itself (HEAD_CONTEXT_CLIENT): the start hook keeps it, connected or not.
+  const env = {
+    CLAUDE_PROJECT_DIR: dir,
+    HEAD_CONTEXT_CLIENT: 'mobile-chat',
+    CLAUDE_CODE_ENTRYPOINT: 'sdk-cli',
+    HEAD_CONTEXT_PERSON: '1',
+  };
+  runHook({ hook_event_name: 'SessionStart', session_id: 'm1', source: 'startup', cwd: dir }, { env, part: 'session' });
+  runHook(
+    { hook_event_name: 'SessionStart', session_id: 'm2', source: 'startup', cwd: dir },
+    { env: { ...env, HEAD_CONTEXT_SESSION: 's1' }, part: 'session' },
+  );
+  const conn = (id) =>
+    JSON.parse(fs.readFileSync(path.join(dir, '.head/state/conversations', `claude-${id}.json`), 'utf8'));
+  assert.deepEqual([conn('m1').client, conn('m1').session, conn('m1').person], ['mobile-chat', undefined, true]);
+  assert.deepEqual([conn('m2').client, conn('m2').session], ['mobile-chat', 's1']);
+  try {
+    for (const id of ['d1', 'd2', 'm1', 'm2'])
+      await assert.rejects(
+        claudePeer.send(`claude:${id}`, 'x', { project: dir, from: 'codex:cx' }),
+        /받는 Claude 대화가 지금 실행 중이 아닙니다/,
+        id,
+      );
+  } finally {
+    delete process.env.HEAD_CONTEXT_DESKTOP_SESSIONS;
+  }
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(log(), []);
+  assert.equal(fs.existsSync(path.join(dir, '.head/state/turn')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.head/state/inbox/claude-d1')), false);
+});
+
+test('R4 a Claude copy (sdk-cli, not a person) is resumed without HEAD_CONTEXT_PERSON and stays a copy', async () => {
+  const dir = project();
+  plan();
+  note(dir, 'claude', 'w1', { entrypoint: 'sdk-cli' });
+  assert.equal(await claudePeer.send('claude:w1', '확인', { project: dir, from: 'codex:cx' }), 'resumed');
+  const [turn] = await until(() => log().length && log(), 'copy turn');
+  assert.equal(turn.person, null);
+  assert.equal(turn.parent, null);
+  assert.deepEqual(turn.argv.slice(0, 5), ['-p', '--resume', 'w1', '--output-format', 'json']);
+  assert.equal(turn.argv.includes('--permission-mode'), false);
+  await until(() => lockGone(dir, 'claude', 'w1'), 'lock released');
+  const c = JSON.parse(fs.readFileSync(path.join(dir, '.head/state/conversations/claude-w1.json'), 'utf8'));
+  assert.equal('person' in c, false);
+});
+
+test('R5 R6 Codex: an ended window or a shared engine without its socket is resumed (no -s); an app conversation goes to its queue', async () => {
+  const dir = project();
+  plan();
+  const rollout = path.join(dir, 'rollout.jsonl');
+  fs.writeFileSync(
+    rollout,
+    JSON.stringify({ type: 'turn_context', payload: { sandbox_policy: { type: 'danger-full-access' } } }) + '\n',
+  );
+  codexPresence(dir, {
+    thread_id: 'e1',
+    cwd: dir,
+    engine: { mode: 'embedded', pid: await dead(), home: dir },
+    transcript_path: rollout,
+  });
+  assert.equal(await deliverToCodex(dir, 'e1', '숫자 2', { from: 'claude:c9' }), 'resumed');
+  const [turn] = await until(() => log().length && log(), 'codex turn');
+  assert.deepEqual(turn.argv.slice(0, 5), [
+    'exec',
+    'resume',
+    '--skip-git-repo-check',
+    '--json',
+    '--dangerously-bypass-approvals-and-sandbox',
+  ]);
+  assert.equal(turn.argv[5], 'e1');
+  assert.match(turn.argv[6], /^<cross-session-message from="claude:c9">\n숫자 2\n/);
+  assert.equal(turn.argv.includes('-s'), false);
+  await until(() => lockGone(dir, 'codex', 'e1') && results(dir, 'codex', 'e1').length, 'e1 done');
+  assert.equal(results(dir, 'codex', 'e1')[0].result, 'ok');
+  plan();
+  codexPresence(dir, {
+    thread_id: 's1x',
+    cwd: dir,
+    engine: { mode: 'shared', socket: path.join(dir, 'gone.sock'), home: dir },
+  });
+  assert.equal(await deliverToCodex(dir, 's1x', '공유', { from: 'claude:c9' }), 'resumed');
+  const [shared] = await until(() => log().length && log(), 'shared turn');
+  assert.deepEqual(shared.argv.slice(0, 4), ['exec', 'resume', '--skip-git-repo-check', '--json']);
+  assert.equal(shared.argv[4], 's1x');
+  await until(() => lockGone(dir, 'codex', 's1x'), 's1x done');
+  // R6: the desktop app's conversation (its queue), and a window that is open (its inbox), as before.
+  codexPresence(dir, {
+    thread_id: 'app1',
+    cwd: dir,
+    engine: { mode: 'app', bin: process.env.HEAD_CONTEXT_BIN_CODEX, home: dir },
+  });
+  assert.equal(await deliverToCodex(dir, 'app1', 'x', { from: 'claude:c9' }), 'app-queued');
+  codexWindow(dir, 'open1');
+  assert.equal(await deliverToCodex(dir, 'open1', 'x', { from: 'claude:c9' }), 'queued');
+  assert.equal(fs.existsSync(path.join(dir, '.head/state/turn/codex-app1.jsonl')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.head/state/turn/codex-open1.jsonl')), false);
+});
+
+test('R7 Antigravity: run print and ended — resumed; ACP or no run — queued as before', async () => {
+  const dir = project();
+  plan();
+  const gone = await dead();
+  agyPresence(dir, 'p1', { pid: gone, run: 'print' });
+  agyPresence(dir, 'acp1', { pid: gone, run: 'acp' });
+  agyPresence(dir, 'old1', { pid: gone });
+  assert.equal(await antigravityPeer.send('antigravity:p1', '안녕', { project: dir, from: 'claude:c9' }), 'resumed');
+  const [turn] = await until(() => log().length && log(), 'agy turn');
+  assert.deepEqual(turn.argv.slice(0, 1), ['-p']);
+  assert.deepEqual(turn.argv.slice(2), ['--conversation', 'p1', '--output-format', 'json']);
+  assert.equal(await antigravityPeer.send('antigravity:acp1', 'x', { project: dir, from: 'claude:c9' }), 'queued');
+  assert.equal(await antigravityPeer.send('antigravity:old1', 'x', { project: dir, from: 'claude:c9' }), 'queued');
+  await until(() => lockGone(dir, 'antigravity', 'p1') && results(dir, 'antigravity', 'p1').length, 'p1 done');
+  assert.equal(log().length, 1);
+});
+
+test('R8 a Claude conversation with a turn of ours running: messages wait in its inbox and the turns run one after another', async () => {
+  const dir = project();
+  plan({ sleepMs: 1200 });
+  note(dir, 'claude', 'c1', { entrypoint: 'cli' });
+  assert.equal(await claudePeer.send('claude:c1', '첫째', { project: dir, from: 'codex:cx' }), 'resumed');
+  await until(() => turnHeld(dir, 'claude', 'c1'), 'turn running');
+  assert.equal(await claudePeer.send('claude:c1', '둘째', { project: dir, from: 'codex:cx' }), 'queued');
+  const turns = await until(() => log().length === 2 && log(), 'two turns');
+  assert.match(turns[0].argv.at(-1), /첫째/);
+  assert.match(turns[1].argv.at(-1), /둘째/);
+  assert.ok(turns[1].start >= turns[0].end, 'no overlap');
+  await until(() => lockGone(dir, 'claude', 'c1') && results(dir, 'claude', 'c1').length === 2, 'both recorded');
+});
+
+test('R9 the message leaves the inbox when the turn starts: a turn longer than 10 minutes never gets it again', async () => {
+  const dir = project();
+  const go = path.join(work, 'go-r9'),
+    started = path.join(work, 'started-r9');
+  plan({ waitFor: go, started });
+  agyPresence(dir, 'long1', { pid: await dead(), run: 'print' });
+  assert.equal(
+    await antigravityPeer.send('antigravity:long1', '오래 걸리는 일', { project: dir, from: 'claude:c9' }),
+    'resumed',
+  );
+  await until(() => fs.existsSync(started), 'agy started');
+  const inbox = path.join(dir, '.head/state/inbox/antigravity-long1');
+  await until(() => !fs.readdirSync(inbox).some((f) => f.startsWith('.taking-')), 'taken out');
+  // What the app's own inbox hook would take 11 minutes on: nothing.
+  const later = takeFrom(inbox, fs.readdirSync(inbox), { now: Date.now() + 11 * 60 * 1000 });
+  assert.deepEqual(later.messages, []);
+  later.done();
+  fs.writeFileSync(go, '1');
+  await until(() => lockGone(dir, 'antigravity', 'long1') && results(dir, 'antigravity', 'long1').length, 'long done');
+  assert.equal(log().length, 1);
+});
+
+test('R10 a failed or refused turn: the sender is told with the words that did not go in; the result line says so', async () => {
+  const dir = project();
+  codexWindow(dir, 'sender');
+  plan({ result: 'fail' });
+  note(dir, 'claude', 'c1', { entrypoint: 'cli' });
+  assert.equal(await claudePeer.send('claude:c1', '전할 말', { project: dir, from: 'codex:sender' }), 'resumed');
+  await until(() => lockGone(dir, 'claude', 'c1') && results(dir, 'claude', 'c1').length, 'failed turn');
+  assert.deepEqual(
+    results(dir, 'claude', 'c1').map((r) => [r.result, r.notified, r.error]),
+    [['failed', true, '시험 오류']],
+  );
+  const told = drain(dir, 'sender');
+  assert.equal(told.length, 1);
+  assert.equal(told[0].from, 'head-context');
+  assert.equal(told[0].text, '`claude:c1` 대화에 메시지를 넣지 못했습니다: 시험 오류.\n전하지 못한 말:\n전할 말');
+  // Antigravity: denied actions.
+  plan({ result: 'denied' });
+  agyPresence(dir, 'p1', { pid: await dead(), run: 'print' });
+  assert.equal(
+    await antigravityPeer.send('antigravity:p1', '막힐 말', { project: dir, from: 'codex:sender' }),
+    'resumed',
+  );
+  await until(() => lockGone(dir, 'antigravity', 'p1') && results(dir, 'antigravity', 'p1').length, 'denied turn');
+  assert.deepEqual(
+    results(dir, 'antigravity', 'p1').map((r) => [r.result, r.notified]),
+    [['denied', true]],
+  );
+  assert.match(
+    drain(dir, 'sender')[0].text,
+    /^`antigravity:p1` 대화에 메시지를 넣지 못했습니다: 권한 거절: .*\n전하지 못한 말:\n막힐 말$/,
+  );
+  // From head-context itself: no notice.
+  plan({ result: 'fail' });
+  assert.equal(await claudePeer.send('claude:c1', '알림', { project: dir, from: 'head-context' }), 'resumed');
+  await until(() => results(dir, 'claude', 'c1').length === 2 && lockGone(dir, 'claude', 'c1'), 'second failed');
+  assert.equal(results(dir, 'claude', 'c1')[1].notified, false);
+  // Codex refuses another writer: the words go to its engine or inbox, no notice.
+  plan({ result: 'writer' });
+  codexPresence(dir, { thread_id: 'busy', cwd: dir, engine: { mode: 'embedded', pid: await dead(), home: dir } });
+  assert.equal(await deliverToCodex(dir, 'busy', '바쁜 대화에', { from: 'codex:sender' }), 'resumed');
+  await until(() => results(dir, 'codex', 'busy').length && lockGone(dir, 'codex', 'busy'), 'writer turn');
+  assert.equal(results(dir, 'codex', 'busy')[0].notified, false);
+  assert.deepEqual(drain(dir, 'sender'), []);
+});
+
+test('R11 a member of a project-permission TF (Claude): the turn allows the TF script only', async () => {
+  const dir = project();
+  plan();
+  note(dir, 'claude', 'mm', { entrypoint: 'cli' });
+  sessions(dir, { host: 'claude' }).load({ name: 's1', conversation_id: 'mm' });
+  T.withTf(dir, (ctx) => {
+    const { tf } = T.promote(ctx, { name: 'tfp', permission: 'project', host: 'codex', id: 'mgr' });
+    T.addMember(ctx, tf, { role: '작업', host: 'claude', id: 'mm', session: 's1', how: 'bound' });
+  });
+  assert.equal(await claudePeer.send('claude:mm', '보고해', { project: dir, from: 'codex:mgr' }), 'resumed');
+  const [turn] = await until(() => log().length && log(), 'project turn');
+  const i = turn.argv.indexOf('--allowedTools');
+  assert.ok(i > 0);
+  assert.equal(turn.argv[i + 1], `Bash(node ${path.resolve('scripts/tf.mjs')}:*)`);
+  assert.ok(turn.argv.indexOf('--') > i + 1);
+  await until(() => lockGone(dir, 'claude', 'mm'), 'released');
+  // The board was drawn while it ran and after.
+  assert.match(fs.readFileSync(path.join(dir, '.head/tf/tfp/board.js'), 'utf8'), /"running":false/);
+});
+
+test('R12 someone else takes the conversation between turns: the rest is handed on and the runner stops; a message at release starts a new runner', async () => {
+  const dir = project();
+  const presenceFile = path.join(dir, '.head/state/presence/codex-h1.json');
+  codexPresence(dir, { thread_id: 'h1', cwd: dir, engine: { mode: 'embedded', pid: await dead(), home: dir } });
+  // While the first turn runs, a person opens the conversation in a window.
+  const opened = {
+    host: 'codex',
+    conversation_id: 'h1',
+    cwd: dir,
+    mode: 'embedded',
+    pid: alive('codex-window'),
+    at: new Date().toISOString(),
+  };
+  plan({ sleepMs: 800, write: { file: presenceFile, value: opened } });
+  assert.equal(await deliverToCodex(dir, 'h1', '첫째', { from: 'claude:c9' }), 'resumed');
+  await until(() => turnHeld(dir, 'codex', 'h1'), 'running');
+  queueFor('codex')(dir, 'h1', { from: 'claude:c9', text: '둘째' });
+  await until(() => lockGone(dir, 'codex', 'h1') && results(dir, 'codex', 'h1').length, 'stopped');
+  assert.equal(log().length, 1);
+  assert.deepEqual(
+    drain(dir, 'h1').map((m) => m.text),
+    ['둘째'],
+  );
+  // A message that arrives as the lock is let go: a new runner picks it up.
+  plan();
+  note(dir, 'claude', 'r1', { entrypoint: 'cli' });
+  queueFor('claude')(dir, 'r1', { from: 'codex:x', text: '먼저' });
+  const h = hold(T.turnBase(dir, 'claude', 'r1'));
+  await runTurns(dir, 'claude', 'r1', {
+    held: {
+      release() {
+        h.release();
+        queueFor('claude')(dir, 'r1', { from: 'codex:x', text: '늦게 온 말' });
+      },
+    },
+  });
+  const turns = await until(() => log().length === 2 && log(), 'second runner');
+  assert.match(turns[1].argv.at(-1), /늦게 온 말/);
+  await until(() => lockGone(dir, 'claude', 'r1') && results(dir, 'claude', 'r1').length === 2, 'done');
+});
+
+test('result lines are kept to the last 500', async () => {
+  const dir = project();
+  plan();
+  note(dir, 'claude', 'c1', { entrypoint: 'cli' });
+  const file = path.join(dir, '.head/state/turn/claude-c1.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    Array.from({ length: 500 }, (_, i) => JSON.stringify({ result: 'ok', n: i })).join('\n') + '\n',
+  );
+  assert.equal(await claudePeer.send('claude:c1', 'x', { project: dir, from: 'codex:cx' }), 'resumed');
+  await until(() => lockGone(dir, 'claude', 'c1') && log().length, 'turn');
+  await until(() => results(dir, 'claude', 'c1').at(-1).since, 'new line');
+  const rows = results(dir, 'claude', 'c1');
+  assert.equal(rows.length, 500);
+  assert.equal(rows[0].n, 1);
+});
+
+test('spawn: the first turn runs in the work session with the TF slot; the place is filled (Claude by its given id, Codex by its answer); a failure lets it go and tells the manager', async () => {
+  const dir = project();
+  sessions(dir, { host: 'codex' }).load({ name: 's1', conversation_id: 'mgr' });
+  codexWindow(dir, 'mgr');
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf1', host: 'codex', id: 'mgr' }));
+  const who = { host: 'codex', id: 'mgr', project: dir };
+  plan({ newId: 'cx-born' });
+  actions.spawn(who, { role: '작업', session: 's1', prompt: 'OK라고만 답하고 관리자에게 보고해' });
+  const [first] = await until(() => log().length && log(), 'codex first turn');
+  assert.deepEqual(first.argv, [
+    'exec',
+    '--skip-git-repo-check',
+    '--json',
+    '-s',
+    'danger-full-access',
+    'OK라고만 답하고 관리자에게 보고해',
+  ]);
+  assert.equal(first.session, 's1');
+  assert.match(first.slot, /^tf1\/[0-9a-f-]{36}$/);
+  assert.equal(first.person, null);
+  const filled = await until(() => {
+    const m = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf1/tf.json'), 'utf8')).members[0];
+    return m.id && m;
+  }, 'filled');
+  assert.deepEqual([filled.id, 'slot' in filled, filled.session, filled.how], ['cx-born', false, 's1', 'spawned']);
+  await until(() => results(dir, 'codex', 'cx-born').length, 'first result');
+  // Claude: its id is given at the start; HEAD_CONTEXT_PERSON=1 (a member is an ordinary conversation).
+  plan();
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf2', host: 'claude', id: 'cm' }));
+  sessions(dir, { host: 'claude' }).load({ name: 's1', conversation_id: 'cm' });
+  actions.spawn({ host: 'claude', id: 'cm', project: dir }, { role: '둘', session: 's1', prompt: '해 줘' });
+  const [claudeFirst] = await until(() => log().length && log(), 'claude first turn');
+  const member = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf2/tf.json'), 'utf8')).members[0];
+  assert.deepEqual(claudeFirst.argv, [
+    '-p',
+    '--session-id',
+    member.id,
+    '--output-format',
+    'json',
+    '--permission-mode',
+    'bypassPermissions',
+    '--',
+    '해 줘',
+  ]);
+  assert.equal(claudeFirst.person, '1');
+  await until(
+    () => !('slot' in JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf2/tf.json'), 'utf8')).members[0]),
+    'claude filled',
+  );
+  await until(() => lockGone(dir, 'claude', member.id), 'claude released');
+  // A start that gives no conversation: the place is let go, the manager told with the first words.
+  plan({ result: 'silent' });
+  actions.spawn(who, { role: '셋', session: 's1', prompt: '못 뜰 일' });
+  const gone = await until(() => {
+    const m = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf1/tf.json'), 'utf8')).members.find(
+      (x) => x.role === '셋',
+    );
+    return m.removed_at && m;
+  }, 'let go');
+  assert.match(gone.removed_reason, /^띄우기 실패: /);
+  const told = await until(() => {
+    const got = drain(dir, 'mgr');
+    return got.length && got;
+  }, 'manager told');
+  assert.match(told[0].text, /대화에 메시지를 넣지 못했습니다: 띄우기 실패: .*\n전하지 못한 말:\n못 뜰 일$/);
+  assert.equal(told[0].from, 'head-context');
+});

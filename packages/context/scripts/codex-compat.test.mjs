@@ -123,3 +123,42 @@ for (const [writer, reader, name] of [
     });
     assert.match(JSON.parse(context).hookSpecificOutput.additionalContext, /CROSS SUMMARY/);
   });
+
+// 0.10.0: the managed TF record (tf.json), the Antigravity presence's run and the Claude
+// connection's client are written by one side and read by the other.
+for (const [writer, reader, name] of [
+  [SOURCE, CODEX_FOLDER, 'source writes, the Codex folder reads'],
+  [CODEX_FOLDER, SOURCE, 'the Codex folder writes, the source reads'],
+])
+  test(`managed TF, presence run and client across releases: ${name}`, async () => {
+    const dir = fresh();
+    const W = await load(writer, 'core/tf.mjs'),
+      R = await load(reader, 'core/tf.mjs');
+    W.withTf(dir, (ctx) => {
+      const { tf } = W.promote(ctx, { name: 'tfx', title: '교차', host: 'codex', id: 'mgr' });
+      W.addMember(ctx, tf, { role: '작업', host: 'claude', id: 'mem', session: 's1', how: 'bound' });
+    });
+    assert.match(
+      R.hookText(dir, { host: 'codex', id: 'mgr' }),
+      /^# 관리 TF 관리자\n이 대화는 관리 TF '교차'\(tfx\)의 관리자다\./,
+    );
+    assert.match(R.hookText(dir, { host: 'claude', id: 'mem' }), /지금 관리자 주소: codex:mgr/);
+    R.withTf(dir, (ctx) => R.boardLine(ctx, ctx.get('tfx'), 'row', { role: '작업', status: '끝남' }));
+    assert.equal(W.allTfs(dir)[0].members[0].status, '끝남');
+    // Presence run (Antigravity) as the writer's rule gives it, read by the reader's terminal check.
+    const { runOf } = await load(writer, 'hosts/antigravity/process.mjs');
+    const file = path.join(dir, '.head/state/presence/antigravity-a1.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ host: 'antigravity', conversation_id: 'a1', cwd: dir, pid: 0, run: runOf(['agy', '-p', 'x']) }),
+    );
+    const { readPresence } = await load(reader, 'hosts/antigravity/threads.mjs');
+    const agy = await load(reader, 'hosts/antigravity/turn.mjs');
+    assert.equal(agy.isTerminal(readPresence(dir, 'a1')), true);
+    // A Claude conversation a client holds is never run from the command line, whoever wrote it.
+    const { sessions: writerSessions } = await load(writer, 'core/sessions.mjs');
+    writerSessions(dir, { host: 'claude' }).note('held', { entrypoint: 'sdk-cli', client: 'mobile-chat' });
+    const claude = await load(reader, 'hosts/claude/turn.mjs');
+    assert.equal(claude.isTerminal(dir, 'held'), false);
+  });

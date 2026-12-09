@@ -53,7 +53,7 @@ export const engineFrom = (presence) => ({
   home: presence.codex_home,
 });
 // A broken presence file is skipped alone (it is written again at that conversation's next prompt).
-function presences(project) {
+export function presences(project) {
   try {
     return records(path.join(locations(project).state, 'presence'), { loose: true }).filter((r) => r.host === 'codex');
   } catch {
@@ -73,12 +73,14 @@ export function queue(project, id, { from, from_name, text }) {
     at = new Date().toISOString();
   count = at === last ? count + 1 : 0;
   last = at;
-  atomicJSON(path.join(dir, `${at.replace(/[:.]/g, '-')}-${String(count).padStart(6, '0')}-${randomUUID()}.json`), {
+  const file = path.join(dir, `${at.replace(/[:.]/g, '-')}-${String(count).padStart(6, '0')}-${randomUUID()}.json`);
+  atomicJSON(file, {
     from,
     ...(from_name ? { from_name } : {}),
     text,
     at,
   });
+  return file;
 }
 // Taking lives in core/inbox.mjs; a failed first listing means an empty inbox.
 export function take(project, id, { now } = {}) {
@@ -138,7 +140,7 @@ const mtime = (file) => {
     return null;
   }
 }; // not there
-const isCodexProcess = (pid) => {
+export const isCodexProcess = (pid) => {
   const p = processOf(pid);
   return Boolean(p && p.argv.some((a) => /codex/.test(a)));
 };
