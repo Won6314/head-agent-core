@@ -13,9 +13,10 @@ import { runtimeProblem } from '../../core/platform.mjs';
 import { writePresence, readPresence, engineFrom, take } from './threads.mjs';
 import { asMessage } from '../../core/inbox.mjs';
 
-// Codex hooks, one process per part like the Claude hook. Codex says which start it is
-// (source: startup, resume, clear, compact, fork); hooks.json turns its output cap off.
-// SessionStart:
+// Codex hooks. Codex says which start it is (source: startup, resume, clear, compact, fork);
+// hooks/codex-hooks.json turns its output cap off.
+// SessionStart (`start`: one process gives the parts below joined, in this order; a failed part
+// is one line in its place and the others still go in. Each part also runs alone by its name):
 //   core         — the core instructions, whole.
 //   instructions — what the tool server says about its tools (Codex does not give a
 //     server's instructions to the model at the start).
@@ -36,7 +37,7 @@ import { asMessage } from '../../core/inbox.mjs';
 // resume and fork give nothing: the conversation already holds it. Codex leaves no trace of the
 // conversation a /clear replaced, so a /clear typed in Codex starts unconnected; a client that
 // opens the new conversation itself (mobile chat) names it in a start file (core/start.mjs),
-// which every SessionStart part reads (none removes it: they run in any order). After a
+// which the start reads once (nothing removes it: a part run alone reads it too). After a
 // compaction Codex keeps what the user said, so no recent exchanges are added.
 const part = process.argv[2];
 // What was set right on the way (a broken record moved aside) goes with the output.
@@ -44,14 +45,116 @@ const out = (text, event = 'SessionStart', tail = '') => {
   text = [text, ...takeNotices(), tail].filter(Boolean).join('\n\n');
   if (text) console.log(hookOutput(event, { additionalContext: text }));
 };
+// The SessionStart parts, in the order their texts go in. `start` runs them all in one process
+// (what hooks/codex-hooks.json runs); each name alone runs that part (tests, the graph run).
+const START_PARTS = ['core', 'instructions', 'session', 'context', 'recovery'];
+const failed = (name, error) => `head-context: 이 훅(${name})이 작업 맥락을 넣지 못했습니다: ${error.message}`;
+// What the parts of one start share: the input, and the work session store with the start file
+// read once (made when a part first needs it; a failure there fails only the parts that need it).
+function startState(input) {
+  const project = input.cwd || process.env.CLAUDE_PROJECT_DIR;
+  const source = input.source || 'startup';
+  let shared = null;
+  return {
+    input,
+    project,
+    source,
+    id: input.session_id,
+    quiet: source === 'resume' || source === 'fork',
+    shared() {
+      if (!shared)
+        try {
+          const store = sessions(project, { host: 'codex' });
+          // A bad start file is told once (by the session part); the conversation starts without it.
+          let request = null,
+            startProblem = '';
+          if (source === 'startup' || source === 'clear')
+            try {
+              request = readStart(project, input.session_id, 'codex');
+            } catch (error) {
+              startProblem = `head-context: 시작 파일을 쓰지 못했습니다: ${error.message}`;
+            }
+          const where = {
+            conversation_id: input.session_id,
+            session_name: process.env.HEAD_CONTEXT_SESSION || request?.session,
+            session_branch: request?.branch,
+            origins: request?.previous ? [{ conversation_id: request.previous, kind: 'clear' }] : [],
+          };
+          shared = { value: { store, request, startProblem, where } };
+        } catch (error) {
+          shared = { error };
+        }
+      if (shared.error) throw shared.error;
+      return shared.value;
+    },
+  };
+}
+// One part's text; null when the part puts nothing in (not even what was set right on the way).
+function startPart(name, s) {
+  const { input, project, source, id, quiet } = s;
+  // An older Node cannot read the work session: one line says why (the core and the guide still go in).
+  if (name !== 'core' && name !== 'instructions' && runtimeProblem())
+    return name === 'session' ? runtimeProblem() : null;
+  if (!id || !project) return null;
+  if (name === 'core') return quiet ? null : coreParts(project)[0] || '';
+  if (name === 'instructions') return quiet ? null : instructionsFor('codex');
+  const { store, request, startProblem, where } = s.shared();
+  if (name === 'session') {
+    register({ thread_id: id, cwd: project, transcript_path: input.transcript_path });
+    try {
+      writePresence(project, {
+        thread_id: id,
+        cwd: project,
+        engine: engineOf(),
+        transcript_path: input.transcript_path,
+      });
+    } catch (error) {
+      console.error(`head-context: ${error.message}`);
+    }
+    const place = store.start({ ...where, info: { transcript_path: input.transcript_path } });
+    let first = '';
+    try {
+      refreshCore(project);
+      if (source === 'startup' || source === 'clear') first = guide(project, { host: 'codex' });
+    } catch (error) {
+      console.error(`head-context: ${error.message}`);
+    }
+    if (quiet) return null;
+    const parts = place ? store.parts(place) : null;
+    return [startProblem, parts ? parts.head : UNCONNECTED, first].filter(Boolean).join('\n\n');
+  }
+  if (name === 'recovery') {
+    if (source === 'compact' && !input.agent_id)
+      return store.recovery({
+        place: store.locate(where),
+        source: 'compact',
+        starts: [{ id, transcript: input.transcript_path }],
+      });
+    if (request?.previous && !input.agent_id) {
+      const place = store.locate(where);
+      if (!place) return null;
+      const before = request.previous;
+      const block = store.recovery({
+        place,
+        source: 'clear',
+        starts: [{ id, transcript: input.transcript_path }, { id: before }],
+      });
+      const file = store.connection(before)?.transcript_path || registered(before)?.transcript_path || null;
+      return [block, recentPart(file, { timeZone: locations(project).timezone })].filter(Boolean).join('\n\n');
+    }
+    return null;
+  }
+  // context
+  if (quiet) return null;
+  const place = store.locate(where);
+  return place ? store.parts(place, { budget: HOOK_BUDGET }).context : null;
+}
 let event = null;
 try {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
   event = input.hook_event_name;
-  const project = input.cwd || process.env.CLAUDE_PROJECT_DIR;
-  const source = input.source || 'startup',
+  const project = input.cwd || process.env.CLAUDE_PROJECT_DIR,
     id = input.session_id;
-  const quiet = source === 'resume' || source === 'fork';
   if (input.hook_event_name === 'SubagentStart' && part === 'subagent') out(SUBAGENT_NOTICE, 'SubagentStart');
   else if (input.hook_event_name === 'UserPromptSubmit' && part === 'inbox' && id && project && !input.agent_id) {
     // Written again on every prompt. A conversation whose start hook wrote none (hooks
@@ -83,85 +186,22 @@ try {
     const given = [...waiting.messages.map(asMessage), ...lost, ...takeNotices()].join('\n\n');
     if (given) fs.writeSync(1, `${hookOutput('UserPromptSubmit', { additionalContext: given })}\n`);
     waiting.done();
-  } else if (
-    input.hook_event_name === 'SessionStart' &&
-    part !== 'core' &&
-    part !== 'instructions' &&
-    runtimeProblem()
-  ) {
-    // An older Node cannot read the work session: one line says why (the core and the guide still go in).
-    if (part === 'session') out(runtimeProblem());
-  } else if (input.hook_event_name === 'SessionStart' && id && project) {
-    const store = sessions(project, { host: 'codex' });
-    // A bad start file is told once (by the session part); the conversation starts without it.
-    let request = null,
-      startProblem = '';
-    if (source === 'startup' || source === 'clear')
-      try {
-        request = readStart(project, id, 'codex');
-      } catch (error) {
-        startProblem = `head-context: 시작 파일을 쓰지 못했습니다: ${error.message}`;
-      }
-    const where = {
-      conversation_id: id,
-      session_name: process.env.HEAD_CONTEXT_SESSION || request?.session,
-      session_branch: request?.branch,
-      origins: request?.previous ? [{ conversation_id: request.previous, kind: 'clear' }] : [],
-    };
-    if (part === 'session') {
-      register({ thread_id: id, cwd: project, transcript_path: input.transcript_path });
-      try {
-        writePresence(project, {
-          thread_id: id,
-          cwd: project,
-          engine: engineOf(),
-          transcript_path: input.transcript_path,
-        });
-      } catch (error) {
-        console.error(`head-context: ${error.message}`);
-      }
-      const place = store.start({ ...where, info: { transcript_path: input.transcript_path } });
-      let first = '';
-      try {
-        refreshCore(project);
-        if (source === 'startup' || source === 'clear') first = guide(project, { host: 'codex' });
-      } catch (error) {
-        console.error(`head-context: ${error.message}`);
-      }
-      if (!quiet) {
-        const parts = place ? store.parts(place) : null;
-        const head = parts ? parts.head : UNCONNECTED;
-        out([startProblem, head, first].filter(Boolean).join('\n\n'));
-      }
-    } else if (part === 'recovery') {
-      if (source === 'compact' && !input.agent_id)
-        out(
-          store.recovery({
-            place: store.locate(where),
-            source: 'compact',
-            starts: [{ id, transcript: input.transcript_path }],
-          }),
-        );
-      else if (request?.previous && !input.agent_id) {
-        const place = store.locate(where);
-        if (place) {
-          const before = request.previous;
-          const block = store.recovery({
-            place,
-            source: 'clear',
-            starts: [{ id, transcript: input.transcript_path }, { id: before }],
-          });
-          const file = store.connection(before)?.transcript_path || registered(before)?.transcript_path || null;
-          out([block, recentPart(file, { timeZone: locations(project).timezone })].filter(Boolean).join('\n\n'));
+  } else if (input.hook_event_name === 'SessionStart' && (part === 'start' || START_PARTS.includes(part))) {
+    const s = startState(input);
+    if (part === 'start') {
+      // One process for the whole start: each part in order, a failed one told in its place.
+      const texts = START_PARTS.map((name) => {
+        try {
+          return startPart(name, s);
+        } catch (error) {
+          console.error(`head-context: ${error.message}`);
+          return failed(name, error);
         }
-      }
-    } else if (quiet) {
-      // nothing
-    } else if (part === 'core') out(coreParts(project)[0] || '');
-    else if (part === 'instructions') out(instructionsFor('codex'));
-    else if (part === 'context') {
-      const place = store.locate(where);
-      if (place) out(store.parts(place, { budget: HOOK_BUDGET }).context);
+      });
+      if (texts.some((t) => t !== null)) out(texts.filter(Boolean).join('\n\n'));
+    } else {
+      const text = startPart(part, s);
+      if (text !== null) out(text);
     }
   }
 } catch (error) {
