@@ -1,0 +1,19 @@
+{
+  "name": "head-agent-core",
+  "owner": {
+    "name": "Won6314"
+  },
+  "description": "HEAD 에이전트 코어 플러그인 모음(Codex용 마켓 파일: Codex는 이 파일만 읽습니다). head-context는 Codex가 쓰는 파일만 담은 packages/context-codex를 설치합니다.",
+  "plugins": [
+    {
+      "name": "head-context",
+      "source": "./packages/context-codex",
+      "description": "작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 HEAD 코어 지침과 작업 맥락을 넣습니다. Claude Code·Antigravity와 같은 프로젝트 기록을 같이 쓰고, 대화를 한 목록으로 보여 주며 send로 서로 메시지를 보냅니다. 설치한 뒤와, Codex 쪽 파일이 바뀐 업데이트 뒤에는 훅을 다시 신뢰해야 동작합니다(터미널은 시작 때 Trust all, 앱은 설정 → 코딩 → Hook → Head Context → 모두 신뢰)."
+    },
+    {
+      "name": "head-method",
+      "source": "./packages/method",
+      "description": "HEAD가 일하는 방식을 더하는 애드온입니다. 범용 제품·개발 방법론 스킬 셋을 담습니다. product-planning: 사용자 관점(문제 → 가치 → 유저플로우)에서 출발해 사람이 결정할 주제와 이유만 PRD에 쓰고, 관찰 목적 → 지표 정의 → 측정 수단(DB 우선, DB에 남지 않는 구간만 계측 이벤트)으로 내려오며, 새 제품(0→1)은 뼈대부터 세웁니다. development: 필요한 것만 만들기, 결정과 미룬 이유는 정본에, 되풀이되는 실수는 자동 검사로, 실제 환경 증거로 완료 확인, 위험·복잡도 0/1/2단에 따른 개발기획과 구현 위임, 독립 검수는 구현 직전 계획 리뷰와 배포 전 대조 두 관문에. product-graph: 눈높이 3층 제품 그래프와 운영 그래프, 원본 우위 단방향 색인, 그래프로 시작해 원본으로 확인하기, 배포 전후 대조와 사후 복원 절차. head-context의 start-job·research 스킬과 함께 씁니다."
+    }
+  ]
+}

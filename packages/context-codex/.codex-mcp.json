@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "session": {
+      "command": "node",
+      "args": [
+        "scripts/codex-mcp.mjs"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR"
+      ]
+    }
+  }
+}
