@@ -98,7 +98,9 @@ DATA = {".head/ 상태·기록·색인 파일": "파일", "프로젝트 설정·
         # 0.9.18: 플러그인이 쓰고 읽는 자기 파일(agy 프로세스 하나에 하나). fs를 직접 불러 연결이 생긴다
         "Antigravity 깨우기 열쇠 기록": "파일",
         # 0.9.20: agy가 쓰는 사용자 전체 공용 입력 기록. /clear 앞 대화를 찾으려 끝부분을 읽기만 한다(그래프 검수 M2)
-        "Antigravity 입력 기록(history.jsonl)": "호스트 파일"}
+        "Antigravity 입력 기록(history.jsonl)": "호스트 파일",
+        # 0.9.26: 배포 때 생성기(scripts/build-codex.mjs)가 쓰고 읽는 저장소 파일. 대화에서 쓰는 파일이 아니다
+        "Codex 설치 폴더(packages/context-codex)·원본 기록": "파일"}
 # 호스트(Claude Code)가 쓴 등록 파일·대화 기록은 바깥 서비스 호출이 아니라 파일 읽기라 데이터로 둔다(검수 지적).
 READ = {"readFileSync", "readSync", "readdirSync", "existsSync", "statSync", "lstatSync", "realpathSync", "readlinkSync",
         "accessSync", "openSync", "fstatSync"}
@@ -220,7 +222,7 @@ for (op, did, tid), lns in sorted(db_ops.items()):
 AGY_PEER = "code:hosts/antigravity/peer.mjs#antigravityPeer"
 INJECT = [
     ("core/sessions.mjs", "source.live(known)", ["code:hosts/claude/mcp.mjs#serveClaude.live", "code:hosts/claude/mcp.mjs#serveClaude.live@15",
-                                                 "code:hosts/codex/mcp.mjs#serveCodex.options.live", "code:hosts/codex/mcp.mjs#serveCodex.options.live@66",
+                                                 "code:hosts/codex/mcp.mjs#serveCodex.options.live", "code:hosts/codex/mcp.mjs#serveCodex.options.live@67",
                                                  "code:hosts/antigravity/mcp.mjs#serveAntigravity.options.live",
                                                  "code:hosts/antigravity/mcp.mjs#serveAntigravity.options.live@14"]),
     ("core/sessions.mjs", "hostInfo(id)", ["code:hosts/claude/process.mjs#hostInfo"]),
@@ -240,6 +242,10 @@ INJECT = [
     ("core/mcp.mjs", "projectOf(request)", ["code:hosts/codex/mcp.mjs#projectOf", "code:hosts/antigravity/mcp.mjs#serveAntigravity.projectOf"]),
     ("core/mcp.mjs", "readOnly(request)", ["code:hosts/claude/mcp.mjs#serveClaude.readOnly"]),
     ("core/mcp.mjs", "options(dir)", ["code:hosts/codex/mcp.mjs#serveCodex.options", "code:hosts/antigravity/mcp.mjs#serveAntigravity.options"]),
+    # 0.9.26: 등록 안 된 대화의 호출에 답하는 함수(Codex는 remembered()가 돌려준 함수 — hooks/list를 읽는 trust.mjs). 다른 앱은 글이다
+    ("core/mcp.mjs", "await unknownProject(request)", ["code:hosts/codex/trust.mjs#remembered"]),
+    # 0.9.26: Codex 시작 훅의 칸(startPart)이 공유 상태 객체(startState가 만든 것)의 shared()를 부른다
+    ("hosts/codex/hook.mjs", "s.shared()", ["code:hosts/codex/hook.mjs#startState.shared"]),
 ]
 for file, text, targets in INJECT:
     hits = [i + 1 for i, l in enumerate((pkg / file).read_text().splitlines()) if text in l]
@@ -252,6 +258,29 @@ for file, text, targets in INJECT:
                 problems.append(f"B-2 주입: {t}가 코드 노드에 없음")
                 continue
             edge("reference", src, t, kind="framework-invoked", line=ln, 근거="주입(입구가 넘긴 객체, B-2 판단)")
+
+# ---- 저장소 메서드(B-2 판단): 0.9.26 Codex 시작 훅의 칸(startPart)은 저장소를 startState.shared()가 돌려준 객체에서
+# 구조 분해로 받는다(const { store, … } = s.shared()). 추출기는 `const store = sessions(…)`처럼 그 자리에서 만든 저장소의
+# 메서드 호출만 잇는다. 그래서 그 정의 안의 store.<메서드>( 호출을 sessions.<메서드>로 손으로 잇는다(0.9.25까지 훅 본문에서 추출기가 잇던 것과 같은 연결).
+STORE_OF = [("hosts/codex/hook.mjs", "code:hosts/codex/hook.mjs#startPart", "code:core/sessions.mjs#sessions")]
+for file, did, target in STORE_OF:
+    d = defs.get(did)
+    if not d:
+        problems.append(f"B-2 저장소 메서드: {did}가 없음")
+        continue
+    L = (pkg / file).read_text().splitlines()
+    calls = {}
+    for i in range(d["line"] - 1, d["end_line"]):
+        for m in re.finditer(r"\bstore\.(\w+)\(", L[i]):
+            calls.setdefault((inner.get((file, i + 1), did), f"{target}.{m.group(1)}"), []).append(i + 1)
+    if not calls:
+        problems.append(f"B-2 저장소 메서드: {did} 안에 store.<메서드>( 호출이 없음")
+    for (src, t), lns in sorted(calls.items()):
+        if t not in nodes:
+            problems.append(f"B-2 저장소 메서드: {t}가 코드 노드에 없음")
+            continue
+        edge("reference", src, t, kind="call", line=lns[0], 줄들=",".join(map(str, lns)) if len(lns) > 1 else None,
+             근거="저장소 메서드(구조 분해로 받은 sessions(), B-2 판단)")
 
 # ---- 경계(B-2): 따라가지 않고 멈추는 곳. 조회가 여기서 멈춘다고 보인다.
 BOUNDARY = [("code:hosts/codex/threads.mjs#loaded", "code:hosts/codex/query.mjs",
@@ -389,14 +418,6 @@ ss_pre = (ss[0], branch_range(CH, "part === 'session'", ss)[0] - 1)
 # 0.9.7: node:sqlite가 없는 Node의 SessionStart 분기(session·context가 지나고, session이면 이유 한 줄을 낸다)
 c_old = branch_range(CH, "event === 'SessionStart' && !input.agent_id && part !== 'core'")
 
-
-def multiline_branch(rel, inner, next_pattern):
-    """여러 줄 조건의 else if 분기: inner가 든 조건의 '} else if (' 줄부터 next_pattern 줄 앞까지."""
-    L = src_lines(rel)
-    k = next(i for i, l in enumerate(L) if inner in l)
-    a = max(i for i in range(k) if L[i].lstrip().startswith("} else if ("))
-    b = next(i for i in range(k, len(L)) if next_pattern in L[i])
-    return (a + 1, b)
 for ev, groups in sorted(hj["hooks"].items()):
     for g in groups:
         for h in g["hooks"]:
@@ -424,15 +445,17 @@ XH = "hosts/codex/hook.mjs"
 xj = json.loads((pkg / "hooks/codex-hooks.json").read_text())
 xpre = preamble(XH, "if (input.hook_event_name ===")
 xcatch = catch_range(XH)
-xss = branch_range(XH, "input.hook_event_name === 'SessionStart' && id && project")
-xss_pre = (xss[0], branch_range(XH, "part === 'session'", xss)[0] - 1)
-x_old = multiline_branch(XH, "part !== 'instructions' &&", "input.hook_event_name === 'SessionStart' && id && project")
+# 0.9.26: SessionStart는 한 명령 `start`(Codex 훅 3개). 한 프로세스가 칸(core·instructions·session·context·recovery)을 차례로
+# startPart로 돌려 이어 붙인다. 칸 이름 인자 갈래(else, 시험·그래프 실행용)는 Codex가 돌리지 않으므로 기능 범위에서 뺀다.
+# 옛 Node 갈래와 칸별 분기는 startPart 함수 안으로 옮겨 가 호출로 닿는다.
+xss = branch_range(XH, "input.hook_event_name === 'SessionStart' && (part === 'start'")
+xss_pre = (xss[0], branch_range(XH, "if (part === 'start') {", xss)[0] - 1)
 for ev, groups in sorted(xj["hooks"].items()):
     for g in groups:
         for h in g["hooks"]:
             part = h["command"].split()[-1]
             if ev == "SessionStart":
-                rng = [xpre, *([x_old] if part in ("session", "context") else []), xss_pre, branch_range(XH, f"part === '{part}'", xss), xcatch]
+                rng = [xpre, xss_pre, branch_range(XH, f"if (part === '{part}') {{", xss), xcatch]
             else:
                 rng = [xpre, branch_range(XH, f"input.hook_event_name === '{ev}'"), xcatch]
             feature(f"hook:codex:{ev}:{part}", "hook", f"code:{XH}", rng=rng, 앱="Codex", 근거=f"hooks/codex-hooks.json {ev}")

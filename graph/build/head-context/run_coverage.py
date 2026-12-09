@@ -67,6 +67,10 @@ mcp([("setup", {"action": "setup"}), ("create", {"name": "demo", "context": "# d
      ("save", {"summary": "s1", "history": "h1", "next": "n"})], None)
 def cli(args, cov):
     subprocess.run(["node", str(PKG / "scripts" / args[0]), *args[1:]], capture_output=True, text=True, env={**env, "NODE_V8_COVERAGE": str(cov)}, cwd=proj)
+def codex_start(cov):  # 0.9.26: Codex SessionStart는 한 명령 start(칸 다섯을 한 프로세스에서)
+    subprocess.run(["node", str(PKG / "scripts/codex-hook.mjs"), "start"], capture_output=True, text=True, cwd=proj,
+                   input=json.dumps({"hook_event_name": "SessionStart", "session_id": "019a0000-0000-7000-8000-00000000c0c0", "cwd": str(proj), "source": "startup"}),
+                   env={**env, "HEAD_CONTEXT_CODEX_DATA": str(T / "codex-data"), "NODE_V8_COVERAGE": str(cov)})
 cases = {
     "tool:todo": lambda cov: mcp([("todo", {"action": "add", "text": "문구 다듬기"})], cov),
     "tool:list": lambda cov: mcp([("list", {})], cov),
@@ -77,6 +81,7 @@ cases = {
     "tool:read": lambda cov: mcp([("read", {"action": "map"})], cov),
     "hook:claude:PreCompact": lambda cov: hook([], {"hook_event_name": "PreCompact", "session_id": C, "cwd": str(proj)}, cov),
     "hook:claude:SessionStart:context": lambda cov: hook(["context"], {"hook_event_name": "SessionStart", "session_id": C, "cwd": str(proj), "source": "startup"}, cov),
+    "hook:codex:SessionStart:start": codex_start,
 }
 res = {}
 for fid, run in cases.items():

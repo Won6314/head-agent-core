@@ -35,8 +35,44 @@ for dst in (PKG, CPKG, APKG):
     shutil.copytree(SRC, dst)
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "CODEX", "HEAD_CONTEXT"))}
+# 0.9.26: Codex 도구 서버는 등록 안 된 대화의 호출에 답하려고 설치 홈(CPKG가 놓인 <home>)으로 `codex app-server`를 띄워
+# hooks/list를 읽는다(hosts/codex/trust.mjs). 실제 codex 대신 PATH 맨 앞의 가짜 codex가 답한다(결정적, 실제 앱 안 씀).
+# 가짜는 <CODEX_HOME>/fake-hooks.json({mode: answer|error|exit, states: [...]})대로 답하고, 없으면 head-context 훅이
+# 없는 홈(빈 임시 홈에서 실제 Codex가 답하는 꼴)으로 답한다. 띄워질 때마다 argv·CODEX_HOME·cwd를 <CODEX_HOME>/fake-app-server.log에 남긴다.
+NODE = shutil.which("node")
+FAKE_BIN = ROOT / "bin"
+FAKE_BIN.mkdir(parents=True, exist_ok=True)
+(FAKE_BIN / "codex").write_text(f"""#!{NODE}
+const fs = require('node:fs'), path = require('node:path');
+const home = process.env.CODEX_HOME || '';
+try {{ fs.appendFileSync(path.join(home, 'fake-app-server.log'), JSON.stringify({{ argv: process.argv.slice(2), CODEX_HOME: home, cwd: process.cwd() }}) + '\\n'); }} catch {{}}
+if (process.argv[2] !== 'app-server' || process.argv.length > 3) process.exit(4);
+let fake = {{ mode: 'answer', states: [] }};
+try {{ fake = JSON.parse(fs.readFileSync(path.join(home, 'fake-hooks.json'), 'utf8')); }} catch {{}}
+if (fake.mode === 'exit') process.exit(1);
+let buffer = '';
+process.stdin.on('data', (chunk) => {{
+  buffer += chunk;
+  for (let at; (at = buffer.indexOf('\\n')) >= 0; ) {{
+    const m = JSON.parse(buffer.slice(0, at));
+    buffer = buffer.slice(at + 1);
+    if (m.method === 'initialize') console.log(JSON.stringify({{ id: m.id, result: {{ userAgent: 'fake-codex' }} }}));
+    else if (m.method === 'hooks/list') {{
+      if (fake.mode === 'error') console.log(JSON.stringify({{ id: m.id, error: {{ code: -32601, message: 'unknown method hooks/list' }} }}));
+      else {{
+        const events = ['session_start', 'user_prompt_submit', 'subagent_start'];
+        const hooks = (fake.states || []).map((s, i) => ({{ key: (events[i] || 'hook' + i) + ':0:0', pluginId: 'head-context@head-agent-core', trustStatus: s }}));
+        hooks.push({{ key: 'other:0:0', pluginId: 'other@head-agent-core', trustStatus: 'untrusted' }});
+        console.log(JSON.stringify({{ id: m.id, result: {{ data: [{{ cwd: m.params?.cwds?.[0] || '/', hooks }}] }} }}));
+      }}
+    }}
+  }}
+}});
+""")
+(FAKE_BIN / "codex").chmod(0o755)
 ENV.update(HOME=str(HOME), CLAUDE_CONFIG_DIR=str(HOME / ".claude"), CODEX_HOME=str(HOME / ".codex"),
-           CLAUDE_PLUGIN_ROOT=str(PKG), CLAUDE_PROJECT_DIR=str(PROJ), TZ="Asia/Seoul")
+           CLAUDE_PLUGIN_ROOT=str(PKG), CLAUDE_PROJECT_DIR=str(PROJ), TZ="Asia/Seoul",
+           PATH=f"{FAKE_BIN}{os.pathsep}{os.environ.get('PATH', '')}")
 runs = []
 STATE = {"label": "첫 실행 전"}
 
@@ -72,8 +108,8 @@ def hook(script, args, payload, what, env=None, node="node"):
 
 
 class Server:
-    def __init__(self, script, env=None, cwd=PROJ, node="node"):
-        root = CPKG if script.startswith("codex") else APKG if script.startswith("antigravity") else PKG
+    def __init__(self, script, env=None, cwd=PROJ, node="node", root=None):
+        root = root or (CPKG if script.startswith("codex") else APKG if script.startswith("antigravity") else PKG)
         agy_env = {"PLUGIN_ROOT": str(APKG), "PLUGIN_DATA": str(APKG_DATA)} if script.startswith("antigravity") else {}
         self.p = subprocess.Popen([node, str(root / "scripts" / script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True, env={**ENV, **agy_env, **(env or {})}, cwd=cwd)
@@ -1416,6 +1452,113 @@ registry75.write_text(json.dumps({"pid": 987675, "sessionId": CP0}))
 claude_start("startup", CP0, parts=("session",))
 registry75.write_text(json.dumps({"pid": 987675, "sessionId": CP1}))
 claude_start("clear", CP1, parts=("session", "recovery"))
+
+# 0.9.26: Codex SessionStart는 hooks/codex-hooks.json의 한 명령 `codex-hook.mjs start`(Codex 훅 3개)다. 한 프로세스가
+# core → instructions → session → context → recovery 칸을 차례로 돌려 한 출력(additionalContext)으로 잇는다.
+# 칸 하나가 실패하면 그 자리에 「이 훅(<칸>)이 작업 맥락을 넣지 못했습니다」 한 줄, 나머지 칸은 그대로. 위 칸별 실행은 그대로 둔다.
+STATE["label"] = "0.9.26 Codex 시작 훅 한 명령(start)"
+X12, X13, X14 = (f"019a0000-0000-7000-8000-000000000{n}" for n in (412, 413, 414))
+cx12 = {**cx7, "session_id": X12, "transcript_path": str(HOME / ".codex" / "sessions" / f"{X12}.jsonl")}
+(start_dir / f"codex-{X12}.json").write_text(json.dumps({"session": "cleardemo", "branch": "clear-job"}))
+hook("codex-hook.mjs", ["start"], cx12, "Codex SessionStart(startup) · start (시작 파일: session cleardemo, branch clear-job — 칸 다섯이 한 출력)")
+hook("codex-hook.mjs", ["start"], {**cx12, "source": "compact"}, "Codex SessionStart(compact) · start (X12 — 복원 블록이 마지막)")
+hook("codex-hook.mjs", ["start"], {**cx12, "source": "resume"}, "Codex SessionStart(resume) · start (X12 — 아무것도 넣지 않음)")
+cx13 = {**cx7, "session_id": X13, "transcript_path": str(HOME / ".codex" / "sessions" / f"{X13}.jsonl")}
+(start_dir / f"codex-{X13}.json").write_text(json.dumps({"previous": X7}))
+hook("codex-hook.mjs", ["start"], cx13, "Codex SessionStart(startup) · start (시작 파일: previous X7 — 클라이언트 /clear)")
+connection_of("Codex X13 연결 기록", "codex", X13)
+hook("codex-hook.mjs", ["start"], {"hook_event_name": "SessionStart", "session_id": X1, "cwd": str(PROJ), "source": "startup"},
+     "옛 Node · Codex SessionStart(startup) · start", node=OLD)
+PROJF = ROOT / "project-fail"
+shutil.copytree(PROJ / ".head", PROJF / ".head")
+shutil.rmtree(PROJF / ".head" / "state" / "conversations")
+(PROJF / ".head" / "state" / "conversations").write_text("not a folder")
+STATE["label"] = "0.9.26 Codex 시작 훅 start — 칸 실패(.head/state/conversations가 파일)"
+hook("codex-hook.mjs", ["start"], {"hook_event_name": "SessionStart", "session_id": X14, "cwd": str(PROJF), "source": "startup",
+                                   "transcript_path": str(HOME / ".codex" / "sessions" / f"{X14}.jsonl")},
+     "Codex SessionStart(startup) · start (연결 기록 폴더가 파일인 프로젝트 — session·context 칸 실패)")
+
+# 0.9.26: 등록 안 된 대화의 도구 결과는 Codex가 말하는 이 플러그인 훅의 상태(hooks/list)에 따라 4가지다
+# (modified 업데이트 뒤 / untrusted 처음 설치 / trusted 새 대화 / 판정 못 함 — 이 설치에서 훅이 돈 적이 있는지로 가능성 한 문장).
+# 가짜 codex(FAKE_BIN)가 설치 홈의 fake-hooks.json대로 답한다. 도구 서버는 답을 60초 기억하므로 상황마다 새 서버를 띄운다.
+FAKE_CTL = HOME / ".codex" / "fake-hooks.json"
+XQ = "019a0000-0000-7000-8000-000000000420"
+def unregistered_call(what, root=None, cwd=CPKG, env=None, again=None):
+    c = Server("codex-mcp.mjs", cwd=cwd, root=root, env=env)
+    c.rpc("initialize", {"protocolVersion": "2025-06-18"})
+    c.call("list", {}, what, meta={"threadId": XQ, "sessionId": XQ})
+    if again:
+        again()
+        c.call("list", {}, what + " — 같은 서버에서 다시(상태를 trusted로 바꾼 뒤)", meta={"threadId": XQ, "sessionId": XQ})
+    c.close()
+def fake(mode="answer", states=()):
+    FAKE_CTL.write_text(json.dumps({"mode": mode, "states": list(states)}))
+STATE["label"] = "0.9.26 등록 안 된 Codex 대화 — 업데이트 뒤(훅 3개 modified)"
+fake(states=["modified"] * 3)
+unregistered_call("등록 안 된 대화의 list (Codex: 3 modified)", again=lambda: fake(states=["trusted"] * 3))
+STATE["label"] = "0.9.26 등록 안 된 Codex 대화 — 하나라도 modified(f2 모양: 6 modified + 1 untrusted)"
+fake(states=["modified"] * 6 + ["untrusted"])
+unregistered_call("등록 안 된 대화의 list (Codex: 6 modified + 1 untrusted)")
+STATE["label"] = "0.9.26 등록 안 된 Codex 대화 — 처음 설치(모두 untrusted)"
+fake(states=["untrusted"] * 3)
+unregistered_call("등록 안 된 대화의 list (Codex: 3 untrusted)")
+STATE["label"] = "0.9.26 등록 안 된 Codex 대화 — 훅은 신뢰됨(모두 trusted)"
+fake(states=["trusted"] * 3)
+unregistered_call("등록 안 된 대화의 list (Codex: 3 trusted)")
+STATE["label"] = "0.9.26 등록 안 된 Codex 대화 — 판정 못 함, 이 설치에서 훅이 돈 적 있음"
+fake(states=["trusted", "untrusted", "trusted"])
+unregistered_call("등록 안 된 대화의 list (Codex: trusted·untrusted 섞임)")
+fake(mode="error")
+unregistered_call("등록 안 된 대화의 list (Codex가 hooks/list를 모름 — JSON-RPC error)")
+fake(mode="exit")
+unregistered_call("등록 안 된 대화의 list (codex app-server가 곧 끝남)")
+FAKE_CTL.unlink()
+NO_CODEX = ROOT / "bin-node-only"
+NO_CODEX.mkdir(exist_ok=True)
+(NO_CODEX / "node").symlink_to(NODE)
+unregistered_call("등록 안 된 대화의 list (PATH에 codex 없음)", env={"PATH": str(NO_CODEX)})
+measure("가짜 codex app-server가 받은 실행 (설치 홈 .codex)", {"파일": "<CODEX_HOME>/fake-app-server.log", "본 칸": "argv·CODEX_HOME·cwd"},
+        (HOME / ".codex" / "fake-app-server.log").read_text() if (HOME / ".codex" / "fake-app-server.log").exists() else "(없음)")
+STATE["label"] = "0.9.26 등록 안 된 Codex 대화 — 판정 못 함, 새 설치(훅이 돈 적 없음)"
+HOME2 = ROOT / "user2"
+CPKG2 = HOME2 / ".codex" / "plugins" / "cache" / "head-agent-core" / "head-context" / VERSION
+shutil.copytree(SRC, CPKG2)
+unregistered_call("등록 안 된 대화의 list (다른 설치 홈, threads 없음 — head-context 훅 없는 홈)", root=CPKG2, cwd=CPKG2)
+STATE["label"] = "0.9.26 등록 안 된 Codex 대화 — 설치가 아닌 자리(원본 폴더)에서 돈 도구 서버"
+SRC2 = ROOT / "source" / "packages" / "context"  # 원본 폴더 모양(캐시 밖) 사본: 빌드가 읽는 SRC는 건드리지 않는다
+shutil.copytree(SRC, SRC2)
+unregistered_call("등록 안 된 대화의 list (원본 packages/context에서 띄운 서버 — Codex에 묻지 않음)", root=SRC2, cwd=SRC2)
+measure("가짜 codex app-server가 받은 실행 (두 번째 설치 홈 user2/.codex, 원본 폴더 서버 뒤)", {"파일": "user2/.codex/fake-app-server.log"},
+        (HOME2 / ".codex" / "fake-app-server.log").read_text() if (HOME2 / ".codex" / "fake-app-server.log").exists() else "(없음)")
+
+# 0.9.26: Codex 설치 폴더 생성기(배포 때 유지보수자가 돌림). 임시 git 저장소(고정 작성자·시각 — 커밋 해시가 원본 내용으로만 정해짐)에
+# 원본 packages/context를 커밋하고 --from HEAD → --check → 같은 원본으로 다시 --from(거절)을 돌린다. 저장소 밖은 건드리지 않는다.
+STATE["label"] = "0.9.26 Codex 설치 폴더 생성기(임시 git 저장소)"
+GREPO = ROOT / "repo"
+shutil.copytree(SRC, GREPO / "packages" / "context")
+GENV = {**ENV, "GIT_AUTHOR_NAME": "demo", "GIT_AUTHOR_EMAIL": "demo@example.invalid", "GIT_COMMITTER_NAME": "demo",
+        "GIT_COMMITTER_EMAIL": "demo@example.invalid", "GIT_AUTHOR_DATE": "2026-12-09T00:00:00+09:00",
+        "GIT_COMMITTER_DATE": "2026-12-09T00:00:00+09:00", "GIT_CONFIG_NOSYSTEM": "1"}
+for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "source"]):
+    subprocess.run(["git", *args], cwd=GREPO, env=GENV, check=True, capture_output=True)
+def build_codex(args, what):
+    p = subprocess.run(["node", str(GREPO / "packages" / "context" / "scripts" / "build-codex.mjs"), *args], capture_output=True, text=True,
+                       env=GENV, cwd=GREPO)
+    record("CLI", what, {"명령": " ".join(["node packages/context/scripts/build-codex.mjs", *args]), "자리": "임시 git 저장소(/tmp/hc-demo/repo)"},
+           p.stdout, p.stderr, p.returncode)
+build_codex(["--from", "HEAD"], "Codex 설치 폴더 만들기(--from HEAD)")
+CXF = GREPO / "packages" / "context-codex"
+measure("만든 것: packages/context-codex 파일 수·빠진 것, source.json", {"자리": "임시 git 저장소"}, "(없음)" if not CXF.exists() else
+        json.dumps({"파일 수": sum(1 for x in (GREPO / "packages" / "context-codex").rglob("*") if x.is_file()),
+                    "README.md": (GREPO / "packages" / "context-codex" / "README.md").exists(),
+                    ".claude-plugin": (GREPO / "packages" / "context-codex" / ".claude-plugin").exists(),
+                    "hosts/codex/trust.mjs": (GREPO / "packages" / "context-codex" / "hosts" / "codex" / "trust.mjs").exists(),
+                    "hooks/codex-hooks.json SessionStart": [h["command"] for g in json.loads((GREPO / "packages" / "context-codex" / "hooks" / "codex-hooks.json").read_text())["hooks"]["SessionStart"] for h in g["hooks"]],
+                    "source.json 칸": sorted(json.loads((GREPO / "packages" / "context-codex.source.json").read_text())),
+                    "source.json version": json.loads((GREPO / "packages" / "context-codex.source.json").read_text())["version"]}, ensure_ascii=False))
+build_codex(["--check"], "Codex 설치 폴더 검사(--check) — 기록과 같음")
+build_codex(["--from", "HEAD"], "같은 원본으로 다시 만들기 — 판 말고 내용이 같아 거절")
+build_codex([], "인자 없음 — 사용법")
 
 OUT.write_text(json.dumps(runs, ensure_ascii=False, indent=1))
 print(len(runs), "runs")

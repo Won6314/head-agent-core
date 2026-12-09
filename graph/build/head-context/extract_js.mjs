@@ -38,12 +38,14 @@ function walk(dir) {
   return out;
 }
 // 시험 파일은 뺀다(code_map.mjs와 같은 규칙): *.test.mjs, test-* 파일, node:assert를 import 하는 파일,
-// 시험이 띄우는 보조 파일 폴더 scripts/fixtures/(0.9.9에서 생김).
+// 시험이 띄우는 보조 파일 폴더 scripts/fixtures/(0.9.9에서 생김), 시험만 import 하는 실행 도우미
+// scripts/codex-tree.mjs(0.9.26: codex-folder·codex-compat 시험이 원본과 Codex 폴더를 띄우는 데 씀).
+const TEST_HELPERS = new Set(['scripts/codex-tree.mjs']);
 const all = walk(root);
 const isTest = f => {
   const b = path.basename(f);
   if (b.endsWith('.test.mjs') || b.startsWith('test-')) return true;
-  if (rel(f).startsWith('scripts/fixtures/')) return true;
+  if (rel(f).startsWith('scripts/fixtures/') || TEST_HELPERS.has(rel(f))) return true;
   return /from\s+['"](node:)?assert(\/strict)?['"]/.test(fs.readFileSync(f, 'utf8'));
 };
 const files = all.filter(f => !isTest(f));
