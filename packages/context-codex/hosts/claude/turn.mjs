@@ -1,0 +1,90 @@
+import path from 'node:path';
+import { locations, recordFile, readLoose, readTail } from '../../core/storage.mjs';
+import { pidAlive } from '../../core/liveness.mjs';
+import { registry, transcriptsOf, entrypointOf, desktopIndex } from './process.mjs';
+
+// Claude Code for the command-line turn (core/app-turn.mjs): which conversations are run from a
+// terminal, who holds one now, and the `claude -p` command lines and their answer.
+const TERMINAL = ['cli', 'sdk-cli', 'sdk-ts', 'sdk-py'];
+const connectionOf = (project, id) => readLoose(recordFile(locations(project).state, 'conversations', id, 'claude'));
+export const transcriptOf = (project, id) =>
+  connectionOf(project, id)?.transcript_path || path.join(transcriptsOf(project), `${id}.jsonl`);
+// The entrypoint the connection file keeps, else the one the conversation's records carry.
+function entrypoint(project, id, connection = connectionOf(project, id)) {
+  return connection?.entrypoint || entrypointOf(path.join(transcriptsOf(project), `${id}.jsonl`));
+}
+// A terminal conversation: no client holds it (mobile chat names itself), its entrypoint is the
+// terminal's or a program's, and the desktop app does not list it. Anything else is an app's.
+export function isTerminal(project, id) {
+  const connection = connectionOf(project, id);
+  if (connection?.client) return false;
+  if (!TERMINAL.includes(entrypoint(project, id, connection))) return false;
+  return !desktopIndex().has(id);
+}
+// A person's conversation (marked so, or run at a terminal); any other sdk-* one is a copy.
+export function isPerson(project, id) {
+  const connection = connectionOf(project, id);
+  return connection?.person === true || entrypoint(project, id, connection) === 'cli';
+}
+// Another process runs this conversation now (its registry file and a living pid); `except`:
+// the pids of the turns we started.
+export const heldNow = (id, except = []) =>
+  registry().some((r) => r.sessionId === id && pidAlive(r.pid) && !except.includes(r.pid));
+// The permission mode of the conversation's last turn, from its records (each user line keeps one).
+export function lastPermission(transcript) {
+  const text = transcript ? readTail(transcript, 16 * 1024 * 1024) : null;
+  if (!text) return null;
+  const all = [...text.matchAll(/"permissionMode":"([A-Za-z]+)"/g)];
+  return all.length ? all.at(-1)[1] : null;
+}
+const allowTf = (pluginRoot) => ['--allowedTools', `Bash(node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}:*)`];
+// A new conversation's first turn, its id given: full runs without asking; project asks nothing
+// and allows only what the TF script needs.
+export const newArgs = ({ id, prompt, permission, pluginRoot }) => [
+  '-p',
+  '--session-id',
+  id,
+  '--output-format',
+  'json',
+  '--permission-mode',
+  permission === 'project' ? 'dontAsk' : 'bypassPermissions',
+  ...(permission === 'project' ? allowTf(pluginRoot) : []),
+  '--',
+  prompt,
+];
+export const resumeArgs = ({ id, message, mode, tfProject, pluginRoot }) => [
+  '-p',
+  '--resume',
+  id,
+  '--output-format',
+  'json',
+  ...(mode ? ['--permission-mode', mode] : []),
+  ...(tfProject ? allowTf(pluginRoot) : []),
+  '--',
+  message,
+];
+// The JSON answer of `claude -p --output-format json`.
+export function parse(stdout, stderr, code) {
+  let answer = null;
+  for (const l of String(stdout || '')
+    .trim()
+    .split('\n')
+    .reverse())
+    try {
+      answer = JSON.parse(l);
+      break;
+    } catch {
+      /* not the answer line */
+    }
+  const error = (stderr || '').trim().split('\n').filter(Boolean).pop() || `종료 코드 ${code}`;
+  if (!answer || typeof answer !== 'object') return { id: null, ok: false, error };
+  if (code !== 0 || answer.is_error)
+    return { id: answer.session_id || null, ok: false, error: String(answer.result || answer.subtype || error) };
+  const denials = Array.isArray(answer.permission_denials) ? answer.permission_denials : [];
+  return {
+    id: answer.session_id || null,
+    ok: true,
+    denied: denials.length > 0,
+    error: denials.length ? `권한 거절: ${denials.map((d) => d.tool_name || JSON.stringify(d)).join(', ')}` : null,
+  };
+}

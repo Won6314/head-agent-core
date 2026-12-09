@@ -12,6 +12,9 @@ import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { writePresence, readPresence, engineFrom, take } from './threads.mjs';
 import { asMessage } from '../../core/inbox.mjs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hookText } from '../../core/tf.mjs';
 
 // Codex hooks. Codex says which start it is (source: startup, resume, clear, compact, fork);
 // hooks/codex-hooks.json turns its output cap off.
@@ -27,6 +30,10 @@ import { asMessage } from '../../core/inbox.mjs';
 //   recovery — after a compaction, or at the start of a conversation that replaces another
 //     (a start file's previous): what to do first, this conversation's record map, and after a
 //     /clear the last exchanges of the conversation it replaced.
+//   tf       — a managed TF's manager gets its instructions and the status, a member its short
+//     notice (core/tf.mjs hookText), on every start but a fork, resume included. A conversation
+//     that replaces one in the TF (a start file's previous) takes over its place; a spawned one
+//     fills its slot (HEAD_CONTEXT_TF_SLOT).
 // UserPromptSubmit:
 //   inbox        — messages other conversations left for this one while it could not be
 //     woken (its engine is not the shared one), given with the prompt.
@@ -47,7 +54,8 @@ const out = (text, event = 'SessionStart', tail = '') => {
 };
 // The SessionStart parts, in the order their texts go in. `start` runs them all in one process
 // (what hooks/codex-hooks.json runs); each name alone runs that part (tests, the graph run).
-const START_PARTS = ['core', 'instructions', 'session', 'context', 'recovery'];
+const START_PARTS = ['core', 'instructions', 'session', 'context', 'recovery', 'tf'];
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const failed = (name, error) => `head-context: 이 훅(${name})이 작업 맥락을 넣지 못했습니다: ${error.message}`;
 // What the parts of one start share: the input, and the work session store with the start file
 // read once (made when a part first needs it; a failure there fails only the parts that need it).
@@ -98,6 +106,26 @@ function startPart(name, s) {
   if (!id || !project) return null;
   if (name === 'core') return quiet ? null : coreParts(project)[0] || '';
   if (name === 'instructions') return quiet ? null : instructionsFor('codex');
+  if (name === 'tf') {
+    if (source === 'fork' || input.agent_id) return null;
+    let previous = [];
+    if (source === 'startup' || source === 'clear')
+      try {
+        previous = [readStart(project, id, 'codex')?.previous].filter(Boolean);
+      } catch {
+        /* a bad start file is told by the session part */
+      }
+    return (
+      hookText(project, {
+        host: 'codex',
+        id,
+        previous,
+        slot: process.env.HEAD_CONTEXT_TF_SLOT,
+        pluginRoot: PLUGIN_ROOT,
+        budget: HOOK_BUDGET,
+      }) || null
+    );
+  }
   const { store, request, startProblem, where } = s.shared();
   if (name === 'session') {
     register({ thread_id: id, cwd: project, transcript_path: input.transcript_path });

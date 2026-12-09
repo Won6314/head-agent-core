@@ -1,0 +1,475 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { locations, recordFile, atomicJSON, atomicText, noSymlink, readLoose } from './storage.mjs';
+import { hold, heldBy } from './lock.mjs';
+import { isWindows } from './platform.mjs';
+import { takeFrom, asMessage } from './inbox.mjs';
+import { allTfs, roleOf, withTf, fill, current, turnBase, requestFile, PLUGIN_ROOT } from './tf.mjs';
+import * as claudeTurn from '../hosts/claude/turn.mjs';
+import * as codexTurn from '../hosts/codex/turn.mjs';
+import * as agyTurn from '../hosts/antigravity/turn.mjs';
+import * as codexThreads from '../hosts/codex/threads.mjs';
+import * as agyThreads from '../hosts/antigravity/threads.mjs';
+
+// One command-line turn of a conversation, for two things that are not TF-specific:
+//   the receive branch — a message to a conversation that ran in a terminal and whose process has
+//     ended goes into its inbox, and this runs the app's command line once (`claude -p --resume`,
+//     `codex exec resume`, `agy -p --conversation`) to give it (resumeOrQueue → runTurns);
+//   a new conversation's first turn — a TF spawn (runNew).
+// The work runs detached (scripts/app-turn.mjs); nothing stays running after it. One conversation
+// has one turn at a time: its turn lock (state/turn/<host>-<id>.lock, core/lock.mjs hold).
+// Apps a person or another app holds (the desktop apps, mobile chat, ACP) are never run here.
+const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'app-turn.mjs');
+const RESULTS = 500;
+export const ADAPTERS = { claude: claudeTurn, codex: codexTurn, antigravity: agyTurn };
+const nowIso = () => new Date().toISOString();
+
+// What a turn we start must not inherit from whoever started it: who the starter is, which
+// conversation and work session it had, its place in a TF, its app's own markers.
+const DROP = [
+  'HEAD_CONTEXT_PARENT',
+  'HEAD_CONTEXT_SESSION',
+  'HEAD_CONTEXT_TF_SLOT',
+  'HEAD_CONTEXT_PERSON',
+  'HEAD_CONTEXT_CLIENT',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDECODE',
+  'CLAUDE_CODE_SESSION_ID',
+  'CLAUDE_PID',
+  'CLAUDE_CODE_MESSAGING_SOCKET',
+  'CLAUDE_CODE_MESSAGING_TOKEN',
+  'CLAUDE_CODE_SSE_PORT',
+  'CLAUDE_CODE_CHILD_SESSION',
+  'CODEX_THREAD_ID',
+  'CODEX_SESSION_ID',
+];
+export function childEnv(extra = {}, env = process.env) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) if (!DROP.includes(k) && !k.startsWith('ANTIGRAVITY_')) out[k] = v;
+  return { ...out, ...extra };
+}
+
+// The app's command: HEAD_CONTEXT_BIN_<CLAUDE|CODEX|AGY> (tests), then PATH, then (Claude) the
+// installer's place, (Codex) the binary the project's newest Codex presence names.
+const BIN_ENV = {
+  claude: 'HEAD_CONTEXT_BIN_CLAUDE',
+  codex: 'HEAD_CONTEXT_BIN_CODEX',
+  antigravity: 'HEAD_CONTEXT_BIN_AGY',
+};
+const BIN_NAME = { claude: 'claude', codex: 'codex', antigravity: 'agy' };
+const runnable = (file) => {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    if (!isWindows) fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+function onPath(name, env = process.env) {
+  const exts = isWindows ? (env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean) : [''];
+  for (const dir of String(env.PATH || '')
+    .split(path.delimiter)
+    .filter(Boolean))
+    for (const ext of exts) {
+      const file = path.join(dir, name + ext);
+      if (runnable(file)) return file;
+    }
+  return null;
+}
+export function binOf(project, host, env = process.env) {
+  if (env[BIN_ENV[host]]) return env[BIN_ENV[host]];
+  const found = onPath(BIN_NAME[host], env);
+  if (found) return found;
+  if (host === 'claude') {
+    const local = path.join(os.homedir(), '.local', 'bin', 'claude');
+    return runnable(local) ? local : null;
+  }
+  if (host === 'codex') {
+    const latest = codexThreads
+      .presences(project)
+      .filter((p) => p.bin)
+      .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0];
+    return latest?.bin || null;
+  }
+  return null;
+}
+
+// The inbox of a conversation: Codex and Antigravity have theirs (hosts/*/threads.mjs); a Claude
+// conversation gets the same kind under state/inbox/claude-<id>/, only for turns run here.
+const claudeInbox = (project, id) => {
+  recordFile(locations(project).state, 'inbox', id, 'claude');
+  return noSymlink(path.join(locations(project).state, 'inbox', `claude-${id}`));
+};
+function queueClaude(project, id, { from, from_name, text }) {
+  const at = new Date().toISOString();
+  const file = path.join(claudeInbox(project, id), `${at.replace(/[:.]/g, '-')}-${randomUUID()}.json`);
+  atomicJSON(file, { from, ...(from_name ? { from_name } : {}), text, at });
+  return file;
+}
+function takeClaude(project, id) {
+  const dir = claudeInbox(project, id);
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return { messages: [], broken: [], done() {} };
+  }
+  return takeFrom(dir, names);
+}
+export const queueFor = (host) =>
+  host === 'claude' ? queueClaude : host === 'codex' ? codexThreads.queue : agyThreads.queue;
+export const takeFor = (host) =>
+  host === 'claude' ? takeClaude : host === 'codex' ? codexThreads.take : agyThreads.take;
+const waiting = (project, host, id) => {
+  const dir =
+    host === 'claude' ? claudeInbox(project, id) : path.join(locations(project).state, 'inbox', `${host}-${id}`);
+  try {
+    return fs.readdirSync(dir).some((f) => f.endsWith('.json'));
+  } catch {
+    return false;
+  }
+};
+// A turn of ours runs on this conversation now (its turn lock has a living owner).
+export const turnHeld = (project, host, id) => {
+  try {
+    return heldBy(turnBase(project, host, id));
+  } catch {
+    return false;
+  }
+};
+
+// Run this module's entry on its own, not waited for. false when it could not be started.
+function detach(args, project, run = spawn) {
+  try {
+    const child = run(process.execPath, [ENTRY, ...args], {
+      detached: true,
+      stdio: 'ignore',
+      cwd: project,
+      windowsHide: true,
+    });
+    child.on?.('error', () => {
+      /* reported by the turn's own records, not here */
+    });
+    child.unref?.();
+    return true;
+  } catch {
+    return false;
+  }
+}
+export const startNew = (project, slot, run = spawn) => {
+  try {
+    const child = run(process.execPath, [ENTRY, '--new', project, slot], {
+      detached: true,
+      stdio: 'ignore',
+      cwd: project,
+      windowsHide: true,
+    });
+    child.on?.('error', () => {});
+    child.unref?.();
+  } catch (error) {
+    return error;
+  }
+  return null;
+};
+
+// The receive branch (B-②-2): the message into the conversation's inbox and its turn runner
+// started. 'resumed'; null when the runner could not be started (the message is taken back and
+// the caller goes on as before).
+export function resumeOrQueue(project, host, id, message, { run = spawn } = {}) {
+  const file = queueFor(host)(project, id, message);
+  if (detach([project, host, id], project, run)) return 'resumed';
+  fs.rmSync(file, { force: true });
+  return null;
+}
+
+// The open TF this conversation is in (manager or current member), or null.
+function participant(project, host, id) {
+  try {
+    return allTfs(project).find((tf) => tf.status === 'open' && roleOf(tf, host, id)) || null;
+  } catch {
+    return null;
+  }
+}
+const drawBoard = (project, name) => {
+  try {
+    withTf(project, (ctx) => {
+      const tf = ctx.get(name);
+      if (tf) ctx.render(tf);
+    });
+  } catch (error) {
+    console.error(`head-context: 현황판을 다시 그리지 못했습니다: ${error.message}`);
+  }
+};
+
+// The turn's line in state/turn/<host>-<id>.jsonl, kept to the last 500.
+function appendResult(project, host, id, row) {
+  const file = turnBase(project, host, id) + '.jsonl';
+  let lines = [];
+  try {
+    lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    /* the first turn */
+  }
+  lines.push(JSON.stringify(row));
+  atomicText(file, lines.slice(-RESULTS).join('\n') + '\n');
+}
+
+const ADDRESS = /^(claude|codex|antigravity):[A-Za-z0-9_-]+$/;
+// Send with the plugin's own send of the receiving app (the receive branch included, unless off).
+export async function sendTo(project, to, text, { from = 'head-context', fromName, resume = true } = {}) {
+  const host = to.split(':')[0];
+  if (host === 'claude') {
+    const { claudePeer } = await import('../hosts/claude/peer.mjs');
+    return claudePeer.send(to, text, { project, from, fromName, resume });
+  }
+  if (host === 'codex') {
+    const { deliverToCodex } = await import('../hosts/codex/deliver.mjs');
+    return deliverToCodex(project, to.slice(6), text, { from, fromName, resume });
+  }
+  const { antigravityPeer } = await import('../hosts/antigravity/peer.mjs');
+  return antigravityPeer.send(to, text, { project, from, fromName, resume });
+}
+// B-②-3 e: tell each sender (a conversation address, not head-context) what could not go in.
+async function notifySenders(project, host, id, messages, reason) {
+  const senders = messages.filter((m) => typeof m.from === 'string' && ADDRESS.test(m.from));
+  if (!senders.length) return false;
+  let all = true;
+  for (const m of senders) {
+    const body = `\`${host}:${String(id).slice(0, 8)}\` 대화에 메시지를 넣지 못했습니다: ${reason}.\n전하지 못한 말:\n${m.text}`;
+    try {
+      await sendTo(project, m.from, body);
+    } catch (error) {
+      all = false;
+      console.error(`head-context: 실패 알림을 보내지 못했습니다(${m.from}): ${error.message}`);
+    }
+  }
+  return all;
+}
+// Someone else holds the conversation now: what waits goes on the way a message goes when no
+// turn is run (the receive branch is not taken again), and the runner stops.
+async function handOver(project, host, id) {
+  const t = takeFor(host)(project, id);
+  for (const m of t.messages) {
+    try {
+      await sendTo(project, `${host}:${id}`, m.text, { from: m.from, fromName: m.from_name, resume: false });
+    } catch (error) {
+      await notifySenders(project, host, id, [m], error.message);
+    }
+  }
+  t.done();
+}
+// Whether another process holds the conversation now. Claude: a living registry entry not ours;
+// Codex and Antigravity: its presence says its process runs.
+function heldElsewhere(project, host, id, ours) {
+  if (host === 'claude') return claudeTurn.heldNow(id, ours);
+  const presence = host === 'codex' ? codexThreads.readPresence(project, id) : agyThreads.readPresence(project, id);
+  return Boolean(presence) && !ADAPTERS[host].ended(presence);
+}
+// One child to its end: {code, stdout, stderr}. No time limit.
+function runChild(bin, args, { cwd, env }, started) {
+  return new Promise((resolve) => {
+    let stdout = '',
+      stderr = '';
+    let child;
+    try {
+      child = spawn(bin, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    } catch (error) {
+      resolve({ code: -1, stdout, stderr: error.message, spawnError: error });
+      return;
+    }
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    child.on('error', (error) =>
+      resolve({ code: -1, stdout, stderr: `${stderr}\n${error.message}`, spawnError: error }),
+    );
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    started(child);
+  });
+}
+// The arguments of one resumed turn, keeping what the conversation ran with (결정 C6).
+function resumeArgsOf(project, host, id, message, tf) {
+  if (host === 'claude')
+    return claudeTurn.resumeArgs({
+      id,
+      message,
+      mode: claudeTurn.lastPermission(claudeTurn.transcriptOf(project, id)),
+      tfProject: tf?.permission === 'project',
+      pluginRoot: PLUGIN_ROOT,
+    });
+  if (host === 'codex') {
+    const presence = codexThreads.readPresence(project, id);
+    return codexTurn.resumeArgs({
+      id,
+      message,
+      full: codexTurn.lastPermission(presence?.transcript_path) === 'full',
+    });
+  }
+  return agyTurn.resumeArgs({ id, message, full: tf?.permission === 'full' });
+}
+// A resumed turn keeps the conversation's kind: a person's gets HEAD_CONTEXT_PERSON=1, a copy not.
+const resumeEnv = (project, host, id) =>
+  childEnv(host === 'claude' && claudeTurn.isPerson(project, id) ? { HEAD_CONTEXT_PERSON: '1' } : {});
+
+// B-②-3: the waiting messages of one conversation, one turn at a time, while no one else holds it.
+// held: the turn lock already taken (a spawn's Claude conversation, B-②-4).
+export async function runTurns(project, host, id, { held = null } = {}) {
+  const base = turnBase(project, host, id);
+  const h = held || hold(base);
+  if (!h) return;
+  const ours = [];
+  let tf = participant(project, host, id);
+  // Stopped because another holds the conversation: what waits was handed on, no new runner.
+  let handed = false;
+  try {
+    while (true) {
+      if (heldElsewhere(project, host, id, ours)) {
+        await handOver(project, host, id);
+        handed = true;
+        break;
+      }
+      const t = takeFor(host)(project, id);
+      if (!t.messages.length) {
+        t.done();
+        break;
+      }
+      tf = participant(project, host, id);
+      if (tf) drawBoard(project, tf.name);
+      const message = t.messages.map(asMessage).join('\n\n');
+      const bin = binOf(project, host);
+      const since = nowIso();
+      let r;
+      if (!bin) {
+        t.done();
+        r = { ok: false, error: `${host} 실행 파일을 찾지 못했습니다` };
+      } else {
+        const done = await runChild(
+          bin,
+          resumeArgsOf(project, host, id, message, tf),
+          { cwd: project, env: resumeEnv(project, host, id) },
+          (child) => {
+            if (child.pid) ours.push(child.pid);
+            // The message is already in the command line: out of the inbox now, so a long turn
+            // never gets it again from the app's own inbox hook.
+            t.done();
+          },
+        );
+        if (done.spawnError) t.done();
+        r = ADAPTERS[host].parse(done.stdout, done.stderr, done.code);
+      }
+      let result = !r.ok ? 'failed' : r.denied ? 'denied' : 'ok';
+      let notified = false;
+      if (host === 'codex' && r.activeWriter) {
+        // Codex refused: another writer holds the thread. The words go the way of a message to
+        // a held conversation (its engine, or its inbox), without a notice.
+        for (const m of t.messages)
+          try {
+            await sendTo(project, `codex:${id}`, m.text, { from: m.from, fromName: m.from_name, resume: false });
+          } catch (error) {
+            console.error(`head-context: ${error.message}`);
+          }
+        r.error = `active writer — 엔진·편지함으로 넘김`;
+        handed = true;
+      } else if (result !== 'ok') notified = await notifySenders(project, host, id, t.messages, r.error);
+      appendResult(project, host, id, {
+        since,
+        ended: nowIso(),
+        result,
+        ...(r.error ? { error: r.error } : {}),
+        notified,
+      });
+      // Another writer holds the thread (as step a): the rest waits where it was handed, the runner stops.
+      if (handed) break;
+    }
+  } finally {
+    h.release();
+  }
+  tf = participant(project, host, id);
+  if (tf) drawBoard(project, tf.name);
+  // A message that came in while the lock was being let go has no runner: start one.
+  if (!handed && waiting(project, host, id) && !heldElsewhere(project, host, id, []))
+    detach([project, host, id], project);
+}
+
+// B-②-4: the first turn of a conversation a TF spawned. Its request (state/turn/new-<slot>.json)
+// is read and removed; the conversation starts in its work session with its TF place (slot).
+export async function runNew(project, slot) {
+  const file = requestFile(project, slot);
+  const request = readLoose(file);
+  fs.rmSync(file, { force: true });
+  if (!request) return;
+  const { tf: name, role, host, session, prompt, permission } = request;
+  const lockBase =
+    host === 'claude' ? turnBase(project, 'claude', request.id) : path.join(path.dirname(file), `new-${slot}`);
+  const h = hold(lockBase);
+  if (!h) return;
+  let id = null;
+  let released = false;
+  try {
+    drawBoard(project, name);
+    const env = childEnv({
+      HEAD_CONTEXT_SESSION: session,
+      HEAD_CONTEXT_TF_SLOT: `${name}/${slot}`,
+      ...(host === 'claude' ? { HEAD_CONTEXT_PERSON: '1' } : {}),
+    });
+    const bin = binOf(project, host);
+    const since = nowIso();
+    let r;
+    if (!bin) r = { id: null, ok: false, error: `${host} 실행 파일을 찾지 못했습니다` };
+    else {
+      const done = await runChild(
+        bin,
+        ADAPTERS[host].newArgs({ id: request.id, prompt, permission, pluginRoot: PLUGIN_ROOT }),
+        { cwd: project, env },
+        () => {},
+      );
+      r = ADAPTERS[host].parse(done.stdout, done.stderr, done.code);
+    }
+    id = r.id && /^[A-Za-z0-9_-]+$/.test(r.id) ? r.id : null;
+    let manager = null;
+    withTf(project, (ctx) => {
+      const tf = ctx.get(name);
+      if (!tf) return;
+      manager = tf.manager;
+      if (id) fill(ctx, tf, { slot, host, id });
+      else {
+        const member = current(tf).find((m) => m.slot === slot);
+        if (member) {
+          member.removed_at = nowIso();
+          member.removed_reason = `띄우기 실패: ${r.error}`;
+          ctx.save(tf);
+        } else ctx.render(tf);
+      }
+    });
+    if (id)
+      appendResult(project, host, id, {
+        since,
+        ended: nowIso(),
+        result: !r.ok ? 'failed' : r.denied ? 'denied' : 'ok',
+        ...(r.error ? { error: r.error } : {}),
+        notified: false,
+      });
+    else if (manager?.id) {
+      const body = `\`${host}:${String(request.id || slot).slice(0, 8)}\` 대화에 메시지를 넣지 못했습니다: 띄우기 실패: ${r.error}.\n전하지 못한 말:\n${prompt}`;
+      try {
+        await sendTo(project, `${manager.host}:${manager.id}`, body);
+      } catch (error) {
+        console.error(`head-context: 띄우기 실패를 관리자에게 알리지 못했습니다: ${error.message}`);
+      }
+    }
+    if (!id) return;
+    if (host === 'claude') {
+      released = true;
+      await runTurns(project, host, id, { held: h });
+      return;
+    }
+  } finally {
+    if (!released) h.release();
+  }
+  drawBoard(project, name);
+  await runTurns(project, host, id);
+}
