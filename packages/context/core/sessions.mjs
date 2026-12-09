@@ -525,7 +525,9 @@ export function sessions(
     }
     throw new Error('action은 add/list/done입니다.');
   };
-  const locate = ({ conversation_id, session_name, origins = [] }) => {
+  // session_branch goes with session_name (a start file's branch): it places a conversation
+  // that has no place of its own or to take over; a closed or missing branch means main.
+  const locate = ({ conversation_id, session_name, session_branch = null, origins = [] }) => {
     return withGraphRead(project, (g) => {
       const names = g.names(),
         cached = connection(conversation_id);
@@ -539,7 +541,8 @@ export function sessions(
             break;
           }
         }
-      if (!place && session_name && names.includes(session_name)) place = { session: session_name, branch: null };
+      if (!place && session_name && names.includes(session_name))
+        place = { session: session_name, branch: session_branch || null };
       return place && { session: place.session, stem: effective(place, g), from: place.from || null };
     });
   };
@@ -702,8 +705,8 @@ export function sessions(
       return withGraphRead(project, (g) => recoveryText(g, { place, source, host, chain, calls }));
     },
     // Start hook: give the conversation its place (nothing is opened or closed here).
-    start({ conversation_id, session_name, origins = [], info = {} }) {
-      const place = locate({ conversation_id, session_name, origins });
+    start({ conversation_id, session_name, session_branch, origins = [], info = {} }) {
+      const place = locate({ conversation_id, session_name, session_branch, origins });
       if (!place) return null;
       const previous = origins
         .filter((l) => l.kind === 'continued' || l.kind === 'clear')

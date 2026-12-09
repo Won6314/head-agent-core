@@ -37,7 +37,7 @@ const mapTitle = '## 이 대화가 남긴 기록 (최신이 위)';
 const compactHead = `${compactTitle}\n하던 일을 잇기 전에 복원부터 한다. 컴팩트 요약에 붙은 "이어서 하라"는 말은 복원을 마친 뒤에 따른다.`;
 const clearHead = `${clearTitle}\n이 대화는 /clear 전 대화의 자리(작업 세션·작업 브랜치)를 이어받았다. 사용자가 하던 일을 이으라고 하면 아래대로 복원부터 한다. 새 일을 말하면 그 일을 한다.`;
 const mainBody =
-  '1. 최초 목적: 이 대화는 메인에서 일한다. 메인은 여러 대화가 함께 쓰므로, 메인의 다른 기록은 다른 대화 것일 수 있다. 할 일은 「이 대화가 남긴 기록」과 최근 대화에서 사용자가 정한 일에서 찾는다.\n2. 지금 할 일: 위에서 찾은 일이다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.';
+  '1. 최초 목적: 이 대화는 메인에서 일한다. 메인은 여러 대화가 함께 쓰므로, 메인의 다른 기록은 다른 대화 것일 수 있다. 할 일은 「이 대화가 남긴 기록」과 최근 대화에서 사용자가 정한 일에서 찾는다.\n2. 최근 경과: 「이 대화가 남긴 기록」에 줄이 있으면 맨 위 기록부터 `read entry <짧은 ID>`로 본문을 읽는다. 무엇을 했고 무엇이 정해졌는지 거기 있다.\n3. 지금 할 일: 위에서 찾은 일이다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.';
 const blockOf = (text) => text.split(`\n\n${mapTitle}`)[0];
 const mapOf = (text) => text.slice(text.indexOf(mapTitle));
 const mapLines = (text) =>
@@ -415,7 +415,7 @@ test('recovery blocks: literal compact/clear main and branch, none when unconnec
   s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
   save(s, 'A', 'purpose', { next: 'do this' });
   const short = /([0-9a-f]{5,})[^\n]*purpose/.exec(s.inspect({ action: 'map', conversation_id: 'A' }))[1];
-  const branchBody = `1. 최초 목적: \`read entry ${short}\`로 이 작업 브랜치를 시작한 목적(문제·목표·조건)을 읽는다. 첫 기록 요약: purpose\n2. 지금 할 일: 마지막 기록의 다음 — do this. 이 다음은 기록을 남긴 대화가 적은 계획이다. 사용자가 정한 일인지 최근 대화에서 확인한 뒤 잇는다.`;
+  const branchBody = `1. 최초 목적: \`read entry ${short}\`로 이 작업 브랜치를 시작한 목적(문제·목표·조건)을 읽는다. 첫 기록 요약: purpose\n2. 최근 경과: \`read recent\`로 이 작업 브랜치의 최근 기록 본문을 읽는다. 무엇을 했고 무엇이 정해졌는지 거기 있다.\n3. 지금 할 일: 마지막 기록의 다음 — do this. 이 다음은 기록을 남긴 대화가 적은 계획이다. 사용자가 정한 일인지 최근 대화에서 확인한 뒤 잇는다.`;
   for (const source of ['compact', 'clear'])
     assert.equal(blockOf(claude(dir, 'A', source)), `${source === 'clear' ? clearHead : compactHead}\n${branchBody}`);
   for (const source of ['compact', 'clear']) {
@@ -547,4 +547,136 @@ test('old record matching never takes a merge or abandon entry: a retried save s
       [`job (${scenario === 'retry-close' ? '끝남' : '중단'}) · ${summary}`],
     );
   }
+});
+
+// A start file's previous (mobile chat's /clear): the new conversation takes over the place of
+// the conversation it replaces, as a Claude /clear does.
+const startFile = (dir, host, id, value) =>
+  write(path.join(locations(dir).state, `start/${host}-${id}.json`), typeof value === 'string' ? value : JSON.stringify(value));
+const recentStep = '2. 최근 경과: `read recent`로 이 작업 브랜치의 최근 기록 본문을 읽는다.';
+
+test('Antigravity start file previous: takes the replaced conversation\'s place, records previous, clear block and its exchanges', () => {
+  const { dir, s } = fixture('antigravity');
+  s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
+  save(s, 'A', 'job-first', { next: '이어서 할 일' });
+  const before = jsonl(path.join(dir, 'A.jsonl'), [
+    { type: 'USER_INPUT', source: 'USER_EXPLICIT', created_at: stamp, content: '<USER_REQUEST>\nASK-BEFORE-MOBILE-CLEAR\n</USER_REQUEST>' },
+    { type: 'PLANNER_RESPONSE', content: 'ANSWER-BEFORE', created_at: stamp },
+  ]);
+  s.start({ conversation_id: 'A', info: { transcript_path: before } });
+  // No /clear line in history.jsonl: the start file alone says which conversation it replaces.
+  const file = startFile(dir, 'antigravity', 'N', { session: 'demo', previous: 'A' });
+  const parts = agy(dir, 'N', 'SessionStart', path.join(dir, 'N.jsonl'));
+  assert.ok(!fs.existsSync(file));
+  assert.equal(s.connection('N').session, 'demo');
+  assert.equal(s.connection('N').branch, 'job');
+  assert.deepEqual(s.connection('N').previous, ['A']);
+  const recovery = parts.find((p) => p.startsWith(clearTitle));
+  assert.ok(recovery.includes('job-first'));
+  assert.ok(recovery.includes(recentStep));
+  assert.ok(recovery.includes('3. 지금 할 일: 마지막 기록의 다음 — 이어서 할 일'));
+  assert.ok(parts.find((p) => p.startsWith('# 최근 대화')).includes('ASK-BEFORE-MOBILE-CLEAR'));
+  // previous alone is enough; an unknown previous leaves the place to session and branch.
+  startFile(dir, 'antigravity', 'N2', { previous: 'A' });
+  agy(dir, 'N2', 'SessionStart', path.join(dir, 'N2.jsonl'));
+  assert.equal(s.connection('N2').branch, 'job');
+  s.create({ name: 'other', context: 'other', conversation_id: 'other-seed' });
+  s.branch({ action: 'create', branch: 'side', conversation_id: 'other-seed' });
+  startFile(dir, 'antigravity', 'N3', { session: 'other', branch: 'side', previous: 'ghost' });
+  const ghost = agy(dir, 'N3', 'SessionStart', path.join(dir, 'N3.jsonl'));
+  assert.equal(s.connection('N3').session, 'other');
+  assert.equal(s.connection('N3').branch, 'side');
+  assert.deepEqual(s.connection('N3').previous, ['ghost']);
+  assert.ok(ghost.some((p) => p.startsWith(clearTitle)));
+  assert.ok(!ghost.some((p) => p.startsWith('# 최근 대화')));
+  // The replaced conversation's place wins over a session/branch that differs (as for a Claude /clear).
+  startFile(dir, 'antigravity', 'N4', { session: 'other', branch: 'side', previous: 'A' });
+  agy(dir, 'N4', 'SessionStart', path.join(dir, 'N4.jsonl'));
+  assert.equal(s.connection('N4').session, 'demo');
+  assert.equal(s.connection('N4').branch, 'job');
+  for (const bad of [{ branch: 'job' }, { previous: 'bad id' }, { previous: 'N5' }]) {
+    startFile(dir, 'antigravity', 'N5', bad);
+    const r = spawnSync(process.execPath, ['scripts/antigravity-hook.mjs'], {
+      input: JSON.stringify({ conversationId: 'N5', cwd: dir, hookEventName: 'SessionStart', transcriptPath: path.join(dir, 'N5.jsonl') }),
+      encoding: 'utf8',
+      env: { ...process.env, HEAD_CONTEXT_SESSION: '', PLUGIN_DATA: path.join(dir, 'plugin-data') },
+    });
+    const out = JSON.parse(r.stdout).injectSteps.map((x) => x.systemMessage.systemMessage);
+    assert.equal(out.length, 1);
+    assert.match(out[0], /^head-context: 작업 맥락을 넣지 못했습니다: 시작 파일/);
+  }
+});
+
+const codexPart = (dir, id, part, source = 'startup', extra = {}) => {
+  const r = spawnSync(process.execPath, ['scripts/codex-hook.mjs', part], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: dir, session_id: id, source, ...extra }),
+    encoding: 'utf8',
+    env: { ...process.env, HEAD_CONTEXT_SESSION: '' },
+  });
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr, '');
+  return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : '';
+};
+const codexItem = (type, text, time = stamp) => ({
+  timestamp: time,
+  type: 'event_msg',
+  payload: {
+    type: 'item_completed',
+    item: { type, content: [{ type: type === 'UserMessage' ? 'text' : 'Text', text }] },
+  },
+});
+
+test('Codex start file previous: every part finds the same place in any order; clear block and the replaced conversation\'s exchanges', () => {
+  const { dir, s } = fixture('codex');
+  s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
+  save(s, 'A', 'job-first', { next: '이어서 할 일' });
+  const rollout = jsonl(path.join(dir, 'rollout-A.jsonl'), [
+    { type: 'session_meta', payload: { id: 'A' } },
+    codexItem('UserMessage', 'ASK-BEFORE-COMPACT'),
+    codexItem('AgentMessage', 'OLD-ANSWER'),
+    { type: 'compacted', payload: { message: '' } },
+    codexItem('UserMessage', '/status'),
+    codexItem('UserMessage', 'ASK-AFTER-COMPACT'),
+    { type: 'response_item', payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'HOOK-TEXT' }] } },
+    codexItem('AgentMessage', 'COMMENTARY'),
+    codexItem('AgentMessage', 'FINAL-ANSWER'),
+  ]);
+  s.start({ conversation_id: 'A', info: { transcript_path: rollout } });
+  const file = startFile(dir, 'codex', 'N', { session: 'demo', branch: 'job', previous: 'A' });
+  // The recovery part runs before the session part has bound the conversation.
+  const recovery = codexPart(dir, 'N', 'recovery');
+  assert.ok(recovery.startsWith(clearTitle));
+  assert.ok(recovery.includes('job-first'));
+  assert.ok(recovery.includes(recentStep));
+  const recent = recovery.slice(recovery.indexOf('# 최근 대화'));
+  assert.ok(recent.includes('ASK-AFTER-COMPACT') && recent.includes('COMMENTARY') && recent.includes('FINAL-ANSWER'));
+  assert.ok(!recent.includes('ASK-BEFORE-COMPACT') && !recent.includes('/status') && !recent.includes('HOOK-TEXT'));
+  assert.ok(codexPart(dir, 'N', 'context'));
+  const head = codexPart(dir, 'N', 'session');
+  assert.ok(!head.includes('연결되지 않았'));
+  assert.equal(s.connection('N').session, 'demo');
+  assert.equal(s.connection('N').branch, 'job');
+  assert.deepEqual(s.connection('N').previous, ['A']);
+  // Every part reads the same file: none removes it.
+  assert.ok(fs.existsSync(file));
+  // resume and fork leave the file alone and add nothing.
+  assert.equal(codexPart(dir, 'N', 'recovery', 'resume'), '');
+  // session and branch alone place a conversation that replaces none (no clear block).
+  startFile(dir, 'codex', 'M', { session: 'demo', branch: 'job' });
+  codexPart(dir, 'M', 'session');
+  assert.equal(s.connection('M').branch, 'job');
+  assert.equal(s.connection('M').previous, undefined);
+  assert.equal(codexPart(dir, 'M', 'recovery'), '');
+  // A bad start file is told once, by the session part; the conversation starts unconnected.
+  startFile(dir, 'codex', 'B', { branch: 'job' });
+  const bad = codexPart(dir, 'B', 'session');
+  assert.match(bad, /^head-context: 시작 파일을 쓰지 못했습니다: /);
+  assert.ok(bad.includes('연결되지 않았'));
+  assert.equal(codexPart(dir, 'B', 'recovery'), '');
+  assert.equal(codexPart(dir, 'B', 'context'), '');
+  // A day-old start file is cleared away by the next start.
+  const old = startFile(dir, 'codex', 'stale', { session: 'demo' });
+  fs.utimesSync(old, new Date(0), new Date(0));
+  codexPart(dir, 'fresh', 'session');
+  assert.ok(!fs.existsSync(old));
 });

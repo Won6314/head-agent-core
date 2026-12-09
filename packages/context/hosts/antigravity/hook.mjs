@@ -71,19 +71,23 @@ export async function runHook() {
         else {
           const store = sessions(project, { host: 'antigravity' });
           const request = start ? takeStart(project, id) : null;
-          // history.jsonl is shared by every agy on this machine: the /clear line counts only
-          // when the conversation it left ran in this same agy process.
-          let cleared = null;
-          try {
+          // A start file that names the conversation it replaces (mobile chat's /clear) says so
+          // outright. Otherwise history.jsonl, shared by every agy on this machine: the /clear
+          // line counts only when the conversation it left ran in this same agy process.
+          let cleared = request?.previous || null;
+          if (!request) try {
             const left = start && !request ? clearedFrom(id) : null,
               owner = left ? readPresence(project, left) : null;
             if (owner?.pid && owner.pid === presence.pid && owner.start === presence.start) cleared = left;
           } catch (error) {
             console.error(`head-context: ${error.message}`);
           }
-          if (request) {
+          if (request?.session) {
             if (!store.names().includes(request.session)) throw new Error(`작업 세션 '${request.session}'이 없습니다.`);
-            if (request.branch !== undefined)
+            // The place of the conversation it replaces comes first (as for a Claude /clear);
+            // the branch places a conversation that has none to take over.
+            const inherited = cleared && store.connection(cleared)?.session;
+            if (request.branch !== undefined && !(inherited && store.names().includes(inherited)))
               store.load({ name: request.session, branch: request.branch, conversation_id: id });
           }
           const where = {

@@ -178,14 +178,16 @@ agy plugin install https://github.com/Won6314/head-agent-core/tree/main/packages
 `<project>/.head/state/start/antigravity-<ACP sessionId>.json`:
 
 ```json
-{"session": "agy-시험-0911", "branch": "이어갈-작업"}
+{"session": "agy-시험-0911", "branch": "이어갈-작업", "previous": "<이 대화가 대신하는 대화 ID>"}
 ```
 
-- `session`은 이미 있는 작업 세션 이름(필수), `branch`는 이미 있는 작업 브랜치 이름(선택, 생략하면 기존 시작 연결 규칙)이다. branch는 기존 `load`와 같게 처리한다: 닫힌 브랜치는 다시 열고, 중단한 브랜치는 거절한다.
+- `session`은 이미 있는 작업 세션 이름, `branch`는 이미 있는 작업 브랜치 이름(`session`과 함께, 생략하면 기존 시작 연결 규칙), `previous`는 이 대화가 대신하는 앞 대화의 ID(호스트 접두사 없이, 0.9.25)다. `session`과 `previous` 가운데 하나는 있어야 한다. branch는 기존 `load`와 같게 처리한다: 닫힌 브랜치는 다시 열고, 중단한 브랜치는 거절한다.
+- `previous`(클라이언트의 /clear, 0.9.25): Claude Code /clear와 같다. 새 대화가 앞 대화의 작업 세션·작업 브랜치를 이어받고(앞 대화에 자리가 있으면 `session`·`branch`보다 앞선다), 연결 기록에 `previous`를 남기고, 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화의 최근 주고받기 5번 원문을 넣는다. 이 파일이 있으면 agy 입력 기록(`history.jsonl`)의 `/clear` 줄은 보지 않는다.
 - `<project>`는 훅 stdin의 `cwd`를 기존 `locations()` 규칙으로 해석한 프로젝트 경계다. `sessions_dir` 설정은 이 state 경로를 옮기지 않는다.
 - 첫 `SessionStart`에서 `HEAD_CONTEXT_SESSION` 환경변수가 우선이고, 없으면 이 파일을 쓴다. 둘 다 없으면 기존처럼 연결되지 않은 상태다. 작업 세션·작업 맥락과 연결 기록을 모델의 `load` 호출 없이 같은 훅에서 만든다.
 - 읽은 파일은 즉시 지운다(환경변수가 우선한 파일도 버린다). 잘못된 JSON/필드, 없는 작업 세션·브랜치는 기존 훅 오류 경계에서 `head-context: 작업 맥락을 넣지 못했습니다: …` 한 줄로 알린다. 실패한 요청도 남기지 않는다.
 - 사람이 연 대화의 매 `SessionStart`에서 같은 start 폴더의 `antigravity-*.json` 중 수정 시각이 1일 넘은 미소비 파일을 지운다. `PreInvocation`과 재개에는 시작 파일을 소비하지 않는다. 서브에이전트는 시작 파일을 읽거나 지우지 않는다.
+- Codex도 같은 모양의 `<project>/.head/state/start/codex-<thread ID>.json`을 읽는다(0.9.25, 아래 Codex 포장).
 
 ### 클라이언트가 대화를 놓을 때
 
@@ -228,10 +230,10 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
 ## Codex 포장
 
 - `.codex-plugin/plugin.json`이 스킬(`skills/`), 도구 서버(`.codex-mcp.json`, 상대 경로 `scripts/codex-mcp.mjs` — Codex는 도구 서버 인자의 `${CLAUDE_PLUGIN_ROOT}`를 풀지 않는다), 훅(`hooks/codex-hooks.json`)을 가리킨다. Codex는 `hooks` 필드의 파일만 읽어서 Claude용 `hooks/hooks.json`과 섞이지 않는다.
-- SessionStart 네 명령(`codex-hook.mjs core|instructions|session|context`, 출력 상한 끔): 코어 지침 전체, 서버 안내문(Codex는 서버 안내문을 시작 때 모델에 주지 않는다), 작업 세션(+ 첫 실행 안내), 작업 맥락. `source`가 resume·fork면 아무것도 넣지 않는다.
+- SessionStart 다섯 명령(`codex-hook.mjs core|instructions|session|context|recovery`, 출력 상한 끔): 코어 지침 전체, 서버 안내문(Codex는 서버 안내문을 시작 때 모델에 주지 않는다), 작업 세션(+ 첫 실행 안내), 작업 맥락. `source`가 resume·fork면 아무것도 넣지 않는다.
 - 대화 ID: 도구 서버가 도구 호출마다 오는 `_meta.threadId`·`_meta.sessionId`를 읽는다(훅으로 인자를 바꾸지 않는다). 연결 파일은 `.head/state/conversations/codex-<대화ID>.json`.
 - 프로젝트: Codex는 도구 서버를 플러그인 폴더에서 띄우고 프로젝트를 알려 주지 않는다. 시작 훅이 대화 ID와 작업 폴더(cwd)를 플러그인 데이터 폴더의 `threads/<대화ID>.json`에 남기고, 도구 서버가 그것으로 프로젝트를 찾는다. 데이터 폴더는 두 쪽 모두 설치 경로(`<home>/plugins/cache/<마켓>/<플러그인>/<판>` → `<home>/plugins/data/<플러그인>-<마켓>`)에서 구한다.
-- /clear: Codex는 /clear 전 대화를 확정할 단서를 남기지 않아 이어받지 않는다(연결 안 됨 한 줄). 압축 뒤: Codex가 사용자 말 원문을 남기므로 최근 대화를 넣지 않고, 요약 지시(PreCompact)도 쓰지 않는다(Codex 서버 압축은 그 출력을 쓰지 않음).
+- /clear: Codex는 /clear 전 대화를 확정할 단서를 남기지 않아, Codex 안에서 친 /clear는 이어받지 않는다(연결 안 됨 한 줄). 새 대화를 직접 여는 클라이언트(모바일챗)는 `thread/start`가 돌려준 ID로 **첫 `turn/start` 전에** `<project>/.head/state/start/codex-<thread ID>.json`을 쓴다(Antigravity 시작 파일과 같은 모양 `{session?, branch?, previous?}`, 0.9.25). Codex SessionStart는 첫 턴에서 돈다. `source`가 startup·clear인 시작의 다섯 훅이 모두 같은 파일을 읽고(순서와 상관없이 같은 자리), 아무도 지우지 않는다(1일 지난 `codex-*.json`만 시작 때 지운다). `previous`가 있으면 `recovery` 칸이 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화 기록 파일(연결 기록이나 등록 파일의 `transcript_path`)의 최근 주고받기 5번 원문(UserMessage와 AgentMessage 글, 마지막 압축 뒤 구간)을 넣는다. 잘못된 파일은 `session` 칸이 한 줄로 알리고 대화는 파일 없이 시작한다. 압축 뒤: Codex가 사용자 말 원문을 남기므로 최근 대화를 넣지 않고, 요약 지시(PreCompact)도 쓰지 않는다(Codex 서버 압축은 그 출력을 쓰지 않음).
 - UserPromptSubmit 한 명령(`codex-hook.mjs inbox`): 바로 깨우지 못한 동안 쌓인 메시지를 입력과 함께 넣는다.
 - 도구 서버는 Codex가 띄우는 동안만 돌고, 플러그인이 따로 띄우는 상주 프로그램은 없다. Codex 설정 파일은 쓰지 않는다.
 - 하위 에이전트(spawn_agent, 포크든 새 컨텍스트든): Codex는 도구 호출마다 부른 스레드(`_meta.threadId`)와 그 트리의 뿌리(`_meta.sessionId`, 뿌리 스레드 자신의 ID)를 준다. 둘이 다르면 대화 안 작업이다. 대화는 뿌리, 작업은 그 스레드(agent)이고 기록은 읽기만 된다. SubagentStart 한 명령(`codex-hook.mjs subagent`)이 Claude와 같은 안내를 넣는다. Codex는 하위 에이전트에서 SessionStart를 돌리지 않으므로 등록·목록에 따로 오르지 않는다(Claude의 대화 안 작업과 같다). 그 안의 입력 훅은 부른 대화의 편지함을 비우지 않는다.
@@ -270,6 +272,13 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 실행 중이 아닌 Claude 대화(데스크톱이 내린 대화)는 Codex 목록에 "지금은 받지 못함"이 붙고, 보내면 실패를 돌려준다.
 - Claude 등록 파일과 기록은 `CLAUDE_CONFIG_DIR`을 따른다(없으면 `~/.claude`). Codex 도구 서버에는 `.codex-mcp.json`의 env_vars로 넘긴다.
 - 화면 없이 띄운 Claude 대화(`claude -p`)를 띄운 쪽이 `HEAD_CONTEXT_PERSON=1`로 띄우면 포크·워커가 아니라 사람 대화로 센다(기록 쓰기도 됨).
+
+## 0.9.25에서 바뀐 것
+
+- 모바일챗처럼 새 대화를 직접 여는 클라이언트가 /clear할 때 앞 대화를 알려 주면, Antigravity·Codex 새 대화도 Claude Code /clear처럼 이어진다. 시작 파일(`.head/state/start/<host>-<ID>.json`)에 `previous`(앞 대화 ID)를 적으면, 새 대화가 앞 대화의 작업 세션·작업 브랜치를 이어받고, 연결 기록에 `previous`를 남기고, 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화의 최근 주고받기 5번 원문을 넣는다.
+- Codex도 시작 파일을 읽는다(`codex-<thread ID>.json`, 첫 `turn/start` 전에 씀). 모델이 `load`를 부르지 않아도 첫 턴에 작업 세션·작업 브랜치에 붙는다.
+- 시작 파일은 `session` 없이 `previous`만 있어도 된다. `branch`는 `session`과 함께 준다.
+- 압축·/clear 뒤 복원 블록에 「최근 경과」 단계를 더했다. 작업 브랜치면 첫 기록(`read entry`) 다음에 `read recent`로 최근 기록 본문을 읽고, 메인이면 「이 대화가 남긴 기록」의 맨 위 기록부터 `read entry`로 읽는다. 그다음이 「지금 할 일」이다(세 앱 같음).
 
 ## 0.9.24에서 바뀐 것
 

@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import { sessions } from '../../core/sessions.mjs';
-import { takeNotices } from '../../core/storage.mjs';
+import { locations, takeNotices } from '../../core/storage.mjs';
+import { readStart } from '../../core/start.mjs';
+import { recentPart } from './recent.mjs';
 import { HOOK_BUDGET, UNCONNECTED } from '../../core/recovery.mjs';
 import { instructionsFor, SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { guide, refreshCore, coreParts } from '../../core/project.mjs';
-import { register } from './register.mjs';
+import { register, registered } from './register.mjs';
 import { engineOf } from './mode.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
@@ -21,7 +23,9 @@ import { asMessage } from '../../core/inbox.mjs';
 //     project, which engine runs it (presence: the list of conversations and messages to it
 //     read it); then the work session part (or the not-connected line) and the first-run guide.
 //   context      — the work context.
-//   recovery — after a compaction: what to do first and this conversation's record map.
+//   recovery — after a compaction, or at the start of a conversation that replaces another
+//     (a start file's previous): what to do first, this conversation's record map, and after a
+//     /clear the last exchanges of the conversation it replaced.
 // UserPromptSubmit:
 //   inbox        — messages other conversations left for this one while it could not be
 //     woken (its engine is not the shared one), given with the prompt.
@@ -29,8 +33,10 @@ import { asMessage } from '../../core/inbox.mjs';
 //   subagent     — a thread the conversation spawned (spawn_agent, fork or fresh) is a task
 //     inside it: one notice. Codex runs no SessionStart there, and its other hooks carry the
 //     task's agent_id with the conversation's session_id; the inbox is the conversation's own.
-// resume and fork give nothing: the conversation already holds it. /clear starts
-// unconnected: Codex leaves no sure trace of the conversation /clear replaced. After a
+// resume and fork give nothing: the conversation already holds it. Codex leaves no trace of the
+// conversation a /clear replaced, so a /clear typed in Codex starts unconnected; a client that
+// opens the new conversation itself (mobile chat) names it in a start file (core/start.mjs),
+// which every SessionStart part reads (none removes it: they run in any order). After a
 // compaction Codex keeps what the user said, so no recent exchanges are added.
 const part = process.argv[2];
 // What was set right on the way (a broken record moved aside) goes with the output.
@@ -87,7 +93,21 @@ try {
     if (part === 'session') out(runtimeProblem());
   } else if (input.hook_event_name === 'SessionStart' && id && project) {
     const store = sessions(project, { host: 'codex' });
-    const where = { conversation_id: id, session_name: process.env.HEAD_CONTEXT_SESSION, origins: [] };
+    // A bad start file is told once (by the session part); the conversation starts without it.
+    let request = null,
+      startProblem = '';
+    if (source === 'startup' || source === 'clear')
+      try {
+        request = readStart(project, id, 'codex');
+      } catch (error) {
+        startProblem = `head-context: 시작 파일을 쓰지 못했습니다: ${error.message}`;
+      }
+    const where = {
+      conversation_id: id,
+      session_name: process.env.HEAD_CONTEXT_SESSION || request?.session,
+      session_branch: request?.branch,
+      origins: request?.previous ? [{ conversation_id: request.previous, kind: 'clear' }] : [],
+    };
     if (part === 'session') {
       register({ thread_id: id, cwd: project, transcript_path: input.transcript_path });
       try {
@@ -111,7 +131,7 @@ try {
       if (!quiet) {
         const parts = place ? store.parts(place) : null;
         const head = parts ? parts.head : UNCONNECTED;
-        out([head, first].filter(Boolean).join('\n\n'));
+        out([startProblem, head, first].filter(Boolean).join('\n\n'));
       }
     } else if (part === 'recovery') {
       if (source === 'compact' && !input.agent_id)
@@ -122,6 +142,19 @@ try {
             starts: [{ id, transcript: input.transcript_path }],
           }),
         );
+      else if (request?.previous && !input.agent_id) {
+        const place = store.locate(where);
+        if (place) {
+          const before = request.previous;
+          const block = store.recovery({
+            place,
+            source: 'clear',
+            starts: [{ id, transcript: input.transcript_path }, { id: before }],
+          });
+          const file = store.connection(before)?.transcript_path || registered(before)?.transcript_path || null;
+          out([block, recentPart(file, { timeZone: locations(project).timezone })].filter(Boolean).join('\n\n'));
+        }
+      }
     } else if (quiet) {
       // nothing
     } else if (part === 'core') out(coreParts(project)[0] || '');
