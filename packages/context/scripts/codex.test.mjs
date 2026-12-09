@@ -59,6 +59,16 @@ const codex = (dir, part, { id = 't1', source = 'startup', data, env = {} } = {}
 };
 const codexStart = (dir, opts) =>
   Object.fromEntries(['core', 'instructions', 'session', 'context'].map((p) => [p, codex(dir, p, opts)]));
+// What the parts alone give, joined in the start's order: what the one start command must give.
+const joined = (dir, opts) =>
+  ['core', 'instructions', 'session', 'context', 'recovery']
+    .map((p) => codex(dir, p, opts))
+    .filter(Boolean)
+    .join('\n\n');
+const startFile = (dir, id, value) => {
+  fs.mkdirSync(path.join(dir, '.head/state/start'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.head/state/start', `codex-${id}.json`), JSON.stringify(value));
+};
 
 test('Claude: the core comes from the start hook after setup, whole across the named parts, each under the cap; not on resume or fork', () => {
   const dir = fresh();
@@ -143,6 +153,69 @@ test('Codex start: core whole, the server instructions, the work session and con
       context: '',
     });
   assert.ok(fs.existsSync(path.join(dir, '.head/state/conversations/codex-seed.json')));
+});
+test('Codex start hook: one process gives core, instructions, session, context, recovery joined in that order, as the parts alone do', () => {
+  const dir = fresh(),
+    data = fresh();
+  setup(dir);
+  const s = sessions(dir, { host: 'codex' });
+  s.create({ name: 'demo', context: 'START DIRECTION', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'work', conversation_id: 'seed' });
+  s.save({ summary: 'START S1', history: 'START B1', next: 'START N1', conversation_id: 'seed' });
+  codexStart(dir, { id: 'seed', data });
+  // startup placed by a start file, twin conversations in the same state: the parts alone, then start.
+  for (const [a, b] of [
+    ['p1', 'w1'],
+    ['p2', 'w2'],
+  ])
+    (startFile(dir, a, { session: 'demo', branch: 'work' }), startFile(dir, b, { session: 'demo', branch: 'work' }));
+  const parts = joined(dir, { id: 'p1', data }),
+    whole = codex(dir, 'start', { id: 'w1', data });
+  assert.equal(whole, parts);
+  const at = (re) => whole.search(re);
+  assert.ok(whole.startsWith('# HEAD Core'));
+  assert.ok(at(/이 앱\(Codex\)에서 부르는 도구/) > 0);
+  assert.ok(at(/# 작업 세션: demo/) > at(/이 앱\(Codex\)에서 부르는 도구/));
+  assert.ok(at(/이 작업 브랜치의 최근 기록: work/) > at(/# 작업 세션: demo/));
+  assert.equal(whole.split('# HEAD Core\n').length, 2);
+  assert.equal(whole.split('START DIRECTION').length, 2);
+  // compact: the recovery block comes last.
+  const compact = codex(dir, 'start', { id: 'seed', source: 'compact', data });
+  assert.equal(compact, joined(dir, { id: 'seed', source: 'compact', data }));
+  assert.ok(compact.lastIndexOf('# HEAD Core') === 0);
+  assert.ok(compact.search(/컴팩트 뒤 먼저 할 것/) > compact.search(/이 작업 브랜치의 최근 기록: work/));
+  // a client's /clear (start file previous): the /clear block and the replaced conversation's exchanges.
+  (startFile(dir, 'c1', { previous: 'seed' }), startFile(dir, 'c2', { previous: 'seed' }));
+  const cleared = codex(dir, 'start', { id: 'c1', source: 'clear', data });
+  assert.equal(cleared, joined(dir, { id: 'c2', source: 'clear', data }));
+  assert.match(cleared, /\/clear 뒤 먼저 할 것/);
+  // resume and fork: nothing at all.
+  for (const source of ['resume', 'fork']) assert.equal(codex(dir, 'start', { id: 'seed', source, data }), '');
+});
+test('Codex start hook: a part that fails is one line in its place; the parts before it still go in', () => {
+  const dir = fresh(),
+    data = fresh();
+  setup(dir);
+  sessions(dir, { host: 'codex' }).create({ name: 'demo', context: 'D', conversation_id: 'seed' });
+  const conversations = path.join(dir, '.head/state/conversations');
+  fs.rmSync(conversations, { recursive: true, force: true });
+  fs.writeFileSync(conversations, 'not a folder');
+  const r = spawnSync(process.execPath, [codexScript, 'start'], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'f1', source: 'startup', cwd: dir }),
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, HEAD_CONTEXT_CODEX_DATA: data },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0);
+  const failedLines = text(r.stdout)
+    .split('\n\n')
+    .filter((l) => l.startsWith('head-context: 이 훅('));
+  assert.deepEqual(
+    failedLines.map((l) => /이 훅\((\w+)\)/.exec(l)[1]),
+    ['session', 'context'],
+  );
+  assert.ok(text(r.stdout).startsWith(core));
+  assert.ok(text(r.stdout).indexOf(instructionsFor('codex')) === core.length + 2);
+  assert.ok(text(r.stdout).endsWith(failedLines.join('\n\n')));
 });
 test('Codex /clear starts unconnected even when the conversation before it was connected', () => {
   const dir = fresh(),
@@ -295,8 +368,8 @@ test('one package carries both hosts: Codex manifest, hooks and a relative tool 
     ['inbox'],
   );
   assert.deepEqual(
-    hooks.SessionStart[0].hooks.map((h) => h.command.split(' ').at(-1)),
-    ['core', 'instructions', 'session', 'context', 'recovery'],
+    hooks.SessionStart.flatMap((g) => g.hooks.map((h) => [h.command.split(' ').at(-1), h.additionalContextLimit])),
+    [['start', 0]],
   );
   const claude = JSON.parse(fs.readFileSync('hooks/hooks.json', 'utf8')).hooks.SessionStart[0].hooks.map((h) =>
     h.args.slice(1).join(' '),

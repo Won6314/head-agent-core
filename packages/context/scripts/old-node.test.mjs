@@ -91,6 +91,7 @@ test('old Node: on a set-up project the start hooks give the reason once, and th
     ['codex-hook.mjs', ['context']],
     ['codex-hook.mjs', ['core']],
     ['codex-hook.mjs', ['instructions']],
+    ['codex-hook.mjs', ['start']],
   ]) {
     const text = context(run(script, part, start, dir));
     if (text) said[`${script} ${part.join(' ')}`] = text;
@@ -104,7 +105,13 @@ test('old Node: on a set-up project the start hooks give the reason once, and th
       'codex-hook.mjs session',
       'codex-hook.mjs core',
       'codex-hook.mjs instructions',
+      'codex-hook.mjs start',
     ],
+  );
+  // The one Codex start command: the core, the guide, then the reason, joined in that order.
+  assert.equal(
+    said['codex-hook.mjs start'],
+    [said['codex-hook.mjs core'], said['codex-hook.mjs instructions'], said['codex-hook.mjs session']].join('\n\n'),
   );
   assert.match(said['hook.mjs session'], REASON);
   assert.match(said['codex-hook.mjs session'], REASON);

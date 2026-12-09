@@ -230,10 +230,10 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
 ## Codex 포장
 
 - `.codex-plugin/plugin.json`이 스킬(`skills/`), 도구 서버(`.codex-mcp.json`, 상대 경로 `scripts/codex-mcp.mjs` — Codex는 도구 서버 인자의 `${CLAUDE_PLUGIN_ROOT}`를 풀지 않는다), 훅(`hooks/codex-hooks.json`)을 가리킨다. Codex는 `hooks` 필드의 파일만 읽어서 Claude용 `hooks/hooks.json`과 섞이지 않는다.
-- SessionStart 다섯 명령(`codex-hook.mjs core|instructions|session|context|recovery`, 출력 상한 끔): 코어 지침 전체, 서버 안내문(Codex는 서버 안내문을 시작 때 모델에 주지 않는다), 작업 세션(+ 첫 실행 안내), 작업 맥락. `source`가 resume·fork면 아무것도 넣지 않는다.
+- SessionStart 한 명령(`codex-hook.mjs start`, 출력 상한 끔, 0.9.26): 한 프로세스가 다섯 칸을 이 순서로 이어 붙여 하나로 넣는다 — `core`(코어 지침 전체), `instructions`(서버 안내문. Codex는 서버 안내문을 시작 때 모델에 주지 않는다), `session`(대화 등록, 작업 세션 + 첫 실행 안내), `context`(작업 맥락), `recovery`(압축 뒤·이어받은 /clear 뒤 복원 블록). 한 칸이 실패하면 그 자리에 한 줄(`head-context: 이 훅(<칸>)이 작업 맥락을 넣지 못했습니다: …`)로 알리고 다른 칸은 그대로 들어간다. `source`가 resume·fork면 아무것도 넣지 않는다. 칸 이름을 인자로 주면 그 칸만 돈다(시험·그래프 실행용, 훅 설정은 `start`만 가리킨다). 0.9.25까지는 다섯 명령이 따로 돌았다.
 - 대화 ID: 도구 서버가 도구 호출마다 오는 `_meta.threadId`·`_meta.sessionId`를 읽는다(훅으로 인자를 바꾸지 않는다). 연결 파일은 `.head/state/conversations/codex-<대화ID>.json`.
 - 프로젝트: Codex는 도구 서버를 플러그인 폴더에서 띄우고 프로젝트를 알려 주지 않는다. 시작 훅이 대화 ID와 작업 폴더(cwd)를 플러그인 데이터 폴더의 `threads/<대화ID>.json`에 남기고, 도구 서버가 그것으로 프로젝트를 찾는다. 데이터 폴더는 두 쪽 모두 설치 경로(`<home>/plugins/cache/<마켓>/<플러그인>/<판>` → `<home>/plugins/data/<플러그인>-<마켓>`)에서 구한다.
-- /clear: Codex는 /clear 전 대화를 확정할 단서를 남기지 않아, Codex 안에서 친 /clear는 이어받지 않는다(연결 안 됨 한 줄). 새 대화를 직접 여는 클라이언트(모바일챗)는 `thread/start`가 돌려준 ID로 **첫 `turn/start` 전에** `<project>/.head/state/start/codex-<thread ID>.json`을 쓴다(Antigravity 시작 파일과 같은 모양 `{session?, branch?, previous?}`, 0.9.25). Codex SessionStart는 첫 턴에서 돈다. `source`가 startup·clear인 시작의 다섯 훅이 모두 같은 파일을 읽고(순서와 상관없이 같은 자리), 아무도 지우지 않는다(1일 지난 `codex-*.json`만 시작 때 지운다). `previous`가 있으면 `recovery` 칸이 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화 기록 파일(연결 기록이나 등록 파일의 `transcript_path`)의 최근 주고받기 5번 원문(UserMessage와 AgentMessage 글, 마지막 압축 뒤 구간)을 넣는다. 잘못된 파일은 `session` 칸이 한 줄로 알리고 대화는 파일 없이 시작한다. 압축 뒤: Codex가 사용자 말 원문을 남기므로 최근 대화를 넣지 않고, 요약 지시(PreCompact)도 쓰지 않는다(Codex 서버 압축은 그 출력을 쓰지 않음).
+- /clear: Codex는 /clear 전 대화를 확정할 단서를 남기지 않아, Codex 안에서 친 /clear는 이어받지 않는다(연결 안 됨 한 줄). 새 대화를 직접 여는 클라이언트(모바일챗)는 `thread/start`가 돌려준 ID로 **첫 `turn/start` 전에** `<project>/.head/state/start/codex-<thread ID>.json`을 쓴다(Antigravity 시작 파일과 같은 모양 `{session?, branch?, previous?}`, 0.9.25). Codex SessionStart는 첫 턴에서 돈다. `source`가 startup·clear인 시작에서 `start`가 이 파일을 한 번 읽고, 지우지 않는다(칸 하나만 따로 돌려도 같은 파일을 읽는다)(1일 지난 `codex-*.json`만 시작 때 지운다). `previous`가 있으면 `recovery` 칸이 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화 기록 파일(연결 기록이나 등록 파일의 `transcript_path`)의 최근 주고받기 5번 원문(UserMessage와 AgentMessage 글, 마지막 압축 뒤 구간)을 넣는다. 잘못된 파일은 `session` 칸이 한 줄로 알리고 대화는 파일 없이 시작한다. 압축 뒤: Codex가 사용자 말 원문을 남기므로 최근 대화를 넣지 않고, 요약 지시(PreCompact)도 쓰지 않는다(Codex 서버 압축은 그 출력을 쓰지 않음).
 - UserPromptSubmit 한 명령(`codex-hook.mjs inbox`): 바로 깨우지 못한 동안 쌓인 메시지를 입력과 함께 넣는다.
 - 도구 서버는 Codex가 띄우는 동안만 돌고, 플러그인이 따로 띄우는 상주 프로그램은 없다. Codex 설정 파일은 쓰지 않는다.
 - 하위 에이전트(spawn_agent, 포크든 새 컨텍스트든): Codex는 도구 호출마다 부른 스레드(`_meta.threadId`)와 그 트리의 뿌리(`_meta.sessionId`, 뿌리 스레드 자신의 ID)를 준다. 둘이 다르면 대화 안 작업이다. 대화는 뿌리, 작업은 그 스레드(agent)이고 기록은 읽기만 된다. SubagentStart 한 명령(`codex-hook.mjs subagent`)이 Claude와 같은 안내를 넣는다. Codex는 하위 에이전트에서 SessionStart를 돌리지 않으므로 등록·목록에 따로 오르지 않는다(Claude의 대화 안 작업과 같다). 그 안의 입력 훅은 부른 대화의 편지함을 비우지 않는다.
@@ -247,17 +247,13 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
   - 터미널 Codex: 새로 열 때 뜨는 `Hooks need review — N hooks are new or changed`에서 `Trust all and continue`. 상태는 `/hooks`에서 본다.
   - Codex 앱: 왼쪽 아래 프로필 → 설정 → 맨 아래 `코딩` → `Hook` → `플러그인에서 제공` 아래 `Head Context` → `모두 신뢰`. 같은 화면의 `설정에서 → 사용자 구성`은 사용자 설정의 훅이라 이 플러그인과 무관하다.
   - 신뢰하기 전에는 도구는 보이지만 코어 지침·안내·작업 맥락·초기설정 질문·편지함이 들어가지 않는다. 신뢰한 뒤 새 대화를 연다.
-  - 훅 7개가 하는 일(화면에는 이름 없이 번호로만 보인다):
+  - 훅 3개가 하는 일(화면에는 이름 없이 번호로만 보인다):
 
-    | 때                   | 훅                  | 하는 일                                                                       |
-    | -------------------- | ------------------- | ----------------------------------------------------------------------------- |
-    | 세션 시작            | 훅 1 `core`         | HEAD 코어 지침(초기설정한 프로젝트만)                                         |
-    | 세션 시작            | 훅 2 `instructions` | 플러그인 안내(공용 + 이 앱에서 부르는 도구)                                   |
-    | 세션 시작            | 훅 3 `session`      | 대화 등록(도구 서버가 이 대화의 프로젝트를 찾는 근거), 연결 상태·첫 실행 안내 |
-    | 세션 시작            | 훅 4 `context`      | 연결된 작업 세션의 작업 맥락                                                  |
-    | 세션 시작            | 훅 5 `recovery`     | 압축 뒤·이어받은 /clear 뒤 먼저 할 것과 이 대화가 남긴 기록                   |
-    | 사용자 프롬프트 제출 | 훅 1 `inbox`        | 바로 깨우지 못한 동안 다른 대화가 보낸 메시지                                 |
-    | 하위 에이전트 시작   | 훅 1 `subagent`     | 하위 에이전트에게 "기록은 읽기만" 안내                                        |
+    | 때                   | 훅               | 하는 일                                                                                                                           |
+    | -------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+    | 세션 시작            | 훅 1 `start`     | HEAD 코어 지침(초기설정한 프로젝트만), 플러그인 안내, 대화 등록(도구 서버가 이 대화의 프로젝트를 찾는 근거)·연결 상태·첫 실행 안내, 작업 맥락, 압축·/clear 뒤 복원 블록 |
+    | 사용자 프롬프트 제출 | 훅 1 `inbox`     | 바로 깨우지 못한 동안 다른 대화가 보낸 메시지                                                                                     |
+    | 하위 에이전트 시작   | 훅 1 `subagent`  | 하위 에이전트에게 "기록은 읽기만" 안내                                                                                            |
 
   - 신뢰 전에 도구를 부르면 도구 결과가 처음 설치인지 업데이트 뒤인지와 이 신뢰 경로를 알려 준다(모델이 사용자에게 전한다, `hosts/codex/trust.mjs`). 도구 서버가 Codex 설치 폴더(`<home>/plugins/cache/<마켓>/head-context/<판>`)에서 돌 때만 그 Codex의 `<bin> app-server`(엔진 실행 파일, 없으면 PATH의 `codex`)를 `CODEX_HOME=<home>`으로 잠깐 띄워 `hooks/list`를 읽기만 한다(신뢰 설정은 쓰지 않는다). head-context 훅이 하나라도 `modified`면 업데이트 뒤, 모두 `untrusted`면 처음 설치, 모두 `trusted`면 신뢰·업데이트 전에 열린 대화로 알린다. 물을 수 없거나(설치 폴더 밖, 실행 파일 없음, 3초 넘음, 오류, 훅 없음·섞임) 판정이 안 되면 데이터 폴더 `threads/`에 다른 대화가 있는지로 '업데이트 뒤일 가능성'·'처음 신뢰일 가능성'을 말한다. 결과는 도구 서버 안에 1분 둔다. Windows에서 PATH의 `codex`가 npm `.cmd`면 띄우지 못해 뒤의 판정으로 간다.
 - Codex 판: Codex 폴더는 'Codex 판'을 낼 때만 새로 만든다(아래 배포). 그래서 Codex에서 보이는 판은 Claude Code의 판보다 낮을 수 있다. 그 사이 판은 Codex에 새 판으로 오지 않고, 다시 신뢰할 일도 없다. 사이 판의 Codex 사용자는 이전 Codex 판의 코드로 같은 프로젝트 기록을 읽고 쓴다.
@@ -283,6 +279,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 ## 0.9.26에서 바뀐 것
 
 - Codex는 `packages/context-codex`를 설치한다(Codex가 실행하거나 읽는 파일만 담은 생성 사본, 저장소의 `.agents/plugins/marketplace.json`이 가리킴). 이번 업데이트 뒤 훅을 한 번 다시 신뢰해야 한다. 플러그인 이름(`head-context@head-agent-core`)·데이터 폴더·등록·작업 기록은 이어진다. 그 뒤로는 Codex 폴더가 바뀌는 판(Codex 판)에서만 다시 신뢰한다. README·Claude 전용·Antigravity 전용 변경만 있는 판은 Codex에 오지 않는다.
+- Codex 시작 훅 다섯(`core`·`instructions`·`session`·`context`·`recovery`)을 한 명령 `codex-hook.mjs start`로 합쳤다. Codex 훅은 7개에서 3개(시작·입력·하위 에이전트)가 되고, 신뢰 화면에도 3개가 보인다. 넣는 내용과 순서, source별 동작은 그대로다. 한 칸이 실패해도 나머지 칸은 들어간다.
 - 훅이 돌지 않은 Codex 대화에서 도구를 부르면, 결과가 Codex에 물은 훅 상태로 '업데이트되어 다시 신뢰'·'처음 신뢰'·'새 대화를 열기'를 가려 알려 준다(물을 수 없으면 이 설치에서 훅이 돈 적이 있는지로). Codex 포장 절.
 - 도구 서버의 판(serverInfo)은 있는 매니페스트(`.claude-plugin` → `.codex-plugin` 순)에서 읽는다.
 - Codex 매니페스트·Claude 마켓 설명에 설치·업데이트 뒤 훅 신뢰 안내를 더했다.
@@ -491,7 +488,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 
 1. 동작·문서 커밋(「<판>에서 바뀐 것」 포함. 사이 판이면 그 절에 "Codex: <Codex 판> 그대로(다시 신뢰 없음)"를 적는다).
 2. 판 올림 커밋: `plugin.json` 세 곳(`.claude-plugin`, `.codex-plugin`, 루트)과 README 제목.
-3. Codex 판이면: 2의 커밋으로 `node packages/context/scripts/build-codex.mjs --from <2의 커밋>` → `packages/context-codex/`와 `packages/context-codex.source.json`을 커밋한다(그래프 커밋과 같이 넣어도 된다). 생성기는 판 번호 말고 내용이 같으면 Codex 판을 내지 않고(거절), 내용이 바뀌었는데 판이 지금 Codex 판과 같아도 거절한다.
+3. Codex 판이면: 2의 커밋으로 `node packages/context/scripts/build-codex.mjs --from <2의 커밋>` → `packages/context-codex/`와 `packages/context-codex.source.json`을 커밋한다(그래프 커밋과 같이 넣어도 된다). 생성기는 판 번호 말고 내용이 같으면 Codex 판을 내지 않고(거절), 내용이 바뀌었는데 판이 지금 Codex 판과 같아도 거절한다(아직 게시하지 않은 판을 그 판의 고침으로 다시 만들 때만 `--same-version`을 붙인다).
 4. 시험(아래)을 돌린다. `--check`가 Codex 폴더를 손으로 고쳤거나 기록 없이 다시 만든 것을 잡는다.
 5. [`graph/build/head-context/README.md`](../../graph/build/head-context/README.md)의 차례로 2의 커밋의 제품 그래프(`graph/head-context-<판>/`)를 다시 만들어 같은 main에 넣는다. 그래프는 `packages/context`(Claude 판)를 그리므로, 그래프 결과 README에 "이 판에서 Codex에 배포된 것: Codex 판 X(원본 커밋 Y, `packages/context-codex.source.json`)"를 한 줄 남긴다.
 6. main에 합친다.
@@ -503,7 +500,7 @@ HEAD_CONTEXT_TEST_ROOT=<짧은 절대 시험 폴더(소켓 경로 길이 제한)
 node scripts/map.mjs <절대 프로젝트> <작업 세션> 30
 ```
 
-`codex-folder.test.mjs`(생성기 `--check`, Codex 폴더에서 도구 서버·훅 7개 실행, 담긴 파일)와 `codex-compat.test.mjs`는 저장소 안에서 돈다(`--check`가 git 이력에서 원본을 꺼낸다).
+`codex-folder.test.mjs`(생성기 `--check`, Codex 폴더에서 도구 서버·훅 3개 실행, 담긴 파일)와 `codex-compat.test.mjs`는 저장소 안에서 돈다(`--check`가 git 이력에서 원본을 꺼낸다).
 
 ## 코드 모양
 

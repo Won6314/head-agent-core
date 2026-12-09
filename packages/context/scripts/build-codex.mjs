@@ -3,6 +3,7 @@
 // so Codex's trust of the hooks, which covers every file in it — as it was.
 //
 //   node packages/context/scripts/build-codex.mjs --from <commit>   a Codex release
+//     [--same-version]   again under the Codex version not yet published (its own fixes)
 //   node packages/context/scripts/build-codex.mjs --check           the folder is what its record says
 //
 // --from builds from a committed source only (never the working tree): packages/context at that
@@ -10,7 +11,8 @@
 // would be part of what Codex hashes), packages/context-codex.source.json = {commit, tree,
 // version}; tree is that commit's packages/context tree, which survives a rebase or squash. It
 // refuses when nothing but the version would change (no Codex release for it) and when the
-// content changes under the version already given to Codex.
+// content changes under the version already given to Codex — unless --same-version says that
+// version is not published yet and its folder is being made again.
 // --check builds again from the recorded tree and compares file names and bytes, manifest
 // included, with the folder; the recorded tree must have been packages/context somewhere in HEAD's
 // history. It also fails when the shared index version (core/graph.mjs VERSION) of the source and
@@ -98,7 +100,7 @@ const sameButVersion = (a, b) => {
   );
 };
 
-function write(from) {
+function write(from, sameVersion = false) {
   let commit;
   try {
     commit = git(['rev-parse', '--verify', `${from}^{commit}`]).trim();
@@ -119,7 +121,8 @@ function write(from) {
     if (sameButVersion(files, before))
       fail(`${commit.slice(0, 7)}로 만든 내용이 지금 Codex 폴더와 같습니다(판 번호 말고는). Codex 판을 내지 않습니다.`);
     const was = before.has('.codex-plugin/plugin.json') ? versionOf(before) : null;
-    if (was === version) fail(`내용이 바뀌었는데 판이 지금 Codex 판(${version})과 같습니다. 원본 판을 먼저 올립니다.`);
+    if (was === version && !sameVersion)
+      fail(`내용이 바뀌었는데 판이 지금 Codex 판(${version})과 같습니다. 원본 판을 먼저 올립니다.`);
   }
   fs.rmSync(dir, { recursive: true, force: true });
   for (const [file, bytes] of files) {
@@ -175,5 +178,6 @@ function check() {
 
 const args = process.argv.slice(2);
 if (args[0] === '--check' && args.length === 1) check();
-else if (args[0] === '--from' && args[1] && args.length === 2) write(args[1]);
-else fail('사용법: build-codex.mjs --from <커밋> | --check');
+else if (args[0] === '--from' && args[1] && (args.length === 2 || (args.length === 3 && args[2] === '--same-version')))
+  write(args[1], args.length === 3);
+else fail('사용법: build-codex.mjs --from <커밋> [--same-version] | --check');

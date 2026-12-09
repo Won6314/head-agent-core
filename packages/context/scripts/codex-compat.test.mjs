@@ -40,7 +40,7 @@ for (const [writer, reader, name] of [
       data = fresh(),
       env = { HEAD_CONTEXT_CODEX_DATA: data };
     // Records and index: a Codex conversation of the writer sets up, creates, branches, saves, adds a todo.
-    const hook = codexHook(writer, 'session', start('w1', dir), env);
+    const hook = codexHook(writer, 'start', start('w1', dir), env);
     assert.equal(hook.stderr, '');
     const writes = server(
       writer,
@@ -66,19 +66,16 @@ for (const [writer, reader, name] of [
     const { queue, readPresence } = await load(writer, 'hosts/codex/threads.mjs');
     queue(dir, 'r1', { from: 'claude:c1', text: 'CROSS MESSAGE' });
 
-    // The reader's Codex hooks: a new conversation placed by the start file gets the work context.
-    const parts = Object.fromEntries(
-      ['core', 'session', 'context'].map((p) => {
-        const r = codexHook(reader, p, start('r1', dir), env);
-        assert.equal(r.status, 0, p);
-        assert.equal(r.stderr, '', p);
-        assert.doesNotMatch(r.text, /넣지 못했습니다|시작 파일을 쓰지 못했습니다/, p);
-        return [p, r.text];
-      }),
+    // The reader's Codex start hook: a new conversation placed by the start file gets the work context.
+    const begun = codexHook(reader, 'start', start('r1', dir), env);
+    assert.equal(begun.status, 0);
+    assert.equal(begun.stderr, '');
+    assert.doesNotMatch(begun.text, /넣지 못했습니다|시작 파일을 쓰지 못했습니다/);
+    assert.ok(begun.text.startsWith('# HEAD Core'));
+    assert.match(
+      begun.text,
+      /CROSS DIRECTION[\s\S]*이 대화의 작업 브랜치: work[\s\S]*CROSS SUMMARY[\s\S]*다음: CROSS NEXT/,
     );
-    assert.ok(parts.core.startsWith('# HEAD Core'));
-    assert.match(parts.session, /CROSS DIRECTION[\s\S]*이 대화의 작업 브랜치: work/);
-    assert.match(parts.context, /CROSS SUMMARY[\s\S]*다음: CROSS NEXT/);
     const inbox = codexHook(reader, 'inbox', { hook_event_name: 'UserPromptSubmit', session_id: 'r1', cwd: dir }, env);
     assert.equal(inbox.stderr, '');
     assert.match(inbox.text, /CROSS MESSAGE/);

@@ -58,7 +58,7 @@ test('Codex folder: each of the hooks Codex runs from it finishes without an err
   const runs = Object.entries(hooks).flatMap(([event, groups]) =>
     groups.flatMap((g) => g.hooks.map((h) => [event, h.command.split(' ').at(-1)])),
   );
-  assert.equal(runs.length, 7);
+  assert.equal(runs.length, 3);
   const dir = fresh(),
     data = fresh(),
     env = { HEAD_CONTEXT_CODEX_DATA: data };
@@ -75,10 +75,11 @@ test('Codex folder: each of the hooks Codex runs from it finishes without an err
     assert.doesNotMatch(r.text, /넣지 못했습니다/, `${event} ${part}`);
     got[part] = r.text;
   }
-  assert.deepEqual(Object.keys(got), ['core', 'instructions', 'session', 'context', 'recovery', 'inbox', 'subagent']);
-  assert.equal(got.core, fs.readFileSync(path.join(CODEX_FOLDER, 'instructions/HEAD_CORE.md'), 'utf8').trimEnd());
-  assert.match(got.instructions, /이 앱\(Codex\)에서 부르는 도구/);
-  assert.match(got.session, /작업 세션에 연결되지 않았습니다/);
+  assert.deepEqual(Object.keys(got), ['start', 'inbox', 'subagent']);
+  const core = fs.readFileSync(path.join(CODEX_FOLDER, 'instructions/HEAD_CORE.md'), 'utf8').trimEnd();
+  assert.ok(got.start.startsWith(`${core}\n\n`));
+  assert.ok(got.start.indexOf('이 앱(Codex)에서 부르는 도구') > core.length);
+  assert.ok(got.start.indexOf('작업 세션에 연결되지 않았습니다') > got.start.indexOf('이 앱(Codex)에서 부르는 도구'));
   assert.ok(fs.existsSync(path.join(data, 'threads', 't1.json')));
 });
 
