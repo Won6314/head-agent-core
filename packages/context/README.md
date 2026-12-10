@@ -283,7 +283,9 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
   | Antigravity | presence `run`이 `terminal`·`print` + 쥔 agy 없음 | `agy -p <말> --conversation <ID> --output-format json [--dangerously-skip-permissions]`(관리 TF 참여자이고 TF 권한이 full일 때) | `run: acp`·`remote`·없음(0.10.0 전 presence) |
 
   - 한 대화에 명령줄 턴은 하나다(턴 잠금 `.head/state/turn/<앱>-<ID>.lock/`, 주인이 죽으면 정리). 우리 턴이 도는 Claude 대화로 온 메시지는 소켓 대신 편지함(`.head/state/inbox/claude-<ID>/`)에 넣고 `queued`로 답한다. 실행기는 편지함이 빌 때까지 한 턴씩 돌고, 놓은 뒤 들어온 말이 있으면 다시 뜬다.
+  - Antigravity를 `agy -p --conversation`으로 이어 돌린 턴에는 SessionStart가 돌지 않아 시작 안내(관리 TF `tf` 칸 포함)를 다시 넣지 않는다. 그 대화가 이미 쥐고 있고, /clear·압축 때는 훅이 넣는다.
   - 턴마다 다른 프로세스가 그 대화를 쥐었는지 먼저 본다(Claude 등록 파일, Codex·Antigravity presence). 쥐었으면 남은 말은 이어 돌리지 않는 보내기로 넘기고 멈춘다. Codex가 `active writer`로 거절하면 같은 말을 엔진·편지함으로 넘기고 멈춘다.
+  - 턴에 넣는 말은 머리 줄 `다른 대화에서 온 메시지:` 다음에 편지함의 메시지들을 봉투(`<cross-session-message …>`)로 이은 것이다(세 앱 같음). Claude Code 2.1.340은 `bypassPermissions` 대화의 `-p --resume` 입력이 봉투로 시작하면 `No messages returned from query`로 끝내므로 머리 줄을 둔다.
   - 턴에 넣을 말은 명령줄을 띄운 직후 편지함에서 지운다. 10분 넘게 도는 턴에도 앱의 편지함 훅이 같은 말을 다시 넣지 않는다.
   - 이어 돌린 턴은 원래 대화의 종류를 지킨다: 사람 대화(연결 파일 `person: true` 또는 `entrypoint: cli`)만 `HEAD_CONTEXT_PERSON=1`, 포크·워커 사본은 읽기만으로 남는다. 띄운 쪽의 `HEAD_CONTEXT_*`·`CLAUDE_CODE_*`·`CODEX_THREAD_ID`·`ANTIGRAVITY_*`는 넘기지 않는다.
   - 실패(종료 코드, `is_error`, Antigravity `status`), 권한 거절(`permission_denials`, `denied_actions`, 빈 응답)이면 메시지마다 보낸 대화(`claude:`·`codex:`·`antigravity:` 주소)에 `head-context`로 "`<앱>:<ID 8자>` 대화에 메시지를 넣지 못했습니다: <이유>. 전하지 못한 말: <원문>"을 보낸다. 보낸 대화도 끝난 터미널 대화면 같은 갈래로 한 턴 돈다.

@@ -176,7 +176,7 @@ test('R1 R2 a Claude terminal conversation that ended: resumed by `claude -p --r
   assert.deepEqual(turn.argv.slice(7, 8), ['--']);
   assert.equal(
     turn.argv[8],
-    '<cross-session-message from="codex:cx" from-name="보낸 창">\n숫자 2라고만 답해\n</cross-session-message>',
+    '다른 대화에서 온 메시지:\n<cross-session-message from="codex:cx" from-name="보낸 창">\n숫자 2라고만 답해\n</cross-session-message>',
   );
   assert.equal(turn.person, '1');
   await until(() => results(dir, 'claude', 'c1').length, 'result line');
@@ -282,7 +282,10 @@ test('R5 R6 Codex: an ended window or a shared engine without its socket is resu
     '--dangerously-bypass-approvals-and-sandbox',
   ]);
   assert.equal(turn.argv[5], 'e1');
-  assert.match(turn.argv[6], /^<cross-session-message from="claude:c9">\n숫자 2\n/);
+  assert.equal(
+    turn.argv[6],
+    '다른 대화에서 온 메시지:\n<cross-session-message from="claude:c9">\n숫자 2\n</cross-session-message>',
+  );
   assert.equal(turn.argv.includes('-s'), false);
   await until(() => lockGone(dir, 'codex', 'e1') && results(dir, 'codex', 'e1').length, 'e1 done');
   assert.equal(results(dir, 'codex', 'e1')[0].result, 'ok');
@@ -320,10 +323,51 @@ test('R7 Antigravity: run print and ended — resumed; ACP or no run — queued 
   assert.equal(await antigravityPeer.send('antigravity:p1', '안녕', { project: dir, from: 'claude:c9' }), 'resumed');
   const [turn] = await until(() => log().length && log(), 'agy turn');
   assert.deepEqual(turn.argv.slice(0, 1), ['-p']);
+  assert.equal(
+    turn.argv[1],
+    '다른 대화에서 온 메시지:\n<cross-session-message from="claude:c9">\n안녕\n</cross-session-message>',
+  );
   assert.deepEqual(turn.argv.slice(2), ['--conversation', 'p1', '--output-format', 'json']);
   assert.equal(await antigravityPeer.send('antigravity:acp1', 'x', { project: dir, from: 'claude:c9' }), 'queued');
   assert.equal(await antigravityPeer.send('antigravity:old1', 'x', { project: dir, from: 'claude:c9' }), 'queued');
   await until(() => lockGone(dir, 'antigravity', 'p1') && results(dir, 'antigravity', 'p1').length, 'p1 done');
+  assert.equal(log().length, 1);
+});
+
+test('C-1 the resumed input of a bypass conversation (a full-permission TF member): the head line, then the envelopes; two messages in one turn', async () => {
+  const dir = project();
+  plan();
+  note(dir, 'claude', 'full1', { entrypoint: 'sdk-cli', person: true });
+  sessions(dir, { host: 'claude' }).load({ name: 's1', conversation_id: 'full1' });
+  T.withTf(dir, (ctx) => {
+    const { tf } = T.promote(ctx, { name: 'tff', host: 'codex', id: 'mgr' });
+    T.addMember(ctx, tf, { role: '작업', host: 'claude', id: 'full1', session: 's1', how: 'spawned' });
+  });
+  transcript(dir, 'full1', [{ type: 'user', entrypoint: 'sdk-cli', permissionMode: 'bypassPermissions' }]);
+  // Two waiting before the runner takes them: one turn.
+  queueFor('claude')(dir, 'full1', { from: 'codex:mgr', text: '첫째' });
+  assert.equal(
+    await claudePeer.send('claude:full1', '둘째', { project: dir, from: 'codex:mgr', fromName: '관리자' }),
+    'resumed',
+  );
+  const [turn] = await until(() => log().length && log(), 'bypass turn');
+  assert.deepEqual(turn.argv.slice(0, 7), [
+    '-p',
+    '--resume',
+    'full1',
+    '--output-format',
+    'json',
+    '--permission-mode',
+    'bypassPermissions',
+  ]);
+  assert.equal(turn.argv.includes('--allowedTools'), false);
+  assert.equal(turn.argv.at(-2), '--');
+  assert.equal(
+    turn.argv.at(-1),
+    '다른 대화에서 온 메시지:\n<cross-session-message from="codex:mgr">\n첫째\n</cross-session-message>\n\n<cross-session-message from="codex:mgr" from-name="관리자">\n둘째\n</cross-session-message>',
+  );
+  assert.equal(turn.person, '1');
+  await until(() => lockGone(dir, 'claude', 'full1') && results(dir, 'claude', 'full1').length, 'done');
   assert.equal(log().length, 1);
 });
 
