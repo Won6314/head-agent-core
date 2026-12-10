@@ -226,6 +226,34 @@ export function startWith(project, command, file, run = spawnSync) {
   return new Error(said || (r.signal ? `띄우기 명령이 멈췄습니다(${r.signal})` : `띄우기 명령이 ${r.status}로 끝났습니다`));
 }
 
+// A TF member's conversation closed by the project's own closer (project.mjs tfCloseCommand, 0.10.4): the command
+// with the request file last ({op:'close', project, tf, role, host, id}), waited for (up to one minute). Exit 0 with
+// one JSON line on stdout: {closed:true} it closed the conversation, {held:false} it does not hold it (the caller goes
+// on its own way). Otherwise its reason as the last line on stderr (e.g. the conversation is running a turn).
+// {answer} or {error}.
+export function closeWith(project, command, file, run = spawnSync) {
+  const r = run(command[0], [...command.slice(1), file], {
+    cwd: project,
+    env: childEnv(),
+    encoding: 'utf8',
+    timeout: 60000,
+    windowsHide: true,
+  });
+  if (r.error) return { error: r.error };
+  if (r.status !== 0) {
+    const said = String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean).pop();
+    return { error: new Error(said || (r.signal ? `닫기 명령이 멈췄습니다(${r.signal})` : `닫기 명령이 ${r.status}로 끝났습니다`)) };
+  }
+  const last = String(r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop();
+  try {
+    const answer = JSON.parse(last);
+    if (answer && (answer.closed === true || answer.held === false)) return { answer };
+  } catch {
+    /* told below */
+  }
+  return { error: new Error(`닫기 명령의 답을 읽지 못했습니다: ${last || '(빈 답)'}`) };
+}
+
 // The receive branch (B-②-2): the message into the conversation's inbox and its turn runner
 // started. 'resumed'; null when the runner could not be started (the message is taken back and
 // the caller goes on as before).
@@ -319,6 +347,9 @@ function heldElsewhere(project, host, id, ours) {
   const presence = host === 'codex' ? codexThreads.readPresence(project, id) : agyThreads.readPresence(project, id);
   return Boolean(presence) && !ADAPTERS[host].ended(presence);
 }
+// Whether a process (an app, a terminal, an environment's holder) holds the conversation now — a turn runner of
+// ours aside (turnHeld says that).
+export const heldNow = (project, host, id) => heldElsewhere(project, host, id, []);
 // One child to its end: {code, stdout, stderr}. No time limit.
 function runChild(bin, args, { cwd, env }, started) {
   return new Promise((resolve) => {

@@ -9,10 +9,11 @@ import { sessions } from './sessions.mjs';
 // board the user reads beside it. Its records live in the project, .head/tf/<name>/:
 //   tf.json   — {version, name, title, goal, status:'open'|'closed', permission:'full'|'project',
 //                manager:{host,id,since,previous}, members:[{role,host,id,previous,session,how,
-//                slot?,status,next,detail?,added_at,updated_at,removed_at?,removed_reason?}],
+//                slot?,status,next,detail?,added_at,updated_at,removed_at?,removed_reason?,left?}],
 //                asks:[{key,title,recommend,text?,waiting?,at}] (in the order the board shows), recent, created_at, updated_at,
 //                closed_at?}. Nothing is deleted: a closed TF stays closed,
-//                a member who left keeps its line with removed_at.
+//                a member who left keeps its line with removed_at, and (0.10.4) left: 'closed' (its
+//                conversation was closed) or 'kept' (its conversation was left as it was).
 //   board.js  — tfBoard(<JSON>); the board page (board.html, a copy of assets/tf-board.html)
 //                loads it again every 2 seconds.
 // This module is the only writer of these files, always under .head/tf/.all.lock (withTf). It
@@ -83,6 +84,20 @@ export const E = {
     fail('E25', '그 대화는 작업 세션에 연결돼 있지 않습니다. 그 대화가 작업 세션을 먼저 불러와야 묶을 수 있습니다.'),
   E26: (name) => fail('E26', `관리 TF '${name}'이 없습니다.`),
   E29: () => fail('E29', '--to는 1 이상의 정수입니다(1이 맨 위).'),
+  // 0.10.4: letting a member go says what becomes of its conversation; there is no default.
+  E30: () =>
+    fail(
+      'E30',
+      `구성원을 풀 때는 그 대화를 닫을지 남길지 정해야 합니다(풀지 않았습니다). ${CHOICES} 한 번에 한 구성원씩 풉니다.`,
+    ),
+  E31: (roles) =>
+    fail(
+      'E31',
+      `TF를 닫으려면 구성원마다 그 대화를 닫을지 남길지 정해야 합니다(닫지 않았습니다). 정하지 않은 구성원: ${roles.map((r) => `'${r}'`).join(', ')}. --close <맡은 일>: 명단에서 풀고 그 대화를 닫음 · --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠(스스로 도는 대화로 돌아감). 구성원마다 여러 번 주거나 --all close|keep으로 모두 같게 정합니다.`,
+    ),
+  E32: (role) => fail('E32', `'${role}'을 닫기(--close)와 남기기(--keep)에 함께 주었습니다. 하나만 고르세요.`),
+  E33: (role, why, after) => fail('E33', `'${role}'의 대화를 닫지 못했습니다: ${why}. ${after}`),
+  E34: () => fail('E34', '--all은 close 또는 keep입니다.'),
   E27: (field, count, detail) =>
     fail(
       'E27',
@@ -94,6 +109,9 @@ export const E = {
       `정할 것에는 짧은 제목 --title(${LIMITS.title}자 이하)과 짧은 추천 --recommend(${LIMITS.recommend}자 이하)가 있어야 합니다. 물음·근거는 --text, 기다리는 일은 --waiting에 씁니다.`,
     ),
 };
+const CHOICES =
+  "remove --close <맡은 일>: 명단에서 풀고 그 대화를 닫음(돌고 있는 대화는 닫지 않고 알림) · remove --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠(스스로 도는 대화로 돌아감).";
+export const LEFT = { close: 'closed', keep: 'kept' };
 export const W1 =
   '이 컴퓨터에서는 Codex 기본 샌드박스로 셸이 돌지 않습니다(codex sandbox 확인 실패). project 권한이면 구성원이 보고 스크립트를 못 돌립니다. full을 권합니다.';
 
@@ -244,14 +262,15 @@ export function promote(ctx, { name, title, goal, permission, host, id }) {
   ctx.save(tf);
   return { tf, changed: true };
 }
-// ②-2 close.
-export function close(ctx, tf, reason) {
+// ②-2 close. left: each current member's role → 'closed' | 'kept' (0.10.4), what became of its conversation.
+export function close(ctx, tf, reason, left = {}) {
   const at = nowIso();
   tf.status = 'closed';
   tf.closed_at = at;
   for (const m of current(tf)) {
     m.removed_at = at;
     m.removed_reason = reason || 'TF 닫음';
+    if (left[m.role]) m.left = left[m.role];
   }
   tf.asks = [];
   pushRecent(tf, '끝남', 'TF 닫음');
@@ -282,12 +301,13 @@ export function addMember(ctx, tf, { role, host, id, session, how }) {
   ctx.save(tf);
   return member;
 }
-// ②-4 remove.
-export function removeMember(ctx, tf, role, reason) {
+// ②-4 remove. left: 'closed' | 'kept' (0.10.4), what became of its conversation.
+export function removeMember(ctx, tf, role, reason, left) {
   const member = taken(tf, role);
   if (!member) E.E11(role);
   member.removed_at = nowIso();
   member.removed_reason = reason || '';
+  if (left) member.left = left;
   ctx.save(tf);
   return member;
 }
@@ -617,4 +637,11 @@ export function writeRequest(project, slot, request) {
   return file;
 }
 export const requestFile = (project, slot) => turnFile(project, `new-${slot}.json`);
+// The request a close leaves for the project's closer (state/turn/close-<key>.json, owner-only, 0.10.4).
+export function writeCloseRequest(project, key, request) {
+  const file = turnFile(project, `close-${key}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(request, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+  return file;
+}
 export const PLUGIN_ROOT = PLUGIN;
