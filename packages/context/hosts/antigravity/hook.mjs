@@ -66,11 +66,12 @@ export async function runHook() {
         let recovery = '',
           clearedRecent = '',
           place = null,
-          cleared = null;
+          cleared = null,
+          request = null;
         if (problem) parts.push(problem);
         else {
           const store = sessions(project, { host: 'antigravity' });
-          const request = start ? takeStart(project, id) : null;
+          request = start ? takeStart(project, id) : null;
           // A start file that names the conversation it replaces (mobile chat's /clear) says so
           // outright. Otherwise history.jsonl, shared by every agy on this machine: the /clear
           // line counts only when the conversation it left ran in this same agy process.
@@ -129,14 +130,15 @@ export async function runHook() {
         if (recovery) parts.push(recovery);
         if (clearedRecent) parts.push(clearedRecent);
         // A managed TF's manager gets its instructions and the status, a member its notice; the
-        // conversation a /clear left hands its TF place over, a spawned one fills its slot.
+        // conversation a /clear left hands its TF place over, a spawned one fills its slot (the
+        // variable, or its start file's tf_slot).
         try {
           parts.push(
             hookText(project, {
               host: 'antigravity',
               id,
               previous: cleared ? [cleared] : [],
-              slot: process.env.HEAD_CONTEXT_TF_SLOT,
+              slot: process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot,
               pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
               budget: HOOK_BUDGET,
             }),

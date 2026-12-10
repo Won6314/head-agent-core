@@ -257,7 +257,14 @@ export const actions = {
         session,
         prompt,
         permission: tf.permission,
-        ...(command ? { project: who.project, slot, env: T.memberEnv(tf.name, slot, session) } : {}),
+        ...(command
+          ? {
+              project: who.project,
+              slot,
+              env: T.memberEnv(tf.name, slot, session),
+              start: T.memberStart(tf.name, slot, session),
+            }
+          : {}),
       });
       return tf;
     });

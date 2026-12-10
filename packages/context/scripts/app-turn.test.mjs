@@ -6,10 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { sessions } from '../core/sessions.mjs';
-import { takeFrom } from '../core/inbox.mjs';
+import { takeFrom, inboxName } from '../core/inbox.mjs';
 import { hold } from '../core/lock.mjs';
 import * as T from '../core/tf.mjs';
-import { runTurns, runNew, queueFor, turnHeld } from '../core/app-turn.mjs';
+import { runTurns, runNew, queueFor, takeFor, turnHeld, scopePrefix, resetScope } from '../core/app-turn.mjs';
 import { claudePeer } from '../hosts/claude/peer.mjs';
 import { deliverToCodex } from '../hosts/codex/deliver.mjs';
 import { writePresence as codexPresence, drain } from '../hosts/codex/threads.mjs';
@@ -474,8 +474,8 @@ test('R11 a member of a project-permission TF (Claude): the turn allows the TF s
   assert.equal(turn.argv[i + 1], `Bash(node ${path.resolve('scripts/tf.mjs')}:*)`);
   assert.ok(turn.argv.indexOf('--') > i + 1);
   await until(() => lockGone(dir, 'claude', 'mm'), 'released');
-  // The board was drawn while it ran and after.
-  assert.match(fs.readFileSync(path.join(dir, '.head/tf/tfp/board.js'), 'utf8'), /"running":false/);
+  // The board was drawn while it ran and after (the last drawing follows the lock's release).
+  await until(() => /"running":false/.test(fs.readFileSync(path.join(dir, '.head/tf/tfp/board.js'), 'utf8')), 'drawn after');
 });
 
 test('R12 someone else takes the conversation between turns: the rest is handed on and the runner stops; a message at release starts a new runner', async () => {
@@ -658,6 +658,7 @@ if (mode === 'fail') { console.error('앞 줄'); console.error('모바일챗 띄
     project: dir,
     slot: place.slot,
     env: { HEAD_CONTEXT_SESSION: 's1', HEAD_CONTEXT_TF_SLOT: `tf3/${place.slot}` },
+    start: { session: 's1', tf_slot: `tf3/${place.slot}` },
   });
   assert.equal(got.file, path.join(dir, '.head/state/turn', `new-${place.slot}.json`));
   assert.equal(got.session, null, 'the starter does not inherit who started it');
@@ -744,4 +745,57 @@ test('a first turn that gives no id: the notice, the place and a state/turn line
   assert.deepEqual([lines[0].result, lines[0].code, lines[0].stderr_tail, lines[0].slot, lines[0].notified], ['failed', 0, ['경고 한 줄'], slot, true]);
   assert.equal(lines[1].result, 'ok');
   assert.ok(lockGone(dir, 'claude', id));
+});
+
+// 0.10.3 (0.10.3-명세 2·6).
+test('0.10.3 the inbox gives messages in the order they came in, in every app (within one millisecond too)', () => {
+  const dir = project();
+  for (const host of ['claude', 'codex', 'antigravity']) {
+    const sent = Array.from({ length: 40 }, (_, i) => `말 ${i}`);
+    for (const text of sent) queueFor(host)(dir, `o-${host}`, { from: 'codex:mgr', text });
+    const t = takeFor(host)(dir, `o-${host}`);
+    assert.deepEqual(
+      t.messages.map((m) => m.text),
+      sent,
+      host,
+    );
+    t.done();
+  }
+  // A file another process left with the same millisecond: the new one comes after it.
+  const box = fs.mkdtempSync(path.join(root, 'box-'));
+  const at = '2026-12-10T00:00:00.000Z';
+  fs.writeFileSync(path.join(box, '2026-12-10T00-00-00-000Z-000007-x.json'), '{}');
+  assert.match(path.basename(inboxName(box, at)), /^2026-12-10T00-00-00-000Z-000008-[0-9a-f-]{36}\.json$/);
+  assert.match(path.basename(inboxName(box, at)), /^2026-12-10T00-00-00-000Z-000009-/);
+});
+
+test('0.10.3 the runner in its own scope: with a user systemd that answers, systemd-run --user --scope; otherwise none (as before)', () => {
+  const bin = fs.mkdtempSync(path.join(root, 'sdbin-'));
+  const fake = (code) => {
+    fs.writeFileSync(path.join(bin, 'systemd-run'), `#!/bin/sh\nexit ${code}\n`);
+    fs.chmodSync(path.join(bin, 'systemd-run'), 0o755);
+  };
+  try {
+    resetScope();
+    assert.equal(scopePrefix({ platform: 'darwin', env: { PATH: bin } }), null);
+    resetScope();
+    assert.equal(scopePrefix({ platform: 'linux', env: { PATH: path.join(root, 'none') } }), null);
+    fake(1);
+    resetScope();
+    assert.equal(scopePrefix({ platform: 'linux', env: { PATH: bin } }), null, 'no user manager to reach');
+    fake(0);
+    resetScope();
+    assert.deepEqual(scopePrefix({ platform: 'linux', env: { PATH: bin } }), [
+      path.join(bin, 'systemd-run'),
+      '--user',
+      '--scope',
+      '--quiet',
+      '--collect',
+    ]);
+    // Tried once per process.
+    fake(1);
+    assert.notEqual(scopePrefix({ platform: 'linux', env: { PATH: bin } }), null);
+  } finally {
+    resetScope();
+  }
 });

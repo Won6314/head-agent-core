@@ -752,3 +752,125 @@ test('0.10.1 the project is the folder the app recorded for the conversation, fr
     `이 대화는 작업 세션에 연결돼 있지 않습니다. 작업 세션을 먼저 불러오세요. (프로젝트 ${outer}: 실행 폴더 ${outer}에서 위로 찾음, 앱 기록에 claude:loose 대화의 작업 폴더 없음)`,
   );
 });
+
+// 0.10.3 (0.10.3-명세 1·4·5).
+test('0.10.3 the start file tf_slot fills a spawned place in every app (Codex, Antigravity, Claude with its session variable)', () => {
+  const dir = project();
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfs', '--title', '시작']));
+  T.withTf(dir, (ctx) => {
+    const tf = ctx.get('tfs');
+    T.reserve(ctx, tf, { role: '코덱스', host: 'codex', id: null, slot: 'C1', session: 's1' });
+    T.reserve(ctx, tf, { role: '에이', host: 'antigravity', id: null, slot: 'A1', session: 's1' });
+    T.reserve(ctx, tf, { role: '클로드', host: 'claude', id: 'cl-1', slot: 'L1', session: 's1' });
+  });
+  const startDir = path.join(dir, '.head/state/start');
+  fs.mkdirSync(startDir, { recursive: true });
+  const write = (name, value) => fs.writeFileSync(path.join(startDir, name), JSON.stringify(value));
+  // Codex: the start file as the starter writes it (memberStart), no variable.
+  assert.deepEqual(T.memberStart('tfs', 'C1', 's1'), { session: 's1', tf_slot: 'tfs/C1' });
+  write('codex-cx-1.json', T.memberStart('tfs', 'C1', 's1'));
+  const cx = codexHook(
+    SOURCE,
+    'start',
+    { hook_event_name: 'SessionStart', session_id: 'cx-1', source: 'startup', cwd: dir },
+    { HEAD_CONTEXT_CODEX_DATA: fresh('data'), HEAD_CONTEXT_SESSION: '', HEAD_CONTEXT_TF_SLOT: '' },
+  );
+  assert.equal(cx.status, 0, cx.stderr);
+  assert.match(cx.text, /# 관리 TF 구성원\n이 대화는 관리 TF '시작'의 구성원이고 맡은 일은 '코덱스'이다/);
+  assert.equal(sessions(dir, { host: 'codex' }).connection('cx-1').session, 's1');
+  // Antigravity: its start file (consumed) places it and fills its place.
+  write('antigravity-ag-1.json', T.memberStart('tfs', 'A1', 's1'));
+  const r = spawnSync(process.execPath, [path.resolve('scripts/antigravity-hook.mjs')], {
+    input: JSON.stringify({ conversationId: 'ag-1', cwd: dir, hookEventName: 'SessionStart', invocationNum: 0 }),
+    env: { ...process.env, PLUGIN_DATA: fresh('agydata'), PLUGIN_ROOT: SOURCE, HEAD_CONTEXT_SESSION: '', HEAD_CONTEXT_TF_SLOT: '' },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const steps = JSON.parse(r.stdout).injectSteps.map((s) => s.systemMessage.systemMessage);
+  assert.ok(steps.some((s) => s.startsWith("# 관리 TF 구성원\n이 대화는 관리 TF '시작'의 구성원이고 맡은 일은 '에이'")));
+  assert.equal(fs.existsSync(path.join(startDir, 'antigravity-ag-1.json')), false);
+  assert.equal(sessions(dir, { host: 'antigravity' }).connection('ag-1').session, 's1');
+  // Claude: placed by HEAD_CONTEXT_SESSION as before; the start file's tf_slot fills its place (read once).
+  write('claude-cl-1.json', T.memberStart('tfs', 'L1', 's1'));
+  const cl = runHook(
+    { hook_event_name: 'SessionStart', session_id: 'cl-1', source: 'startup', cwd: dir },
+    { env: { CLAUDE_PROJECT_DIR: dir, HEAD_CONTEXT_SESSION: 's1', HEAD_CONTEXT_TF_SLOT: '' }, part: 'tf' },
+  );
+  assert.match(JSON.parse(cl).hookSpecificOutput.additionalContext, /맡은 일은 '클로드'이다/);
+  assert.equal(fs.existsSync(path.join(startDir, 'claude-cl-1.json')), false);
+  const t = read(dir, 'tfs');
+  assert.deepEqual(
+    T.current(t).map((m) => [m.role, m.host, m.id, 'slot' in m]),
+    [
+      ['코덱스', 'codex', 'cx-1', false],
+      ['에이', 'antigravity', 'ag-1', false],
+      ['클로드', 'claude', 'cl-1', false],
+    ],
+  );
+  // A bad tf_slot is refused as a bad start file; with the session variable a bad file is ignored.
+  write('codex-cx-2.json', { session: 's1', tf_slot: 'no-slash' });
+  const bad = codexHook(
+    SOURCE,
+    'session',
+    { hook_event_name: 'SessionStart', session_id: 'cx-2', source: 'startup', cwd: dir },
+    { HEAD_CONTEXT_CODEX_DATA: fresh('data'), HEAD_CONTEXT_SESSION: '' },
+  );
+  assert.match(bad.text, /시작 파일의 tf_slot은 "<관리 TF 이름>\/<자리>"여야 합니다\./);
+});
+
+test('0.10.3 board --part move: an ask to a place (default the top), its key and words kept; E21, E29', () => {
+  const dir = project();
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfm']));
+  for (const k of ['a', 'b', 'c'])
+    ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', k, '--title', `물음 ${k}`, '--recommend', 'x']));
+  const keys = () => read(dir, 'tfm').asks.map((a) => a.key);
+  assert.deepEqual(keys(), ['a', 'b', 'c']);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['board', '--part', 'move', '--key', 'c'])), /고쳤습니다\(move\)/);
+  assert.deepEqual(keys(), ['c', 'a', 'b']);
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'move', '--key', 'c', '--to', '2']));
+  assert.deepEqual(keys(), ['a', 'c', 'b']);
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'move', '--key', 'a', '--to', '9']));
+  assert.deepEqual(keys(), ['c', 'b', 'a']);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['board', '--part', 'move', '--key', 'c', '--to', '1'])), /바뀐 것이 없습니다/);
+  assert.deepEqual(
+    read(dir, 'tfm').asks.map(({ key, title, recommend }) => [key, title, recommend]),
+    [
+      ['c', '물음 c', 'x'],
+      ['b', '물음 b', 'x'],
+      ['a', '물음 a', 'x'],
+    ],
+  );
+  // The board shows them in this order.
+  assert.match(fs.readFileSync(path.join(dir, '.head/tf/tfm/board.js'), 'utf8'), /"key":"c".*"key":"b".*"key":"a"/);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'move', '--key', 'zz'])), /^현황판에 'zz' 정할 것이 없습니다\.$/);
+  assert.match(
+    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'move', '--key', 'a', '--to', '0'])),
+    /^--to는 1 이상의 정수입니다\(1이 맨 위\)\.$/,
+  );
+});
+
+test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.10.2) is drawn over, a newer one kept; board.js always', () => {
+  const dir = project();
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfb']));
+  const page = path.join(dir, '.head/tf/tfb/board.html'),
+    data = path.join(dir, '.head/tf/tfb/board.js');
+  const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
+  const plugin = JSON.parse(fs.readFileSync(path.resolve('plugin.json'), 'utf8')).version;
+  assert.equal(T.boardVersion(asset), '0.10.3');
+  assert.equal(T.newerBoard(T.boardVersion(asset), plugin), false, 'the page is not newer than the plugin');
+  assert.equal(fs.readFileSync(page, 'utf8'), asset);
+  // An older core (no mark) drew its page: the next drawing puts this one back.
+  fs.writeFileSync(page, '<!doctype html><title>옛 현황판</title>');
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'goal', '--text', '하나']));
+  assert.equal(fs.readFileSync(page, 'utf8'), asset);
+  // A newer core's page stays; the data is written all the same.
+  const newer = asset.replace('content="0.10.3"', 'content="0.10.10"');
+  fs.writeFileSync(page, newer);
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'goal', '--text', '둘']));
+  assert.equal(fs.readFileSync(page, 'utf8'), newer);
+  assert.match(fs.readFileSync(data, 'utf8'), /"goal":"둘"/);
+  assert.deepEqual(
+    [T.newerBoard('0.10.10', '0.10.3'), T.newerBoard('0.10.3', '0.10.3'), T.newerBoard(null, '0.10.3'), T.newerBoard('0.11', '0.10.9')],
+    [true, false, false, true],
+  );
+});

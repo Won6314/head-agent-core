@@ -15,6 +15,7 @@ import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
 import { hookText } from '../../core/tf.mjs';
+import { readStart } from '../../core/start.mjs';
 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
 // for a task running inside it (fork, subagent) its agent id (writes are refused there).
@@ -37,7 +38,8 @@ import { hookText } from '../../core/tf.mjs';
 //     it is now: such a conversation (its records carry no core from this hook) gets it once.
 //   tf      — on start, /clear, compact and resume: a managed TF's manager gets its instructions and
 //     the status, a member its short notice (core/tf.mjs hookText). A conversation that replaced
-//     one in the TF (continued, /clear) takes over its place; a spawned one fills its slot.
+//     one in the TF (continued, /clear) takes over its place; a spawned one fills its slot
+//     (HEAD_CONTEXT_TF_SLOT, or the tf_slot of its start file).
 // Every tool of this server but setup (a project's, not a conversation's).
 const TOOL = /^mcp__plugin_head-context_session__(?!setup$)/;
 // Whether a conversation's records already carry the core this hook gives (its first part's line).
@@ -178,11 +180,20 @@ try {
         ancestry(project, input)
           .filter((l) => l.kind === 'continued' || l.kind === 'clear')
           .map((l) => l.conversation_id);
+      // A spawned member's place: its variable, or the start file its starter wrote (only this part reads
+      // a Claude start file, once, at the first start).
+      let slot = process.env.HEAD_CONTEXT_TF_SLOT;
+      if (!slot && source === 'startup')
+        try {
+          slot = readStart(project, input.session_id, 'claude', { consume: true })?.tf_slot;
+        } catch (error) {
+          console.error(`head-context: ${error.message}`);
+        }
       const text = hookText(project, {
         host: 'claude',
         id: input.session_id,
         previous,
-        slot: process.env.HEAD_CONTEXT_TF_SLOT,
+        slot,
         pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
         budget: HOOK_BUDGET,
       });
