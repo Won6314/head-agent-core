@@ -9,7 +9,7 @@ import { sessions } from '../core/sessions.mjs';
 import { takeFrom } from '../core/inbox.mjs';
 import { hold } from '../core/lock.mjs';
 import * as T from '../core/tf.mjs';
-import { runTurns, queueFor, turnHeld } from '../core/app-turn.mjs';
+import { runTurns, runNew, queueFor, turnHeld } from '../core/app-turn.mjs';
 import { claudePeer } from '../hosts/claude/peer.mjs';
 import { deliverToCodex } from '../hosts/codex/deliver.mjs';
 import { writePresence as codexPresence, drain } from '../hosts/codex/threads.mjs';
@@ -43,11 +43,17 @@ if (plan.waitFor) while (!fs.existsSync(plan.waitFor)) sleep(50);
 entry.end = Date.now();
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\\n');
 const at = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
-const result = plan.result || 'ok';
+// newResult: what a first turn (--session-id) answers; verbose: Claude's json answer as the message list
+// a folder with verbose on gets (one line, its result element last).
+const result = (at('--session-id') && plan.newResult) || plan.result || 'ok';
 if (result === 'silent') process.exit(3);
 if (app === 'claude') {
-  console.log(JSON.stringify({ type: 'result', is_error: result === 'fail', result: result === 'fail' ? '시험 오류' : 'done',
-    session_id: at('--resume') || at('--session-id'), permission_denials: result === 'denied' ? [{ tool_name: 'Bash' }] : [] }));
+  const id = at('--resume') || at('--session-id');
+  if (result === 'nosession') { console.log('앞 줄'); console.log(JSON.stringify({ type: 'result', is_error: false, result: 'done' })); console.error('경고 한 줄'); process.exit(0); }
+  const answer = { type: 'result', is_error: result === 'fail', result: result === 'fail' ? '시험 오류' : 'done',
+    session_id: id, permission_denials: result === 'denied' ? [{ tool_name: 'Bash' }] : [] };
+  console.log(JSON.stringify(plan.verbose ? [{ type: 'system', subtype: 'init', session_id: id }, { type: 'assistant', message: { content: [] }, session_id: id },
+    { type: 'user', message: { content: [] }, session_id: id }, answer] : answer));
   process.exit(result === 'fail' ? 1 : 0);
 }
 if (app === 'codex') {
@@ -674,4 +680,68 @@ if (mode === 'fail') { console.error('앞 줄'); console.error('모바일챗 띄
   );
   assert.deepEqual(members(), before);
   assert.deepEqual(requests(), []);
+});
+
+test('verbose json (the message list, a folder with verbose on): a spawn is filled and its first turn ok, no false failure; resumed turns read ok, failed and denied from it', async () => {
+  const dir = project();
+  sessions(dir, { host: 'claude' }).load({ name: 's1', conversation_id: 'vm' });
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tfv', host: 'codex', id: 'vmgr' }));
+  sessions(dir, { host: 'codex' }).load({ name: 's1', conversation_id: 'vmgr' });
+  codexWindow(dir, 'vmgr');
+  // runNew: a Claude member whose first turn answers with the list.
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tfv2', host: 'claude', id: 'vm' }));
+  plan({ verbose: true });
+  actions.spawn({ host: 'claude', id: 'vm', project: dir }, { role: '목록', session: 's1', prompt: '해 줘' });
+  const [first] = await until(() => log().length && log(), 'first turn');
+  const id = first.argv[2];
+  await until(() => lockGone(dir, 'claude', id), 'released');
+  const member = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tfv2/tf.json'), 'utf8')).members[0];
+  assert.deepEqual([member.id, 'slot' in member, 'removed_at' in member], [id, false, false]);
+  assert.deepEqual(results(dir, 'claude', id).map((r) => r.result), ['ok']);
+  // runTurns: the list's result element decides ok / failed / denied.
+  for (const [result, want] of [['ok', 'ok'], ['fail', 'failed'], ['denied', 'denied']]) {
+    plan({ verbose: true, result });
+    await queueFor('claude')(dir, id, { from: 'codex:vmgr', text: `말 ${result}` });
+    await runTurns(dir, 'claude', id);
+    assert.equal(results(dir, 'claude', id).at(-1).result, want);
+    assert.equal(log()[0].argv[1], '--resume');
+  }
+  assert.equal(results(dir, 'claude', id).at(-2).error, '시험 오류');
+  assert.equal(results(dir, 'claude', id).at(-1).error, '권한 거절: Bash');
+});
+
+test('a first turn that gives no id: the notice, the place and a state/turn line name the cause (exit code, output ends); messages sent meanwhile take the receive branch at once', async () => {
+  const dir = project();
+  sessions(dir, { host: 'codex' }).load({ name: 's1', conversation_id: 'nmgr' });
+  codexWindow(dir, 'nmgr');
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tfn', host: 'codex', id: 'nmgr' }));
+  // A Claude member placed by hand (the manager here is Codex, so the reservation is written directly).
+  const slot = 'slot-n', id = '11111111-2222-4333-8444-555555555555';
+  T.withTf(dir, (ctx) => T.reserve(ctx, ctx.get('tfn'), { role: '없음', host: 'claude', id, slot, session: 's1' }));
+  T.writeRequest(dir, slot, { tf: 'tfn', role: '없음', host: 'claude', id, session: 's1', prompt: '첫 지시', permission: 'full' });
+  // The first turn waits until a message for the member has been queued, then answers without a session id.
+  const go = path.join(fresh('go'), 'go');
+  plan({ newResult: 'nosession', waitFor: go });
+  const running = runNew(dir, slot);
+  await until(() => fs.existsSync(LOG) || turnHeld(dir, 'claude', id), 'first turn running');
+  await queueFor('claude')(dir, id, { from: 'codex:nmgr', text: '첫 턴 동안 보낸 말' });
+  fs.writeFileSync(go, '1');
+  await running;
+  const calls = log();
+  assert.equal(calls.length, 2, JSON.stringify(calls.map((c) => c.argv.slice(0, 3))));
+  assert.deepEqual(calls[1].argv.slice(0, 3), ['-p', '--resume', id], 'the waiting message went on at once');
+  assert.match(calls[1].argv.at(-1), /첫 턴 동안 보낸 말/);
+  const want = /^띄우기 실패: 결과에서 대화 ID를 읽지 못했습니다 \(종료 코드 0 · stdout 끝: 앞 줄 ⏎ \{"type":"result","is_error":false,"result":"done"\} · stderr 끝: 경고 한 줄\)$/;
+  const place = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tfn/tf.json'), 'utf8')).members[0];
+  assert.match(place.removed_reason, want);
+  const told = drain(dir, 'nmgr');
+  assert.equal(told.length, 1);
+  assert.match(told[0].text, /^`claude:11111111` 대화에 메시지를 넣지 못했습니다: 띄우기 실패: 결과에서 대화 ID를 읽지 못했습니다 \(종료 코드 0 · /);
+  assert.doesNotMatch(told[0].text, /null/);
+  const lines = results(dir, 'claude', id);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0].error, want);
+  assert.deepEqual([lines[0].result, lines[0].code, lines[0].stderr_tail, lines[0].slot, lines[0].notified], ['failed', 0, ['경고 한 줄'], slot, true]);
+  assert.equal(lines[1].result, 'ok');
+  assert.ok(lockGone(dir, 'claude', id));
 });

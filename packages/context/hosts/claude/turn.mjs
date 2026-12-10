@@ -63,7 +63,9 @@ export const resumeArgs = ({ id, message, mode, tfProject, pluginRoot }) => [
   '--',
   message,
 ];
-// The JSON answer of `claude -p --output-format json`.
+// The JSON answer of `claude -p --output-format json`. With `verbose` on in the settings of the folder it runs
+// in, Claude Code prints the whole message list (an array) instead of the result object; the answer is then
+// the list's last `type: "result"` element.
 export function parse(stdout, stderr, code) {
   let answer = null;
   for (const l of String(stdout || '')
@@ -76,6 +78,7 @@ export function parse(stdout, stderr, code) {
     } catch {
       /* not the answer line */
     }
+  if (Array.isArray(answer)) answer = answer.findLast((e) => e && typeof e === 'object' && e.type === 'result') || null;
   const error = (stderr || '').trim().split('\n').filter(Boolean).pop() || `종료 코드 ${code}`;
   if (!answer || typeof answer !== 'object') return { id: null, ok: false, error };
   if (code !== 0 || answer.is_error)

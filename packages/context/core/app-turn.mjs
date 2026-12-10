@@ -230,8 +230,8 @@ const drawBoard = (project, name) => {
 };
 
 // The turn's line in state/turn/<host>-<id>.jsonl, kept to the last 500.
-function appendResult(project, host, id, row) {
-  const file = turnBase(project, host, id) + '.jsonl';
+const appendResult = (project, host, id, row) => appendLine(turnBase(project, host, id) + '.jsonl', row);
+function appendLine(file, row) {
   let lines = [];
   try {
     lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
@@ -418,6 +418,28 @@ export async function runTurns(project, host, id, { held = null } = {}) {
     detach([project, host, id], project);
 }
 
+// Why a first turn gave no conversation, from what its command left: the parse's reason (or that no id was
+// read), the exit code and the last lines of stdout and stderr (each line cut to its last 300 characters).
+const TAIL_LINES = 3,
+  TAIL_CHARS = 300;
+const tailOf = (text) =>
+  String(text || '')
+    .trim()
+    .split('\n')
+    .filter((l) => l.trim())
+    .slice(-TAIL_LINES)
+    .map((l) => (l.length > TAIL_CHARS ? `…${l.slice(-TAIL_CHARS)}` : l));
+function noIdCause(r, done) {
+  const what = r.error || '결과에서 대화 ID를 읽지 못했습니다';
+  if (!done) return { reason: what };
+  const out = tailOf(done.stdout),
+    err = tailOf(done.stderr);
+  const parts = [`종료 코드 ${done.code}`];
+  if (out.length) parts.push(`stdout 끝: ${out.join(' ⏎ ')}`);
+  if (err.length) parts.push(`stderr 끝: ${err.join(' ⏎ ')}`);
+  return { reason: `${what} (${parts.join(' · ')})`, code: done.code, stdout_tail: out, stderr_tail: err };
+}
+
 // B-②-4: the first turn of a conversation a TF spawned. Its request (state/turn/new-<slot>.json)
 // is read and removed; the conversation starts in its work session with its TF place (slot).
 export async function runNew(project, slot) {
@@ -440,10 +462,10 @@ export async function runNew(project, slot) {
     });
     const bin = binOf(project, host);
     const since = nowIso();
-    let r;
+    let r, done;
     if (!bin) r = { id: null, ok: false, error: `${host} 실행 파일을 찾지 못했습니다` };
     else {
-      const done = await runChild(
+      done = await runChild(
         bin,
         ADAPTERS[host].newArgs({ id: request.id, prompt, permission, pluginRoot: PLUGIN_ROOT }),
         { cwd: project, env },
@@ -452,6 +474,7 @@ export async function runNew(project, slot) {
       r = ADAPTERS[host].parse(done.stdout, done.stderr, done.code);
     }
     id = r.id && /^[A-Za-z0-9_-]+$/.test(r.id) ? r.id : null;
+    const cause = id ? null : noIdCause(r, done);
     let manager = null;
     withTf(project, (ctx) => {
       const tf = ctx.get(name);
@@ -462,7 +485,7 @@ export async function runNew(project, slot) {
         const member = current(tf).find((m) => m.slot === slot);
         if (member) {
           member.removed_at = nowIso();
-          member.removed_reason = `띄우기 실패: ${r.error}`;
+          member.removed_reason = `띄우기 실패: ${cause.reason}`;
           ctx.save(tf);
         } else ctx.render(tf);
       }
@@ -475,15 +498,29 @@ export async function runNew(project, slot) {
         ...(r.error ? { error: r.error } : {}),
         notified: false,
       });
-    else if (manager?.id) {
-      const body = `\`${host}:${String(request.id || slot).slice(0, 8)}\` 대화에 메시지를 넣지 못했습니다: 띄우기 실패: ${r.error}.\n전하지 못한 말:\n${prompt}`;
-      try {
-        await sendTo(project, `${manager.host}:${manager.id}`, body);
-      } catch (error) {
-        console.error(`head-context: 띄우기 실패를 관리자에게 알리지 못했습니다: ${error.message}`);
+    else {
+      let notified = false;
+      if (manager?.id) {
+        const body = `\`${host}:${String(request.id || slot).slice(0, 8)}\` 대화에 메시지를 넣지 못했습니다: 띄우기 실패: ${cause.reason}.\n전하지 못한 말:\n${prompt}`;
+        try {
+          await sendTo(project, `${manager.host}:${manager.id}`, body);
+          notified = true;
+        } catch (error) {
+          console.error(`head-context: 띄우기 실패를 관리자에게 알리지 못했습니다: ${error.message}`);
+        }
       }
+      // The same, one line where its turns' lines go (Claude: the conversation's; otherwise the spawn's).
+      const { reason, ...detail } = cause;
+      appendLine(`${lockBase}.jsonl`, { since, ended: nowIso(), result: 'failed', error: `띄우기 실패: ${reason}`, ...detail, slot, notified });
+      // Messages sent to the conversation it was to be meanwhile (a Claude member's id is known from the
+      // start) wait in its inbox: they go the receive branch's way now — handed to whoever holds it, else
+      // a resumed turn, whose failure tells their senders — not left until the next message comes.
+      if (host === 'claude' && request.id && waiting(project, host, request.id)) {
+        released = true;
+        await runTurns(project, host, request.id, { held: h });
+      }
+      return;
     }
-    if (!id) return;
     if (host === 'claude') {
       released = true;
       await runTurns(project, host, id, { held: h });
