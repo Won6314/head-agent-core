@@ -135,14 +135,16 @@ test('T3 the calling conversation: the nearest app among the ancestors and its s
         12: { argv: ['/usr/bin/claude'], ppid: 1 },
       }),
     });
-  assert.deepEqual(at(['/opt/x/agy', 'acp']), { host: 'antigravity', id: 'a1', project: dir });
-  assert.deepEqual(at(['/usr/local/bin/codex', 'app-server']), { host: 'codex', id: 'x1', project: dir });
-  assert.deepEqual(at(['node', '/lib/node_modules/@openai/codex/bin/codex.js']), {
+  const pick = ({ host, id, project }) => ({ host, id, project });
+  assert.deepEqual(pick(at(['/opt/x/agy', 'acp'])), { host: 'antigravity', id: 'a1', project: dir });
+  assert.deepEqual(pick(at(['/usr/local/bin/codex', 'app-server'])), { host: 'codex', id: 'x1', project: dir });
+  assert.deepEqual(pick(at(['node', '/lib/node_modules/@openai/codex/bin/codex.js'])), {
     host: 'codex',
     id: 'x1',
     project: dir,
   });
-  assert.deepEqual(at(['bash']), { host: 'claude', id: 'c1', project: dir });
+  assert.deepEqual(pick(at(['bash'])), { host: 'claude', id: 'c1', project: dir });
+  assert.match(at(['bash']).found, /^프로젝트 .*: 실행 폴더 .*\.head에서 위로 찾음, 앱 기록에 claude:c1 대화의 작업 폴더 없음$/);
   assert.equal(appOf(['/home-like/.local/share/claude/versions/2.1.340']), 'claude');
   assert.equal(appOf(['node', '/x/scripts/tf.mjs']), null);
   // No app up the tree, or the app's variable missing: not this conversation.
@@ -156,7 +158,7 @@ test('T3 the calling conversation: the nearest app among the ancestors and its s
   );
   assert.throws(
     () => caller({ env, cwd: root, pid: 10, read: tree({ 10: { argv: ['claude'], ppid: 1 } }) }),
-    /head-context 프로젝트 폴더에서 실행하세요/,
+    /head-context 프로젝트를 찾지 못했습니다: 앱 기록에 claude:c1 대화의 작업 폴더가 없고, 실행 폴더 .+에서 위로 \.head\/config\.json이 없습니다\. 그 대화의 작업 폴더에서 실행하세요\.$/,
   );
   // Run for real from each app's stand-in.
   connect(dir, 'codex', 'x1');
@@ -218,7 +220,7 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
   connect(dir, 'claude', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
   ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--text', '물음']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '물음', '--recommend', '예']));
   assert.match(ok(tf(dir, 'claude', 'm1', ['close', '--reason', '다 함'])), /닫았습니다/);
   const closed = read(dir, 'tf1');
   assert.equal(closed.status, 'closed');
@@ -258,7 +260,7 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
   const released = ok(tf(dir, 'claude', 'm1', ['remove', '--role', '작업', '--reason', '옮김']));
   assert.match(released, /관리 TF '하나'에서 풀렸습니다\. 이제 관리자에게 보고하지 않아도 됩니다\.\n\n주소: claude:x1/);
   const added = ok(tf(dir, 'claude', 'm2', ['add', '--role', '작업', '--conversation', 'claude:x1']));
-  assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\.\n- .*지금 관리자 주소: claude:m2 /);
+  assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- .*지금 관리자 주소: claude:m2 /);
   assert.match(added, /주소: claude:x1\n이 주소로 위 안내를 보내세요\./);
   assert.equal(read(dir, 'tf1').members[0].removed_reason, '옮김');
   assert.equal(read(dir, 'tf2').members[0].how, 'bound');
@@ -281,7 +283,7 @@ test('T7 a spawned place is filled by the first start hook (HEAD_CONTEXT_TF_SLOT
   assert.equal(first.stderr, '');
   assert.match(
     first.text,
-    /^# 관리 TF 구성원\n이 대화는 관리 TF '하나'의 구성원이고 맡은 일은 '작업'이다\.\n- 결과·막힘·질문은 관리자에게 보고한다\. 지금 관리자 주소: claude:m1 \(바뀌었을 수 있으면 `node [^`]+\/scripts\/tf\.mjs address 관리자`로 다시 받는다\)/,
+    /^# 관리 TF 구성원\n이 대화는 관리 TF '하나'의 구성원이고 맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 관리자는 s1\/메인의 대화다\. 지금 관리자 주소: claude:m1 \(바뀌었을 수 있으면 `node [^`]+\/scripts\/tf\.mjs address 관리자`로 다시 받는다\)\.\n- 결과·막힘·질문은 관리자에게 보고한다\. 주소는 대화 목록의 보낼 곳\(uds:…\)과 claude:<id> 꼴 둘 다 된다\. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다\(목록에 없으면 위 주소\)\./,
   );
   const filled = read(dir, 'tf1');
   assert.equal(filled.members[0].id, 'new-x');
@@ -419,16 +421,18 @@ test('T9 board: ask, answer, row ended twice — the asks empty, one decision an
       'ask',
       '--key',
       'q1',
-      '--text',
+      '--title',
       '어느 쪽?',
       '--recommend',
       'A',
+      '--text',
+      '긴 물음과 근거',
       '--waiting',
       '작업',
     ]),
   );
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--text', '어느 쪽으로?']));
-  assert.equal(read(dir, 'tf1').asks.length, 1);
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '어느 쪽으로?', '--recommend', 'A']));
+  assert.deepEqual(read(dir, 'tf1').asks.map(({ at, ...a }) => a), [{ key: 'q1', title: '어느 쪽으로?', recommend: 'A' }]);
   assert.match(fs.readFileSync(path.join(dir, '.head/tf/tf1/board.js'), 'utf8'), /어느 쪽으로\?/);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', 'A로']));
   assert.match(
@@ -457,7 +461,7 @@ test('T9 board: ask, answer, row ended twice — the asks empty, one decision an
     /^현황판에 'q9' 정할 것이 없습니다\.$/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'a b', '--text', 'x'])),
+    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'a b', '--title', 'x', '--recommend', 'y'])),
     /^key는 영문·숫자·한글·\._- 20자 이하입니다\.$/,
   );
   assert.match(
@@ -590,7 +594,10 @@ test('T12 the skill, the manager instructions and the board page carry no absolu
     "type: 'head-tf-open'",
     '현황판 파일을 읽지 못합니다 — 다시 열어 주세요',
     '지금 명령줄 턴이 돌고 있어 열면 기록이 겹칠 수 있습니다',
-    'ID 복사',
+    "type: 'head-tf-open', host: row.host, id: row.id",
+    "m.type !== 'head-tf-open-ack'",
+    'var ACK_WAIT = 500;',
+    '명령 복사',
   ])
     assert.ok(html.includes(needed), needed);
 });
@@ -634,7 +641,7 @@ test('status and address: a member reads the status; the manager reaches a membe
   connect(dir, 'codex', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나', '--goal', '목표']));
   ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'codex:b1']));
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'k', '--text', '물음', '--recommend', '예']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'k', '--title', '물음', '--recommend', '예']));
   // A result line of a command-line turn shows in the status.
   fs.mkdirSync(path.join(dir, '.head/state/turn'), { recursive: true });
   fs.writeFileSync(
@@ -650,4 +657,98 @@ test('status and address: a member reads the status; the manager reaches a membe
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '관리자'])).trim(), 'claude:m1');
   assert.match(refused(tf(dir, 'claude', 'm1', ['address', '없음'])), /^이 TF에 '없음' 구성원이 없습니다\.$/);
   assert.match(refused(tf(dir, 'claude', 'm1', ['nope'])), /^동작은 /);
+});
+
+test('0.10.1 board caps: short fields within their caps or refused with the cap; the long text in detail fields', () => {
+  const dir = project();
+  connect(dir, 'claude', 'b1');
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
+  const before = read(dir, 'tf1');
+  const ask = (...more) => tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', ...more]);
+  // No short title or recommendation (the 0.10.0 form): E28 names both fields and the detail fields.
+  assert.equal(
+    refused(ask('--text', '긴 물음', '--recommend', '승인')),
+    '정할 것에는 짧은 제목 --title(20자 이하)과 짧은 추천 --recommend(12자 이하)가 있어야 합니다. 물음·근거는 --text, 기다리는 일은 --waiting에 씁니다.',
+  );
+  assert.equal(
+    refused(ask('--title', '가'.repeat(21), '--recommend', '승인')),
+    '--title: 20자 이하로 짧게 쓰세요(지금 21자). 현황판은 한눈에 보는 곳이라 긴 글은 --text에 씁니다.',
+  );
+  assert.match(refused(ask('--title', '제목', '--recommend', '나'.repeat(13))), /^--recommend: 12자 이하로 짧게 쓰세요\(지금 13자\)/);
+  const row = (...more) => tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '작업', '--status', '진행', ...more]);
+  assert.equal(
+    refused(row('--next', '다'.repeat(31))),
+    '--next: 30자 이하로 짧게 쓰세요(지금 31자). 현황판은 한눈에 보는 곳이라 긴 글은 --detail에 씁니다.',
+  );
+  assert.deepEqual(read(dir, 'tf1'), before);
+  // At the cap, counted in characters (Hangul syllables, not bytes).
+  ok(ask('--title', '가'.repeat(20), '--recommend', '나'.repeat(12), '--text', '물음과 근거 '.repeat(20), '--waiting', '작업'));
+  ok(row('--next', '다'.repeat(30), '--detail', '긴 설명 '.repeat(20)));
+  assert.match(ok(row('--next', '다'.repeat(30))), /바뀐 것이 없습니다/);
+  ok(row('--detail', '바뀐 설명'));
+  const t = read(dir, 'tf1');
+  assert.deepEqual([t.members[0].next, t.members[0].detail], ['다'.repeat(30), '바뀐 설명']);
+  const data = JSON.parse(/^tfBoard\((.*)\);\n$/s.exec(fs.readFileSync(path.join(dir, '.head/tf/tf1/board.js'), 'utf8'))[1]);
+  assert.equal(data.folder, dir);
+  assert.equal(data.rows[0].detail, '바뀐 설명');
+  assert.equal(data.asks[0].title, '가'.repeat(20));
+  assert.equal('manager' in data || 'permission' in data, false);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- \[q1\] 가{20} \(추천: 나{12}\) — 물음과 근거.* \(기다리는 일: 작업\)\n.*- 작업 · 진행 · 다음: 다{30} · 상세: 바뀐 설명/s);
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', '승인']));
+  assert.deepEqual(read(dir, 'tf1').recent[0], { ...read(dir, 'tf1').recent[0], kind: '결정', text: `${'가'.repeat(20)} → 승인` });
+});
+
+test('0.10.1 the project is the folder the app recorded for the conversation, from wherever the script runs', () => {
+  // The workspace above has a project of its own (a home folder with .head/config.json): before
+  // 0.10.1 a script run from there found that one and refused with E24.
+  const outer = fresh('outer');
+  fs.mkdirSync(path.join(outer, '.head'), { recursive: true });
+  fs.writeFileSync(path.join(outer, '.head/config.json'), '{}');
+  const dir = path.join(outer, 'agents', 'head');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.join(dir, '.head'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, '.head/config.json'),
+    JSON.stringify({ first_run: { setup: 'never_ask', method: 'never_ask', survey: 'never_ask' } }),
+  );
+  sessions(dir, { host: 'claude' }).create({ name: 's1', context: '# s1\n\n시험', conversation_id: 'm1' });
+  connect(dir, 'codex', 'x1');
+  connect(dir, 'antigravity', 'a1');
+  const registry = fresh('registry'),
+    codexData = fresh('codex-data'),
+    agyData = fresh('agy-data');
+  fs.writeFileSync(path.join(registry, '424242.json'), JSON.stringify({ pid: 424242, sessionId: 'm1', cwd: dir }));
+  fs.mkdirSync(path.join(codexData, 'threads'));
+  fs.writeFileSync(path.join(codexData, 'threads', 'x1.json'), JSON.stringify({ thread_id: 'x1', cwd: dir }));
+  fs.mkdirSync(path.join(agyData, 'conversations'));
+  fs.writeFileSync(path.join(agyData, 'conversations', 'a1.json'), JSON.stringify({ cwd: dir }));
+  const env = { HEAD_CONTEXT_CLAUDE_SESSIONS: registry, HEAD_CONTEXT_CODEX_DATA: codexData, PLUGIN_DATA: agyData };
+  const from = (where, host, id, args) => {
+    const clean = { ...process.env };
+    for (const k of Object.values(ENV_ID)) delete clean[k];
+    const r = spawnSync(path.join(apps, host === 'antigravity' ? 'agy' : host), args, {
+      cwd: where,
+      env: { ...clean, [ENV_ID[host]]: id, ...env },
+      encoding: 'utf8',
+    });
+    return { status: r.status, out: r.stdout, err: r.stderr.trim() };
+  };
+  for (const [host, id] of [
+    ['claude', 'm1'],
+    ['codex', 'x1'],
+    ['antigravity', 'a1'],
+  ])
+    assert.match(ok(from(outer, host, id, ['promote', '--name', `p-${host}`])), new RegExp(`관리자: ${host}:${id}`));
+  assert.deepEqual(
+    T.allTfs(dir).map((t) => t.name),
+    ['p-antigravity', 'p-claude', 'p-codex'],
+  );
+  assert.equal(fs.existsSync(path.join(outer, '.head/tf')), false);
+  // With no record of the conversation, the folder above where it runs is the project, and the
+  // refusal says which project it found and how.
+  assert.equal(
+    refused(from(outer, 'claude', 'loose', ['promote', '--name', 'p2'])),
+    `이 대화는 작업 세션에 연결돼 있지 않습니다. 작업 세션을 먼저 불러오세요. (프로젝트 ${outer}: 실행 폴더 ${outer}에서 위로 찾음, 앱 기록에 claude:loose 대화의 작업 폴더 없음)`,
+  );
 });

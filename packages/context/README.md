@@ -302,7 +302,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 
 - **참여는 작업 세션에 연결된 대화만 한다.** /clear 따라가기가 연결된 대화에서만 되기 때문이다. 연결 안 된 대화의 `promote`·`join`, 연결 안 된 대상의 `add`는 등록하지 않고 "작업 세션을 먼저 불러오세요"를 낸다. `spawn`은 처음부터 작업 세션에 연결해 띄운다.
 - **스킬 `tf-manager`는 안내서다.** 관리자가 되려는 대화도 구성원이 되려는 대화도 읽는다. 읽는 것만으로는 아무것도 등록되지 않는다.
-- **관리 스크립트 `scripts/tf.mjs`**(스킬 폴더 기준 `../../scripts/tf.mjs`): 앱의 셸에서 프로젝트 폴더에서 `node <절대경로> <동작> [--키 값]`. 부른 대화는 조상 프로세스 중 가장 가까운 앱(claude·codex·agy)과 그 앱이 셸에 준 대화 ID(`CLAUDE_CODE_SESSION_ID`·`CODEX_THREAD_ID`·`ANTIGRAVITY_CONVERSATION_ID`)로, 프로젝트는 위로 처음 만나는 `.head/config.json`으로 안다. 출력은 글, 실패는 stderr 한 줄 + 종료 코드 1.
+- **관리 스크립트 `scripts/tf.mjs`**(스킬 폴더 기준 `../../scripts/tf.mjs`): 앱의 셸에서 `node <절대경로> <동작> [--키 값]`. 부른 대화는 조상 프로세스 중 가장 가까운 앱(claude·codex·agy)과 그 앱이 셸에 준 대화 ID(`CLAUDE_CODE_SESSION_ID`·`CODEX_THREAD_ID`·`ANTIGRAVITY_CONVERSATION_ID`)로 안다. 프로젝트는 그 앱이 이 대화에 기록한 작업 폴더(시작 훅·도구 서버가 쓰는 것: Claude는 `CLAUDE_PROJECT_DIR` 또는 세션 등록 파일의 `cwd`, Codex·Antigravity는 시작 훅의 등록 파일)이고, 기록이 없을 때만 실행 폴더에서 위로 처음 만나는 `.head/config.json`이다(0.10.1). 그래서 어느 폴더에서 실행해도 된다. 연결 안 됨 거절(E24)은 어느 프로젝트를 어떻게 찾았는지 덧붙인다. 출력은 글, 실패는 stderr 한 줄 + 종료 코드 1.
 
   | 동작 | 하는 일 |
   | --- | --- |
@@ -310,15 +310,25 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
   | `join --name N --role R` | 구성원이 되려는 대화가 스스로 들어간다(`how: joined`). 출력된 관리자 주소로 알린다. 관리자는 원치 않으면 `remove` |
   | `add --role R --conversation <보낼 곳>` · `remove --role R [--reason X]` | 관리자가 있는 대화를 묶고 푼다. 출력의 안내를 그 주소로 보낸다 |
   | `spawn --role R --session S --prompt P` | 관리자 앱의 새 대화를 구성원으로 띄운다(일반 대화: Claude는 `HEAD_CONTEXT_PERSON=1`). `HEAD_CONTEXT_SESSION=S`·`HEAD_CONTEXT_TF_SLOT=<TF>/<slot>`으로 첫 턴을 돌리고, 첫 시작 훅이 명단의 빈 자리를 자기 ID로 채운다. 첫 실행 질문이 남은 프로젝트에서는 거절한다 |
-  | `board --part goal\|ask\|answer\|row\|done …` | 현황판 한 줄(목표, 정할 것 올리기·내리기, 구성원 줄 상태·다음, 끝난 일) |
+  | `board --part goal\|ask\|answer\|row\|done …` | 현황판 한 줄(목표, 정할 것 올리기·내리기, 구성원 줄 상태·다음, 끝난 일). 정할 것은 짧은 제목 `--title`(20자 이하)과 짧은 추천 `--recommend`(12자 이하)가 반드시 있고 물음·근거 `--text`·기다리는 일 `--waiting`은 상세다. 구성원 줄의 `--next`는 30자 이하이고 긴 설명은 `--detail`. 상한은 글자 수로 세고, 넘으면 상한과 상세 칸을 알리며 거절한다(0.10.1) |
   | `status` · `address <R\|관리자>` · `close [--reason R]` | 현황, 보낼 주소(`<앱>:<ID>`), 닫기(구성원은 명단에서 풀리고 기록은 남음, 대화는 끄지 않음) |
 
 - 한 대화는 열린 관리 TF 하나에만 속한다. 닫힌 TF에 대한 관리 동작은 "닫혀 있습니다" 하나로 거절한다.
-- 기록: `.head/tf/<이름>/tf.json`(지우지 않는다. 풀린 구성원은 `removed_at`을 단 채 남는다), 현황판 `board.html`(`assets/tf-board.html` 사본)과 `board.js`(`tfBoard(<JSON>);`). 모든 쓰기는 `.head/tf/.all.lock` 안에서 `core/tf.mjs`만 한다. 현황판은 `board.js`를 2초마다 스크립트로 다시 읽어 `file://`로 열어도 보이고, "도는 중"(그 대화의 명령줄 턴 잠금 주인이 살아 있음)을 보인다. 감싼 화면 안이면 "들어가기"가 `parent.postMessage({type:'head-tf-open', host, id}, '*')`를 보낸다.
+- 기록: `.head/tf/<이름>/tf.json`(지우지 않는다. 풀린 구성원은 `removed_at`을 단 채 남는다), 현황판 `board.html`(`assets/tf-board.html` 사본)과 `board.js`(`tfBoard(<JSON>);`). 모든 쓰기는 `.head/tf/.all.lock` 안에서 `core/tf.mjs`만 한다. 현황판은 `board.js`를 2초마다 스크립트로 다시 읽어 `file://`로 열어도 보이고, "도는 중"(그 대화의 명령줄 턴 잠금 주인이 살아 있음)을 보인다.
+- 현황판 화면(0.10.1): 한눈에 보는 곳이다. 머리는 제목·목표 한 줄·상대 시각("8분 전 갱신")만 보인다. 정할 것은 한 줄에 번호·짧은 제목·추천 배지이고 눌러야 물음·근거·기다리는 일이 펼쳐진다. 구성원은 한 줄에 이름·상태 배지·짧은 다음이고, 앱·작업 세션·상세는 툴팁과 펼침에 있다. 최근 끝난 일은 접혀 있고 펼치면 최근 5개다. 데이터가 바뀔 때만 다시 그려 펼친 것을 그대로 둔다.
+- 들어가기(0.10.1): 구성원 줄 전체가 들어가기다. 감싼 화면(iframe) 안이면 부모에게 `postMessage({type:'head-tf-open', host, id}, '*')`를 보내고, 부모가 0.5초 안에 `{type:'head-tf-open-ack', id}`를 돌려주면 끝이다(부모가 그 대화를 연다). 답이 없거나 감싼 화면 밖이면 그 줄을 펼쳐 터미널에서 그 대화를 이어 쓰는 명령을 보이고 복사하게 한다: `cd "<프로젝트>" && claude --resume <ID>` / `codex resume <ID>` / `agy --conversation <ID>`(세 앱 실측. 다른 폴더에서 열면 Claude는 그 폴더에서 이어 쓰고, Codex는 폴더를 묻고, Antigravity는 그 폴더 신뢰를 묻는다).
 - 시작 훅 `tf` 칸(세 앱): 시작·/clear·압축·재개 때 관리자에게 관리자 지침과 현황을 직접 넣고(9,000자를 넘으면 현황을 줄이고 전체 보는 명령을 붙임), 구성원에게 구성원 안내(그때의 관리자 주소 포함)를 넣는다. 포크·하위 에이전트에는 넣지 않는다. /clear·이어짐으로 바뀐 대화는 명단의 자기 자리를 이어받는다(옛 ID는 `previous`).
 - 관리자·구성원 사이 보내기는 대화 간 메시지 그대로다. 받는 쪽이 끝난 터미널 대화면 받기 갈래가 한 턴 이어 돌린다.
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
+
+## 0.10.1에서 바뀐 것
+
+- 현황판을 한눈에 보는 꼴로 줄였다(위 「현황판 화면」). 정할 것에 짧은 제목 `title`(20자)·짧은 추천 `recommend`(12자)가 반드시 있고, 구성원 줄 `next`는 30자, 긴 글은 `text`·`waiting`·`detail`이다. 0.10.0 꼴의 정할 것(제목 없음)은 물음을 제목 자리에 보인다. `board.js`에서 관리자 ID·권한을 빼고 프로젝트 폴더(`folder`)를 넣었다.
+- 들어가기: 부모의 `head-tf-open-ack`를 기다리고, 없으면 이어 쓰기 명령을 보인다.
+- 관리 스크립트가 부른 대화의 프로젝트를 앱 기록의 작업 폴더로 찾는다(어느 폴더에서 실행해도 됨).
+- 구성원 안내에 "하던 일은 그대로 이어 간다", 관리자의 작업 세션/작업 브랜치, 두 주소 꼴(대화 목록의 보낼 곳·`claude:<ID>`)과 고르는 법을 넣었다. 관리자 지침·스킬에 짧게 쓰기, 두 주소 꼴, 끝남 줄이 최근에 저절로 남는 것, 권한 full·project의 뜻을 적었다.
+- Codex: Codex 판 0.10.1. 업데이트 뒤 훅을 한 번 다시 신뢰한다.
 
 ## 0.10.0에서 바뀐 것
 
