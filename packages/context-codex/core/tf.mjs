@@ -3,13 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { locations, atomicJSON, atomicText, readState, validName, noSymlink, line } from './storage.mjs';
 import { locked, heldBy } from './lock.mjs';
+import { sessions } from './sessions.mjs';
 
 // The managed TF (관리 TF): one manager conversation that runs member conversations, with a
 // board the user reads beside it. Its records live in the project, .head/tf/<name>/:
 //   tf.json   — {version, name, title, goal, status:'open'|'closed', permission:'full'|'project',
 //                manager:{host,id,since,previous}, members:[{role,host,id,previous,session,how,
-//                slot?,status,next,added_at,updated_at,removed_at?,removed_reason?}], asks, recent,
-//                created_at, updated_at, closed_at?}. Nothing is deleted: a closed TF stays closed,
+//                slot?,status,next,detail?,added_at,updated_at,removed_at?,removed_reason?}],
+//                asks:[{key,title,recommend,text?,waiting?,at}], recent, created_at, updated_at,
+//                closed_at?}. Nothing is deleted: a closed TF stays closed,
 //                a member who left keeps its line with removed_at.
 //   board.js  — tfBoard(<JSON>); the board page (board.html, a copy of assets/tf-board.html)
 //                loads it again every 2 seconds.
@@ -21,6 +23,9 @@ const BOARD_ASSET = path.join(PLUGIN, 'assets', 'tf-board.html');
 export const MANAGER = '관리자';
 export const STATUSES = ['진행', '막힘', '기다림', '끝남'];
 const RECENT = 10;
+// The board is read at a glance: these fields are short, with a cap in characters; the long text
+// goes to the detail fields (an ask's text and waiting, a row's detail), shown when opened.
+export const LIMITS = { title: 20, recommend: 12, next: 30 };
 const KEY = /^[A-Za-z0-9가-힣._-]{1,20}$/;
 const ID = /^[A-Za-z0-9_-]+$/;
 
@@ -72,10 +77,21 @@ export const E = {
   E21: (key) => fail('E21', `현황판에 '${key}' 정할 것이 없습니다.`),
   E22: () => fail('E22', 'key는 영문·숫자·한글·._- 20자 이하입니다.'),
   E23: () => fail('E23', 'status는 진행·막힘·기다림·끝남 중 하나입니다.'),
-  E24: () => fail('E24', '이 대화는 작업 세션에 연결돼 있지 않습니다. 작업 세션을 먼저 불러오세요.'),
+  E24: (where) =>
+    fail('E24', `이 대화는 작업 세션에 연결돼 있지 않습니다. 작업 세션을 먼저 불러오세요.${where ? ` (${where})` : ''}`),
   E25: () =>
     fail('E25', '그 대화는 작업 세션에 연결돼 있지 않습니다. 그 대화가 작업 세션을 먼저 불러와야 묶을 수 있습니다.'),
   E26: (name) => fail('E26', `관리 TF '${name}'이 없습니다.`),
+  E27: (field, count, detail) =>
+    fail(
+      'E27',
+      `--${field}: ${LIMITS[field]}자 이하로 짧게 쓰세요(지금 ${count}자). 현황판은 한눈에 보는 곳이라 긴 글은 --${detail}에 씁니다.`,
+    ),
+  E28: () =>
+    fail(
+      'E28',
+      `정할 것에는 짧은 제목 --title(${LIMITS.title}자 이하)과 짧은 추천 --recommend(${LIMITS.recommend}자 이하)가 있어야 합니다. 물음·근거는 --text, 기다리는 일은 --waiting에 씁니다.`,
+    ),
 };
 export const W1 =
   '이 컴퓨터에서는 Codex 기본 샌드박스로 셸이 돌지 않습니다(codex sandbox 확인 실패). project 권한이면 구성원이 보고 스크립트를 못 돌립니다. full을 권합니다.';
@@ -148,6 +164,14 @@ export function checkRole(role) {
 }
 const taken = (tf, role) => current(tf).find((m) => m.role === role) || null;
 const oneLine = (value, label) => (value === undefined || value === null ? undefined : line(String(value), label));
+// A short board field: one line within its cap (E27), counted in characters as the page shows them.
+const short = (value, field, detail) => {
+  const text = line(String(value), field);
+  const count = [...text].length;
+  if (count > LIMITS[field]) E.E27(field, count, detail);
+  return text;
+};
+const given = (value) => value !== undefined && value !== null && String(value).trim() !== '';
 
 // withTf: everything that changes TF records, under one lock. fn gets {tfs, get(name), save(tf),
 // render(tf)}: save writes tf.json and draws its board, render only draws the board (a
@@ -333,10 +357,12 @@ export function boardLine(ctx, tf, part, o) {
   if (part === 'goal') tf.goal = line(String(o.text ?? ''), 'text');
   else if (part === 'ask') {
     const k = key();
+    if (!given(o.title) || !given(o.recommend)) E.E28();
     const ask = {
       key: k,
-      text: line(String(o.text ?? ''), 'text'),
-      ...(o.recommend !== undefined ? { recommend: oneLine(o.recommend, 'recommend') } : {}),
+      title: short(o.title, 'title', 'text'),
+      recommend: short(o.recommend, 'recommend', 'text'),
+      ...(o.text !== undefined ? { text: oneLine(o.text, 'text') } : {}),
       ...(o.waiting !== undefined ? { waiting: oneLine(o.waiting, 'waiting') } : {}),
       at: nowIso(),
     };
@@ -349,17 +375,19 @@ export function boardLine(ctx, tf, part, o) {
     const ask = (tf.asks || []).find((a) => a.key === k);
     if (!ask) E.E21(k);
     tf.asks = tf.asks.filter((a) => a.key !== k);
-    pushRecent(tf, '결정', `${ask.text} → ${text}`);
+    pushRecent(tf, '결정', `${ask.title || ask.text} → ${text}`);
   } else if (part === 'row') {
     const role = typeof o.role === 'string' ? o.role.trim() : o.role;
     const member = taken(tf, role);
     if (!member) E.E11(role);
     if (!STATUSES.includes(o.status)) E.E23();
-    const next = o.next === undefined ? member.next : line(String(o.next), 'next');
+    const next = o.next === undefined ? member.next : short(o.next, 'next', 'detail');
+    const detail = o.detail === undefined ? member.detail : line(String(o.detail), 'detail');
     const ended = o.status === '끝남' && member.status !== '끝남';
-    if (member.status === o.status && member.next === next) return 'same';
+    if (member.status === o.status && member.next === next && member.detail === detail) return 'same';
     member.status = o.status;
     member.next = next;
+    if (detail !== undefined) member.detail = detail;
     member.updated_at = nowIso();
     if (ended) pushRecent(tf, '끝남', next ? `${member.role}: ${next}` : member.role);
   } else if (part === 'done') pushRecent(tf, '끝남', line(String(o.text ?? ''), 'text'));
@@ -395,6 +423,7 @@ export function lastTurn(project, host, id) {
 const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 
 // ②-9 the board: board.html (the asset, written again when it differs) and board.js.
+// `folder`: where the conversations run (the project), for the command that goes on with one.
 export function boardData(project, tf) {
   return {
     name: tf.name,
@@ -402,14 +431,14 @@ export function boardData(project, tf) {
     goal: tf.goal || '',
     status: tf.status,
     closed_at: tf.closed_at || null,
-    permission: tf.permission,
-    manager: { host: tf.manager?.host, id: tf.manager?.id },
+    folder: project,
     asks: tf.asks || [],
     recent: tf.recent || [],
     rows: current(tf).map((m) => ({
       role: m.role,
       status: m.status,
       next: m.next || '',
+      detail: m.detail || '',
       host: m.host,
       id: m.id || null,
       session: m.session || null,
@@ -417,7 +446,6 @@ export function boardData(project, tf) {
       running: running(project, m),
       updated_at: m.updated_at || null,
     })),
-    left: (tf.members || []).filter((m) => m.removed_at).length,
     updated_at: tf.updated_at || nowIso(),
   };
 }
@@ -446,12 +474,12 @@ function statusLines(project, tf) {
   ];
   const asks = (tf.asks || []).map(
     (a) =>
-      `- [${a.key}] ${a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}`,
+      `- [${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}`,
   );
   const members = current(tf).map((m) => {
     const last = lastTurn(project, m.host, m.id);
     const bits = [
-      `- ${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}`,
+      `- ${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail ? ` · 상세: ${m.detail}` : ''}`,
       m.id ? `${m.host}:${m.id}` : `${m.host}: 띄우는 중`,
       ...(running(project, m) ? ['도는 중'] : []),
       ...(last ? [`마지막 턴: ${last.result}${last.ended ? ` ${last.ended}` : ''}`] : []),
@@ -497,12 +525,24 @@ export function managerText(project, tf, { budget = Infinity, pluginRoot = PLUGI
   const fixed = `${head}\n\n${body}\n\n`;
   return fixed + fittedStatus(project, tf, Math.max(0, budget - fixed.length), pluginRoot);
 }
-// What a member is told (the start hook, add, join): its TF, its role and the manager's address now.
-export function memberText(tf, member, { pluginRoot = PLUGIN } = {}) {
+// Where the manager works, as its connection says: '<work session>/<work branch>' (main: '<session>/메인').
+function managerPlace(project, tf) {
+  try {
+    const bound = tf.manager?.id ? sessions(project, { host: tf.manager.host }).connection(tf.manager.id) : null;
+    return bound?.session ? `${bound.session}/${bound.branch || '메인'}` : null;
+  } catch {
+    return null;
+  }
+}
+// What a member is told (the start hook, add, join): its TF and role, that its own work goes on,
+// the manager (where it works and its address now) and how to send.
+export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
+  const place = managerPlace(project, tf);
   return [
     '# 관리 TF 구성원',
-    `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다.`,
-    `- 결과·막힘·질문은 관리자에게 보고한다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')} address 관리자\`로 다시 받는다). 이 앱의 보내기 도구에 준다.`,
+    `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다. 하던 일은 그대로 이어 간다.`,
+    `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')} address 관리자\`로 다시 받는다).`,
+    '- 결과·막힘·질문은 관리자에게 보고한다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다(목록에 없으면 위 주소).',
     '- 사용자 결정이 필요하면 관리자를 거친다.',
   ].join('\n');
 }
@@ -533,7 +573,7 @@ export function hookText(project, { host, id, previous = [], slot, pluginRoot = 
   for (const tf of tfs) {
     const who = roleOf(tf, host, id);
     if (who?.role === 'manager') return managerText(project, tf, { budget, pluginRoot });
-    if (who?.role === 'member') return memberText(tf, who.member, { pluginRoot });
+    if (who?.role === 'member') return memberText(project, tf, who.member, { pluginRoot });
   }
   return '';
 }

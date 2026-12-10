@@ -5,8 +5,9 @@
 //   close [--reason R] · add --role R --conversation ADDR · remove --role R [--reason X]
 //   spawn --role R --session S --prompt P · board --part P … · status · address <R|관리자>
 // It finds the conversation itself (the nearest app among its ancestors and the conversation id
-// that app gives its shell) and the project (the nearest folder with .head/config.json). Output
-// is text on stdout; a refusal is one line on stderr and exit code 1.
+// that app gives its shell) and the project: the folder the app recorded for that conversation (the
+// one its start hook and tool server use), else the nearest folder with .head/config.json above
+// where it runs. Output is text on stdout; a refusal is one line on stderr and exit code 1.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -16,7 +17,10 @@ import { processOf } from '../core/platform.mjs';
 import { sessions } from '../core/sessions.mjs';
 import { guide } from '../core/project.mjs';
 import { line, validName } from '../core/storage.mjs';
-import { registry } from '../hosts/claude/process.mjs';
+import { registry, registryOf } from '../hosts/claude/process.mjs';
+import { registered as codexRegistered } from '../hosts/codex/register.mjs';
+import { registered as agyRegistered } from '../hosts/antigravity/register.mjs';
+import { appData } from '../hosts/antigravity/wake-key.mjs';
 import * as T from '../core/tf.mjs';
 import { binOf, startNew } from '../core/app-turn.mjs';
 
@@ -40,28 +44,66 @@ export function appOf(argv) {
   return null;
 }
 const NOT_FOUND = '이 대화를 알아내지 못했습니다(앱의 셸에서 실행하세요)';
-// ②-0: the calling conversation and its project.
-export function caller({ env = process.env, cwd = process.cwd(), pid = process.ppid, read = processOf } = {}) {
-  let host = null;
+// The folder an app recorded for one of its conversations, which its start hook and tool server
+// take as the project: Claude's CLAUDE_PROJECT_DIR or its sessions registry (the app process `pid`
+// first), the registration file the Codex and Antigravity start hooks write. null when none.
+export function recordedFolder(host, id, { env = process.env, pid } = {}) {
+  try {
+    if (host === 'claude') {
+      if (env.CLAUDE_PROJECT_DIR) return env.CLAUDE_PROJECT_DIR;
+      const own = pid ? registryOf(pid) : null;
+      return (own?.sessionId === id ? own : registry().find((r) => r.sessionId === id))?.cwd || null;
+    }
+    if (host === 'codex') return codexRegistered(id, { env })?.cwd || null;
+    if (host === 'antigravity')
+      return agyRegistered(id, env.PLUGIN_DATA || path.join(appData(), 'plugin_data', 'head-context'))?.cwd || null;
+  } catch {
+    /* a record that cannot be read is no record */
+  }
+  return null;
+}
+// ②-0: the calling conversation and its project. `found` says where the project came from, for a
+// refusal that depends on it (E24).
+export function caller({
+  env = process.env,
+  cwd = process.cwd(),
+  pid = process.ppid,
+  read = processOf,
+  recorded = recordedFolder,
+} = {}) {
+  let host = null,
+    app = null;
   for (let at = pid, i = 0; at > 1 && i < 8; i++) {
     const p = read(at);
     if (!p) break;
     host = appOf(p.argv);
-    if (host) break;
+    if (host) {
+      app = at;
+      break;
+    }
     at = p.ppid;
   }
   const id = host ? env[ENV_ID[host]] : null;
   if (!host || !id || !ID.test(id)) throw new T.TfError('E0', NOT_FOUND);
-  let project = null;
-  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, '.head', 'config.json'))) {
-      project = dir;
-      break;
-    }
+  const who = `${host}:${id.slice(0, 8)}`;
+  const folder = recorded(host, id, { env, pid: app });
+  if (folder && path.isAbsolute(folder) && fs.existsSync(path.join(folder, '.head')))
+    return { host, id, project: folder, found: `프로젝트 ${folder}: ${who} 대화의 작업 폴더` };
+  const from = path.resolve(cwd);
+  for (let dir = from; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.head', 'config.json')))
+      return {
+        host,
+        id,
+        project: dir,
+        found: `프로젝트 ${dir}: 실행 폴더 ${from}에서 위로 찾음, 앱 기록에 ${who} 대화의 작업 폴더 없음`,
+      };
     if (path.dirname(dir) === dir) break;
   }
-  if (!project) throw new T.TfError('E0', 'head-context 프로젝트 폴더에서 실행하세요');
-  return { host, id, project };
+  throw new T.TfError(
+    'E0',
+    `head-context 프로젝트를 찾지 못했습니다: 앱 기록에 ${who} 대화의 작업 폴더가 ${folder ? `있으나(${folder}) .head가 없고` : '없고'}, 실행 폴더 ${from}에서 위로 .head/config.json이 없습니다. 그 대화의 작업 폴더에서 실행하세요.`,
+  );
 }
 
 function parse(argv) {
@@ -127,7 +169,7 @@ export const deps = { startNew };
 export const actions = {
   promote(who, o) {
     const bound = connected(who.project, who.host, who.id);
-    if (!bound) T.E.E24();
+    if (!bound) T.E.E24(who.found);
     const name = validName(o.name);
     const title = optionalLine(o.title, 'title');
     const goal = optionalLine(o.goal, 'goal');
@@ -140,7 +182,7 @@ export const actions = {
   join(who, o) {
     const role = T.checkRole(o.role);
     const bound = connected(who.project, who.host, who.id);
-    if (!bound) T.E.E24();
+    if (!bound) T.E.E24(who.found);
     const name = validName(o.name);
     const { tf, member } = T.withTf(who.project, (ctx) => {
       const tf = ctx.get(name);
@@ -153,7 +195,7 @@ export const actions = {
       const member = T.addMember(ctx, tf, { role, host: who.host, id: who.id, session: bound.session, how: 'joined' });
       return { tf, member };
     });
-    return `${T.memberText(tf, member, { pluginRoot: PLUGIN_ROOT })}\n\n관리자 주소: ${addressOf(tf.manager)}\n이 주소로 관리자에게 '${member.role}'로 들어왔다고 알리세요.`;
+    return `${T.memberText(who.project, tf, member, { pluginRoot: PLUGIN_ROOT })}\n\n관리자 주소: ${addressOf(tf.manager)}\n이 주소로 관리자에게 '${member.role}'로 들어왔다고 알리세요.`;
   },
   close(who, o) {
     const reason = optionalLine(o.reason, 'reason');
@@ -180,7 +222,7 @@ export const actions = {
       const member = T.addMember(ctx, tf, { role, host: to.host, id: to.id, session: bound.session, how: 'bound' });
       return { tf, member };
     });
-    return `${T.memberText(tf, member, { pluginRoot: PLUGIN_ROOT })}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.`;
+    return `${T.memberText(who.project, tf, member, { pluginRoot: PLUGIN_ROOT })}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.`;
   },
   remove(who, o) {
     const reason = optionalLine(o.reason, 'reason');

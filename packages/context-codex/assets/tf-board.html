@@ -5,50 +5,64 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>관리 TF 현황판</title>
 <style>
-  :root { color-scheme: light dark; --line: #8884; --dim: #888; --warn: #c60; --ok: #2a7; --stop: #c33; }
-  body { font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 12px; }
-  h1 { font-size: 17px; margin: 0 0 4px; }
-  h2 { font-size: 14px; margin: 14px 0 6px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
-  .dim { color: var(--dim); }
-  .closed { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--stop); color: #fff; font-size: 12px; }
-  .problem { display: none; margin: 8px 0; padding: 6px 8px; border: 1px solid var(--stop); border-radius: 6px; color: var(--stop); }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { padding: 6px 0; border-bottom: 1px dashed var(--line); }
-  .ask b { margin-right: 4px; }
-  .row-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .role { font-weight: 600; }
-  .status { padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); font-size: 12px; }
-  .s-진행 { color: var(--ok); } .s-막힘 { color: var(--stop); } .s-기다림 { color: var(--warn); } .s-끝남 { color: var(--dim); }
-  .running { color: var(--warn); font-size: 12px; }
-  button { font: inherit; font-size: 12px; padding: 1px 8px; cursor: pointer; }
-  .enter { margin-top: 4px; font-size: 12px; }
-  .enter code { user-select: all; }
-  .warn { color: var(--warn); }
+  :root { --fg: #1f2328; --mute: #6b7280; --line: #e5e7eb; --wait: #b45309; --wait-bg: #fef3c7; --run: #047857; --run-bg: #d1fae5; --stop: #b91c1c; --stop-bg: #fee2e2; --done: #6b7280; --done-bg: #f3f4f6; --ask: #1d4ed8; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", system-ui, sans-serif; color: var(--fg); background: #fff; }
+  main { max-width: 560px; padding: 18px 18px 40px; }
+  h1 { font-size: 19px; margin: 0; }
+  .sub { color: var(--mute); font-size: 13px; margin-top: 2px; }
+  .closed { margin-left: 8px; font-size: 12px; font-weight: 600; color: var(--done); background: var(--done-bg); border-radius: 10px; padding: 1px 8px; vertical-align: middle; }
+  .problem { display: none; margin: 10px 0 0; padding: 6px 8px; border: 1px solid var(--stop); border-radius: 6px; color: var(--stop); font-size: 13px; }
+  h2 { font-size: 13px; color: var(--mute); font-weight: 600; margin: 22px 0 6px; letter-spacing: .02em; }
+  .none { color: var(--mute); font-size: 13px; padding: 6px 0; }
+  details { border-bottom: 1px solid var(--line); }
+  summary { list-style: none; cursor: pointer; padding: 9px 0; display: flex; gap: 8px; align-items: center; }
+  summary::-webkit-details-marker { display: none; }
+  .n { color: var(--ask); font-weight: 700; width: 16px; flex: none; }
+  .t { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rec { font-size: 12px; color: var(--ask); border: 1px solid #bfdbfe; border-radius: 10px; padding: 1px 7px; white-space: nowrap; flex: none; }
+  .more { color: var(--mute); font-size: 13px; padding: 0 0 10px 24px; }
+  .row { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .row:hover { background: #fafafa; }
+  .row.opened { border-bottom: none; }
+  .name { width: 120px; flex: none; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { font-size: 12px; border-radius: 10px; padding: 1px 8px; flex: none; }
+  .wait { color: var(--wait); background: var(--wait-bg); } .run { color: var(--run); background: var(--run-bg); }
+  .stop { color: var(--stop); background: var(--stop-bg); } .done { color: var(--done); background: var(--done-bg); }
+  .next { flex: 1; color: var(--mute); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spin { color: var(--wait); font-size: 12px; flex: none; }
+  .go { color: var(--mute); flex: none; }
+  .open { color: var(--mute); font-size: 13px; padding: 0 0 10px 8px; border-bottom: 1px solid var(--line); }
+  .open div { margin: 2px 0; }
+  .warn { color: var(--wait); }
+  .cmd { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  .cmd code { flex: 1; font-size: 12px; background: #f6f8fa; border-radius: 4px; padding: 3px 6px; user-select: all; overflow-x: auto; white-space: nowrap; color: var(--fg); }
+  .cmd button { font: inherit; font-size: 12px; padding: 1px 8px; cursor: pointer; flex: none; }
+  .recent summary { font-size: 13px; color: var(--mute); }
+  .recent ul { margin: 0 0 10px; padding-left: 20px; }
+  .recent li { font-size: 13px; color: var(--mute); margin: 3px 0; }
 </style>
 </head>
 <body>
-<h1 id="title">관리 TF</h1>
-<div class="dim" id="meta"></div>
-<div class="problem" id="problem">현황판 파일을 읽지 못합니다 — 다시 열어 주세요</div>
-
-<h2>목표</h2>
-<div id="goal" class="dim"></div>
-
-<h2>정할 것</h2>
-<ul id="asks"></ul>
-
-<h2>구성원</h2>
-<ul id="rows"></ul>
-<div id="left" class="dim"></div>
-
-<h2>최근</h2>
-<ul id="recent"></ul>
-
+<main>
+  <h1 id="title">관리 TF</h1>
+  <div class="sub" id="sub"></div>
+  <div class="problem" id="problem">현황판 파일을 읽지 못합니다 — 다시 열어 주세요</div>
+  <h2 id="asks-head">정할 것</h2>
+  <div id="asks"></div>
+  <h2 id="rows-head">구성원</h2>
+  <div id="rows"></div>
+  <details class="recent" id="recent"><summary id="recent-head">최근 끝난 일</summary><ul id="recent-list"></ul></details>
+</main>
 <script>
   'use strict';
   // board.js next to this page calls tfBoard(<data>). It is loaded again every 2 seconds as a
   // script (a page opened from a file cannot fetch its neighbours, but it can load them as scripts).
+  // The page is drawn again only when the data changed, keeping what the person opened.
+  var RECENT_SHOWN = 5;
+  var ACK_WAIT = 500;
   var failures = 0;
+  var data = null, drawn = '';
+  var openAsks = {}, openRows = {}, waiting = {};
   var framed = (function () { try { return window.self !== window.top; } catch (e) { return true; } })();
   var el = function (id) { return document.getElementById(id); };
   var text = function (tag, value, cls) {
@@ -57,77 +71,155 @@
     e.textContent = value;
     return e;
   };
-  // How a person goes on with a conversation outside a wrapping page, per app.
-  var resume = {
+  var BADGE = { '진행': 'run', '막힘': 'stop', '기다림': 'wait', '끝남': 'done' };
+  // How a person goes on with a conversation in a terminal, per app, from the folder it runs in.
+  var RESUME = {
     claude: function (id) { return 'claude --resume ' + id; },
-    codex: function (id) { return 'codex resume --include-non-interactive ' + id; },
+    codex: function (id) { return 'codex resume ' + id; },
     antigravity: function (id) { return 'agy --conversation ' + id; }
   };
-  function enter(row) {
-    var box = document.createElement('div');
-    box.className = 'enter';
-    if (!row.id) { box.appendChild(text('span', '띄우는 중', 'dim')); return box; }
-    if (row.running && (row.host === 'claude' || row.host === 'antigravity'))
-      box.appendChild(text('div', '지금 명령줄 턴이 돌고 있어 열면 기록이 겹칠 수 있습니다', 'warn'));
-    if (framed) {
-      var go = text('button', '들어가기');
-      go.onclick = function () { parent.postMessage({ type: 'head-tf-open', host: row.host, id: row.id }, '*'); };
-      box.appendChild(go);
-    } else {
-      box.appendChild(text('span', '이어 가기: '));
-      box.appendChild(text('code', (resume[row.host] || function (id) { return row.host + ':' + id; })(row.id)));
-      var copy = text('button', 'ID 복사');
-      copy.style.marginLeft = '6px';
-      copy.onclick = function () {
-        if (navigator.clipboard) navigator.clipboard.writeText(row.id);
-        copy.textContent = '복사함';
-      };
-      box.appendChild(copy);
-    }
-    return box;
+  function command(row) {
+    var go = RESUME[row.host];
+    if (!go) return row.host + ':' + row.id;
+    return (data.folder ? 'cd "' + data.folder + '" && ' : '') + go(row.id);
   }
-  window.tfBoard = function (data) {
+  function ago(iso) {
+    var minutes = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+    if (!(minutes >= 1)) return '방금 갱신';
+    if (minutes < 60) return minutes + '분 전 갱신';
+    if (minutes < 1440) return Math.floor(minutes / 60) + '시간 전 갱신';
+    return Math.floor(minutes / 1440) + '일 전 갱신';
+  }
+  function copy(value, button) {
+    var done = function () { button.textContent = '복사함'; };
+    if (navigator.clipboard && window.isSecureContext)
+      navigator.clipboard.writeText(value).then(done, function () { fallback(value) && done(); });
+    else if (fallback(value)) done();
+  }
+  function fallback(value) {
+    var area = document.createElement('textarea');
+    area.value = value;
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    area.remove();
+    return ok;
+  }
+  // 들어가기: a wrapping page that answers head-tf-open with head-tf-open-ack opens the conversation
+  // itself; with no answer (about half a second) or no wrapping page, the row opens with the command.
+  function enter(row) {
+    var key = row.id || row.role;
+    if (openRows[key]) { delete openRows[key]; draw(true); return; }
+    if (!row.id || !framed) { openRows[key] = !!row.id; draw(true); return; }
+    clearTimeout(waiting[row.id]);
+    waiting[row.id] = setTimeout(function () {
+      delete waiting[row.id];
+      openRows[key] = true;
+      draw(true);
+    }, ACK_WAIT);
+    parent.postMessage({ type: 'head-tf-open', host: row.host, id: row.id }, '*');
+  }
+  window.addEventListener('message', function (event) {
+    var m = event.data;
+    if (event.source !== window.parent || !m || m.type !== 'head-tf-open-ack' || !waiting[m.id]) return;
+    clearTimeout(waiting[m.id]);
+    delete waiting[m.id];
+  });
+  function where(row) {
+    return [row.host, row.session].filter(Boolean).join(' · ');
+  }
+  function drawAsks() {
+    var box = el('asks');
+    box.textContent = '';
+    el('asks-head').textContent = '정할 것 ' + data.asks.length;
+    if (!data.asks.length) box.appendChild(text('div', '없음', 'none'));
+    data.asks.forEach(function (a, i) {
+      var d = document.createElement('details');
+      d.open = !!openAsks[a.key];
+      d.addEventListener('toggle', function () { if (d.open) openAsks[a.key] = true; else delete openAsks[a.key]; });
+      var s = document.createElement('summary');
+      s.appendChild(text('span', String(i + 1), 'n'));
+      // Asks written before short titles (0.10.0) have their question as the title.
+      s.appendChild(text('span', a.title || a.text, 't'));
+      if (a.title && a.recommend) s.appendChild(text('span', a.recommend, 'rec'));
+      d.appendChild(s);
+      var more = [];
+      if (a.title && a.text) more.push(a.text);
+      if (!a.title && a.recommend) more.push('추천: ' + a.recommend);
+      if (a.waiting) more.push('기다리는 일: ' + a.waiting);
+      d.appendChild(text('div', more.join(' · ') || '더 적힌 것 없음', 'more'));
+      box.appendChild(d);
+    });
+  }
+  function drawRows() {
+    var box = el('rows');
+    box.textContent = '';
+    el('rows-head').textContent = '구성원 ' + data.rows.length;
+    if (!data.rows.length) box.appendChild(text('div', '없음', 'none'));
+    data.rows.forEach(function (r) {
+      var key = r.id || r.role;
+      var line = document.createElement('div');
+      line.className = 'row' + (key in openRows ? ' opened' : '');
+      line.title = [where(r), r.detail].filter(Boolean).join('\n');
+      line.appendChild(text('span', r.role, 'name'));
+      line.appendChild(text('span', r.status, 'badge ' + (BADGE[r.status] || 'done')));
+      line.appendChild(text('span', r.pending ? '띄우는 중' : r.next, 'next'));
+      if (r.running) line.appendChild(text('span', '도는 중', 'spin'));
+      line.appendChild(text('span', '›', 'go'));
+      line.onclick = function () { enter(r); };
+      box.appendChild(line);
+      if (!(key in openRows)) return;
+      var open = document.createElement('div');
+      open.className = 'open';
+      if (where(r)) open.appendChild(text('div', where(r)));
+      if (r.detail) open.appendChild(text('div', r.detail));
+      if (r.pending) { open.appendChild(text('div', '띄우는 중 — 첫 턴이 끝나면 들어갈 수 있습니다')); box.appendChild(open); return; }
+      if (r.running && (r.host === 'claude' || r.host === 'antigravity'))
+        open.appendChild(text('div', '지금 명령줄 턴이 돌고 있어 열면 기록이 겹칠 수 있습니다', 'warn'));
+      if (openRows[key]) {
+        var cmd = document.createElement('div');
+        cmd.className = 'cmd';
+        var value = command(r);
+        cmd.appendChild(text('code', value));
+        var button = text('button', '명령 복사');
+        button.onclick = function (event) { event.stopPropagation(); copy(value, button); };
+        cmd.appendChild(button);
+        open.appendChild(text('div', '이어 가기: 터미널에서'));
+        open.appendChild(cmd);
+      }
+      box.appendChild(open);
+    });
+  }
+  function drawRecent() {
+    var list = el('recent-list');
+    list.textContent = '';
+    el('recent-head').textContent = '최근 끝난 일 ' + data.recent.length + ' ›';
+    el('recent').style.display = data.recent.length ? '' : 'none';
+    data.recent.slice(0, RECENT_SHOWN).forEach(function (r) {
+      list.appendChild(text('li', (r.kind === '결정' ? '결정: ' : '') + r.text));
+    });
+  }
+  // again: draw even when the data is the same (the person opened or closed a row).
+  function draw(again) {
+    if (!data) return;
+    el('sub').textContent = [data.goal, ago(data.updated_at)].filter(Boolean).join(' · ');
+    var json = JSON.stringify(data);
+    if (!again && json === drawn) return;
+    drawn = json;
+    var title = el('title');
+    title.textContent = data.title;
+    if (data.status === 'closed') title.appendChild(text('span', '닫힘', 'closed'));
+    document.title = data.title + ' — 현황판';
+    drawAsks();
+    drawRows();
+    drawRecent();
+  }
+  window.tfBoard = function (value) {
     failures = 0;
     el('problem').style.display = 'none';
-    var title = el('title');
-    title.textContent = data.title + ' (' + data.name + ')';
-    if (data.status === 'closed') title.appendChild(text('span', '닫힘', 'closed'));
-    el('meta').textContent = '관리자 ' + (data.manager && data.manager.id ? data.manager.host + ':' + data.manager.id : '없음') +
-      ' · 권한 ' + data.permission + ' · 고친 때 ' + data.updated_at;
-    el('goal').textContent = data.goal || '(없음)';
-    var asks = el('asks');
-    asks.textContent = '';
-    if (!data.asks.length) asks.appendChild(text('li', '없음', 'dim'));
-    data.asks.forEach(function (a) {
-      var li = document.createElement('li');
-      li.className = 'ask';
-      li.appendChild(text('b', '[' + a.key + ']'));
-      li.appendChild(text('span', a.text));
-      if (a.recommend) li.appendChild(text('div', '추천: ' + a.recommend, 'dim'));
-      if (a.waiting) li.appendChild(text('div', '기다리는 일: ' + a.waiting, 'dim'));
-      asks.appendChild(li);
-    });
-    var rows = el('rows');
-    rows.textContent = '';
-    if (!data.rows.length) rows.appendChild(text('li', '없음', 'dim'));
-    data.rows.forEach(function (r) {
-      var li = document.createElement('li');
-      var head = document.createElement('div');
-      head.className = 'row-head';
-      head.appendChild(text('span', r.role, 'role'));
-      head.appendChild(text('span', r.status, 'status s-' + r.status));
-      if (r.running) head.appendChild(text('span', '도는 중', 'running'));
-      head.appendChild(text('span', r.host + (r.session ? ' · ' + r.session : ''), 'dim'));
-      li.appendChild(head);
-      if (r.next) li.appendChild(text('div', '다음: ' + r.next));
-      li.appendChild(enter(r));
-      rows.appendChild(li);
-    });
-    el('left').textContent = data.left ? '풀린 구성원 ' + data.left : '';
-    var recent = el('recent');
-    recent.textContent = '';
-    if (!data.recent.length) recent.appendChild(text('li', '없음', 'dim'));
-    data.recent.forEach(function (r) { recent.appendChild(text('li', '[' + r.kind + '] ' + r.text)); });
+    data = value;
+    draw(false);
   };
   function load() {
     var s = document.createElement('script');
