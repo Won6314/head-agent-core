@@ -135,6 +135,13 @@ function methodSettings(file) {
   return '더했습니다. 다음 대화부터 켜집니다';
 }
 const readConfig = readSettings;
+// The project's own starter of a TF member for an app (.head/config.json tf_spawn.<host>): a program and its
+// arguments, which a spawn runs with its request file last instead of the app's command line (scripts/tf.mjs
+// spawn). null when the project names none, or not as a list of strings.
+export function tfSpawnCommand(project, host) {
+  const command = readConfig(files(project).config).tf_spawn?.[host];
+  return Array.isArray(command) && command.length && command.every((a) => typeof a === 'string' && a) ? command : null;
+}
 export function firstRun(project) {
   const s = readConfig(files(project).config).first_run || {};
   return Object.fromEntries(STEPS.map((k) => [k, VALUES.includes(s[k]) ? s[k] : null]));

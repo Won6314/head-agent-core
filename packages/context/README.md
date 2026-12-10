@@ -309,7 +309,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
   | `promote --name N [--title T] [--goal G] [--permission full\|project]` | 이 대화를 관리자로 등록한다(승격). 출력으로 관리자 지침(`instructions/TF_MANAGER.md`)과 현황, 현황판 경로가 들어온다. 같은 관리자가 다시 하면 그대로, 닫힌 TF면 다시 연다. 권한(기본 full)은 이 TF에서 명령줄로 도는 구성원 턴의 권한. Codex에서 project로 승격할 때 `codex sandbox -- true`가 실패하면 경고를 붙인다 |
   | `join --name N --role R` | 구성원이 되려는 대화가 스스로 들어간다(`how: joined`). 출력된 관리자 주소로 알린다. 관리자는 원치 않으면 `remove` |
   | `add --role R --conversation <보낼 곳>` · `remove --role R [--reason X]` | 관리자가 있는 대화를 묶고 푼다. 출력의 안내를 그 주소로 보낸다 |
-  | `spawn --role R --session S --prompt P` | 관리자 앱의 새 대화를 구성원으로 띄운다(일반 대화: Claude는 `HEAD_CONTEXT_PERSON=1`). `HEAD_CONTEXT_SESSION=S`·`HEAD_CONTEXT_TF_SLOT=<TF>/<slot>`으로 첫 턴을 돌리고, 첫 시작 훅이 명단의 빈 자리를 자기 ID로 채운다. 첫 실행 질문이 남은 프로젝트에서는 거절한다 |
+  | `spawn --role R --session S --prompt P` | 관리자 앱의 새 대화를 구성원으로 띄운다(일반 대화: Claude는 `HEAD_CONTEXT_PERSON=1`). `HEAD_CONTEXT_SESSION=S`·`HEAD_CONTEXT_TF_SLOT=<TF>/<slot>`으로 첫 턴을 돌리고, 첫 시작 훅이 명단의 빈 자리를 자기 ID로 채운다. 프로젝트가 그 앱의 띄우기 명령을 주면(`.head/config.json` `"tf_spawn": {"<앱>": ["<프로그램>", "<인자>"…]}`) 명령줄 대신 그 명령을 요청 파일을 마지막 인자로 붙여 부르고 끝나기를 기다린다(2분). 요청에는 `project`·`slot`·`env`(위 두 변수)가 더 실린다. 그 명령은 대화를 그 env로 띄워 첫 지시를 넣고 0으로 끝나거나, 못 띄우면 마지막 stderr 줄에 이유를 내고 0이 아닌 값으로 끝난다(그러면 명단을 되돌리고 그 이유로 거절). 앱마다 따로이고, 없는 앱은 명령줄 그대로. 첫 실행 질문이 남은 프로젝트에서는 거절한다 |
   | `board --part goal\|ask\|answer\|row\|done …` | 현황판 한 줄(목표, 정할 것 올리기·내리기, 구성원 줄 상태·다음, 끝난 일). 정할 것은 짧은 제목 `--title`(20자 이하)과 짧은 추천 `--recommend`(12자 이하)가 반드시 있고 물음·근거 `--text`·기다리는 일 `--waiting`은 상세다. 구성원 줄의 `--next`는 30자 이하이고 긴 설명은 `--detail`. 상한은 글자 수로 세고, 넘으면 상한과 상세 칸을 알리며 거절한다(0.10.1) |
   | `status` · `address <R\|관리자>` · `close [--reason R]` | 현황, 보낼 주소(`<앱>:<ID>`), 닫기(구성원은 명단에서 풀리고 기록은 남음, 대화는 끄지 않음) |
 

@@ -598,3 +598,80 @@ test('spawn: the first turn runs in the work session with the TF slot; the place
   assert.match(told[0].text, /대화에 메시지를 넣지 못했습니다: 띄우기 실패: .*\n전하지 못한 말:\n못 뜰 일$/);
   assert.equal(told[0].from, 'head-context');
 });
+
+test('spawn by the project\'s own starter (.head/config.json tf_spawn.<app>): it gets the request; with none for that app, the command line as before', async () => {
+  const dir = project();
+  sessions(dir, { host: 'claude' }).load({ name: 's1', conversation_id: 'cm' });
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf3', host: 'claude', id: 'cm' }));
+  const who = { host: 'claude', id: 'cm', project: dir };
+  const config = path.join(dir, '.head/config.json');
+  const base = JSON.parse(fs.readFileSync(config, 'utf8'));
+  const setting = (tfSpawn) => fs.writeFileSync(config, JSON.stringify({ ...base, ...(tfSpawn ? { tf_spawn: tfSpawn } : {}) }));
+  const members = () => JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf3/tf.json'), 'utf8')).members;
+  const requests = () => fs.readdirSync(path.join(dir, '.head/state/turn')).filter((f) => /^new-.*\.json$/.test(f));
+  // The starter a project names: it keeps what it was given (the request, its arguments, its environment).
+  const starter = path.join(fresh('starter'), 'start.cjs');
+  const kept = path.join(path.dirname(starter), 'kept.json');
+  fs.writeFileSync(
+    starter,
+    `const fs = require('fs'); const [mode, file] = process.argv.slice(2);
+fs.writeFileSync(${JSON.stringify(kept)}, JSON.stringify({ mode, file, request: JSON.parse(fs.readFileSync(file, 'utf8')), session: process.env.CLAUDE_CODE_SESSION_ID || null }));
+if (mode === 'fail') { console.error('앞 줄'); console.error('모바일챗 띄우기: 서버에 닿지 못했습니다'); process.exit(1); }`,
+  );
+  // No starter for this app (none at all, then only another app's): the command line, as before.
+  for (const tfSpawn of [null, { codex: [process.execPath, starter, 'ok'] }]) {
+    setting(tfSpawn);
+    plan();
+    const out = actions.spawn(who, { role: tfSpawn ? '명령줄2' : '명령줄', session: 's1', prompt: '해 줘' });
+    assert.match(out, /^띄우는 중: /);
+    const [first] = await until(() => log().length && log(), 'command line first turn');
+    assert.deepEqual(first.argv.slice(0, 2), ['-p', '--session-id']);
+    assert.match(first.slot, /^tf3\/[0-9a-f-]{36}$/);
+    await until(() => members().every((m) => !('slot' in m)), 'filled');
+    await until(() => lockGone(dir, 'claude', first.argv[2]), 'released');
+  }
+  assert.equal(fs.existsSync(kept), false);
+  // The project's starter for this app: run with the request last, the command line not at all.
+  setting({ claude: [process.execPath, starter, 'ok'] });
+  plan();
+  const out = actions.spawn(who, { role: '환경', session: 's1', prompt: '환경에서 해 줘' });
+  assert.equal(
+    out,
+    "띄웠습니다: '환경'(이 프로젝트의 띄우기 명령). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.",
+  );
+  const got = JSON.parse(fs.readFileSync(kept, 'utf8'));
+  const place = members().find((m) => m.role === '환경');
+  assert.deepEqual(got.request, {
+    tf: 'tf3',
+    role: '환경',
+    host: 'claude',
+    id: place.id,
+    session: 's1',
+    prompt: '환경에서 해 줘',
+    permission: 'full',
+    project: dir,
+    slot: place.slot,
+    env: { HEAD_CONTEXT_SESSION: 's1', HEAD_CONTEXT_TF_SLOT: `tf3/${place.slot}` },
+  });
+  assert.equal(got.file, path.join(dir, '.head/state/turn', `new-${place.slot}.json`));
+  assert.equal(got.session, null, 'the starter does not inherit who started it');
+  assert.deepEqual(requests(), [], 'the request is gone once the starter returned');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(log(), [], 'no command-line turn');
+  // Its place is filled by the started conversation's first start hook, as a command-line one's is.
+  // (the start hooks' tf part with the request's HEAD_CONTEXT_TF_SLOT; T7 runs a hook itself)
+  assert.match(T.hookText(dir, { host: 'claude', id: place.id, slot: got.request.env.HEAD_CONTEXT_TF_SLOT }), /^# 관리 TF 구성원\n/);
+  assert.deepEqual(
+    (({ id, slot }) => ({ id, slot }))(members().find((m) => m.role === '환경')),
+    { id: place.id, slot: undefined },
+  );
+  // A starter that fails: refused with its last line, the roster put back, no request left.
+  setting({ claude: [process.execPath, starter, 'fail'] });
+  const before = members();
+  assert.throws(
+    () => actions.spawn(who, { role: '실패', session: 's1', prompt: 'x' }),
+    (e) => e.code === 'E15' && e.message === '띄우지 못했습니다: 모바일챗 띄우기: 서버에 닿지 못했습니다. 명단은 되돌렸습니다.',
+  );
+  assert.deepEqual(members(), before);
+  assert.deepEqual(requests(), []);
+});

@@ -15,14 +15,14 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { processOf } from '../core/platform.mjs';
 import { sessions } from '../core/sessions.mjs';
-import { guide } from '../core/project.mjs';
+import { guide, tfSpawnCommand } from '../core/project.mjs';
 import { line, validName } from '../core/storage.mjs';
 import { registry, registryOf } from '../hosts/claude/process.mjs';
 import { registered as codexRegistered } from '../hosts/codex/register.mjs';
 import { registered as agyRegistered } from '../hosts/antigravity/register.mjs';
 import { appData } from '../hosts/antigravity/wake-key.mjs';
 import * as T from '../core/tf.mjs';
-import { binOf, startNew } from '../core/app-turn.mjs';
+import { binOf, startNew, startWith } from '../core/app-turn.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ID = /^[A-Za-z0-9_-]+$/;
@@ -164,7 +164,7 @@ function target(project, address) {
 }
 const addressOf = (who) => `${who.host}:${who.id}`;
 // What runs outside this process; a test replaces it.
-export const deps = { startNew };
+export const deps = { startNew, startWith };
 
 export const actions = {
   promote(who, o) {
@@ -243,6 +243,9 @@ export const actions = {
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 100000) T.E.E14();
     const slot = randomUUID(),
       id = who.host === 'claude' ? randomUUID() : null;
+    // The project may start members its own way (an environment holding the conversations, e.g. mobile chat):
+    // its starter gets the request with where and how the conversation starts. Without one: the app's command line.
+    const command = tfSpawnCommand(who.project, who.host);
     const tf = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
       T.reserve(ctx, tf, { role, host: who.host, id, slot, session });
@@ -254,10 +257,14 @@ export const actions = {
         session,
         prompt,
         permission: tf.permission,
+        ...(command ? { project: who.project, slot, env: T.memberEnv(tf.name, slot, session) } : {}),
       });
       return tf;
     });
-    const error = deps.startNew(who.project, slot);
+    const error = command
+      ? deps.startWith(who.project, command, T.requestFile(who.project, slot))
+      : deps.startNew(who.project, slot);
+    if (command) fs.rmSync(T.requestFile(who.project, slot), { force: true });
     if (error) {
       T.withTf(who.project, (ctx) => {
         const again = ctx.get(tf.name);
@@ -266,6 +273,8 @@ export const actions = {
       fs.rmSync(T.requestFile(who.project, slot), { force: true });
       T.E.E15(error.message);
     }
+    if (command)
+      return `띄웠습니다: '${role}'(이 프로젝트의 띄우기 명령). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.`;
     return `띄우는 중: '${role}'. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.`;
   },
   board(who, o) {

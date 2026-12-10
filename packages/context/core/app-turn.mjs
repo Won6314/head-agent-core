@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { locations, recordFile, atomicJSON, atomicText, noSymlink, readLoose } from './storage.mjs';
 import { hold, heldBy } from './lock.mjs';
 import { isWindows } from './platform.mjs';
 import { takeFrom, asMessage } from './inbox.mjs';
-import { allTfs, roleOf, withTf, fill, current, turnBase, requestFile, PLUGIN_ROOT } from './tf.mjs';
+import { allTfs, roleOf, withTf, fill, current, turnBase, requestFile, memberEnv, PLUGIN_ROOT } from './tf.mjs';
 import * as claudeTurn from '../hosts/claude/turn.mjs';
 import * as codexTurn from '../hosts/codex/turn.mjs';
 import * as agyTurn from '../hosts/antigravity/turn.mjs';
@@ -182,6 +182,23 @@ export const startNew = (project, slot, run = spawn) => {
   }
   return null;
 };
+
+// A TF member started by the project's own starter (project.mjs tfSpawnCommand): the command with the request
+// file last, waited for (up to two minutes). It starts the conversation with the request's env and prompt and
+// exits 0, or exits otherwise with its reason as its last line on stderr. null when it started; else the Error.
+export function startWith(project, command, file, run = spawnSync) {
+  const r = run(command[0], [...command.slice(1), file], {
+    cwd: project,
+    env: childEnv(),
+    encoding: 'utf8',
+    timeout: 120000,
+    windowsHide: true,
+  });
+  if (r.error) return r.error;
+  if (r.status === 0) return null;
+  const said = String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean).pop();
+  return new Error(said || (r.signal ? `띄우기 명령이 멈췄습니다(${r.signal})` : `띄우기 명령이 ${r.status}로 끝났습니다`));
+}
 
 // The receive branch (B-②-2): the message into the conversation's inbox and its turn runner
 // started. 'resumed'; null when the runner could not be started (the message is taken back and
@@ -418,8 +435,7 @@ export async function runNew(project, slot) {
   try {
     drawBoard(project, name);
     const env = childEnv({
-      HEAD_CONTEXT_SESSION: session,
-      HEAD_CONTEXT_TF_SLOT: `${name}/${slot}`,
+      ...memberEnv(name, slot, session),
       ...(host === 'claude' ? { HEAD_CONTEXT_PERSON: '1' } : {}),
     });
     const bin = binOf(project, host);
