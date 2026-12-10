@@ -1,4 +1,4 @@
-# head-context 0.10.2 — 작업 세션·작업 브랜치·저장
+# head-context 0.10.3 — 작업 세션·작업 브랜치·저장
 
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
@@ -282,6 +282,8 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
   | Codex | presence `mode`가 `shared`(엔진 소켓 없음) 또는 `embedded`(그 codex 프로세스 없음) | `codex exec resume --skip-git-repo-check --json [--dangerously-bypass-approvals-and-sandbox] <ID> <말>`(마지막 `turn_context`가 전체 허용일 때만 붙임, `-s`는 받지 않음) | `mode: app` |
   | Antigravity | presence `run`이 `terminal`·`print` + 쥔 agy 없음 | `agy -p <말> --conversation <ID> --output-format json [--dangerously-skip-permissions]`(관리 TF 참여자이고 TF 권한이 full일 때) | `run: acp`·`remote`·없음(0.10.0 전 presence) |
 
+  - 실행기는 리눅스에서 user systemd가 있으면(`systemd-run`이 있고 `--user --scope`가 되는지 프로세스마다 한 번 시험) `systemd-run --user --scope --collect`로 자기 scope에서 돈다. 그래서 보낸 대화가 쥔 프로세스 묶음(그 대화의 systemd 유닛)이 멈춰도 이어 돌리는 턴은 끊기지 않는다. 없으면 분리 실행만 한다(0.10.3).
+  - 편지함 파일 이름은 들어온 시각, 같은 밀리초 안 순번, 무작위 순이라 들어온 순서대로 넣는다(세 앱 같음, `core/inbox.mjs inboxName`, 0.10.3).
   - 한 대화에 명령줄 턴은 하나다(턴 잠금 `.head/state/turn/<앱>-<ID>.lock/`, 주인이 죽으면 정리). 우리 턴이 도는 Claude 대화로 온 메시지는 소켓 대신 편지함(`.head/state/inbox/claude-<ID>/`)에 넣고 `queued`로 답한다. 실행기는 편지함이 빌 때까지 한 턴씩 돌고, 놓은 뒤 들어온 말이 있으면 다시 뜬다.
   - Antigravity를 `agy -p --conversation`으로 이어 돌린 턴에는 SessionStart가 돌지 않아 시작 안내(관리 TF `tf` 칸 포함)를 다시 넣지 않는다. 그 대화가 이미 쥐고 있고, /clear·압축 때는 훅이 넣는다.
   - 턴마다 다른 프로세스가 그 대화를 쥐었는지 먼저 본다(Claude 등록 파일, Codex·Antigravity presence). 쥐었으면 남은 말은 이어 돌리지 않는 보내기로 넘기고 멈춘다. Codex가 `active writer`로 거절하면 같은 말을 엔진·편지함으로 넘기고 멈춘다.
@@ -309,18 +311,27 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
   | `promote --name N [--title T] [--goal G] [--permission full\|project]` | 이 대화를 관리자로 등록한다(승격). 출력으로 관리자 지침(`instructions/TF_MANAGER.md`)과 현황, 현황판 경로가 들어온다. 같은 관리자가 다시 하면 그대로, 닫힌 TF면 다시 연다. 권한(기본 full)은 이 TF에서 명령줄로 도는 구성원 턴의 권한. Codex에서 project로 승격할 때 `codex sandbox -- true`가 실패하면 경고를 붙인다 |
   | `join --name N --role R` | 구성원이 되려는 대화가 스스로 들어간다(`how: joined`). 출력된 관리자 주소로 알린다. 관리자는 원치 않으면 `remove` |
   | `add --role R --conversation <보낼 곳>` · `remove --role R [--reason X]` | 관리자가 있는 대화를 묶고 푼다. 출력의 안내를 그 주소로 보낸다 |
-  | `spawn --role R --session S --prompt P` | 관리자 앱의 새 대화를 구성원으로 띄운다(일반 대화: Claude는 `HEAD_CONTEXT_PERSON=1`). `HEAD_CONTEXT_SESSION=S`·`HEAD_CONTEXT_TF_SLOT=<TF>/<slot>`으로 첫 턴을 돌리고, 첫 시작 훅이 명단의 빈 자리를 자기 ID로 채운다. 프로젝트가 그 앱의 띄우기 명령을 주면(`.head/config.json` `"tf_spawn": {"<앱>": ["<프로그램>", "<인자>"…]}`) 명령줄 대신 그 명령을 요청 파일을 마지막 인자로 붙여 부르고 끝나기를 기다린다(2분). 요청에는 `project`·`slot`·`env`(위 두 변수)가 더 실린다. 그 명령은 대화를 그 env로 띄워 첫 지시를 넣고 0으로 끝나거나, 못 띄우면 마지막 stderr 줄에 이유를 내고 0이 아닌 값으로 끝난다(그러면 명단을 되돌리고 그 이유로 거절). 앱마다 따로이고, 없는 앱은 명령줄 그대로. 첫 실행 질문이 남은 프로젝트에서는 거절한다 |
-  | `board --part goal\|ask\|answer\|row\|done …` | 현황판 한 줄(목표, 정할 것 올리기·내리기, 구성원 줄 상태·다음, 끝난 일). 정할 것은 짧은 제목 `--title`(20자 이하)과 짧은 추천 `--recommend`(12자 이하)가 반드시 있고 물음·근거 `--text`·기다리는 일 `--waiting`은 상세다. 구성원 줄의 `--next`는 30자 이하이고 긴 설명은 `--detail`. 상한은 글자 수로 세고, 넘으면 상한과 상세 칸을 알리며 거절한다(0.10.1) |
+  | `spawn --role R --session S --prompt P` | 관리자 앱의 새 대화를 구성원으로 띄운다(일반 대화: Claude는 `HEAD_CONTEXT_PERSON=1`). `HEAD_CONTEXT_SESSION=S`·`HEAD_CONTEXT_TF_SLOT=<TF>/<slot>`으로 첫 턴을 돌리고, 첫 시작 훅이 명단의 빈 자리를 자기 ID로 채운다. 프로젝트가 그 앱의 띄우기 명령을 주면(`.head/config.json` `"tf_spawn": {"<앱>": ["<프로그램>", "<인자>"…]}`) 명령줄 대신 그 명령을 요청 파일을 마지막 인자로 붙여 부르고 끝나기를 기다린다(2분). 요청에는 `project`·`slot`·`env`(위 두 변수)와 `start`(`{session, tf_slot: "<TF>/<slot>"}`, 시작 파일에 그대로 쓸 내용, 0.10.3)가 더 실린다. 그 명령은 대화를 띄우고 첫 지시를 넣고 0으로 끝나거나(자리는 env로 주거나, 대화 ID를 안 뒤 첫 입력 전에 `start`를 시작 파일 `.head/state/start/<앱>-<ID>.json`으로 써서 준다. 대화별 env를 줄 수 없는 Codex·Antigravity 엔진은 시작 파일로), 못 띄우면 마지막 stderr 줄에 이유를 내고 0이 아닌 값으로 끝난다(그러면 명단을 되돌리고 그 이유로 거절). 앱마다 따로이고, 없는 앱은 명령줄 그대로. 첫 실행 질문이 남은 프로젝트에서는 거절한다 |
+  | `board --part goal\|ask\|move\|answer\|row\|done …` | 현황판 한 줄(목표, 정할 것 올리기·내리기·자리 옮기기(`move --key K [--to N]`, N은 1부터, 빼면 맨 위, 0.10.3), 구성원 줄 상태·다음, 끝난 일). 정할 것은 짧은 제목 `--title`(20자 이하)과 짧은 추천 `--recommend`(12자 이하)가 반드시 있고 물음·근거 `--text`·기다리는 일 `--waiting`은 상세다. 구성원 줄의 `--next`는 30자 이하이고 긴 설명은 `--detail`. 상한은 글자 수로 세고, 넘으면 상한과 상세 칸을 알리며 거절한다(0.10.1) |
   | `status` · `address <R\|관리자>` · `close [--reason R]` | 현황, 보낼 주소(`<앱>:<ID>`), 닫기(구성원은 명단에서 풀리고 기록은 남음, 대화는 끄지 않음) |
 
 - 한 대화는 열린 관리 TF 하나에만 속한다. 닫힌 TF에 대한 관리 동작은 "닫혀 있습니다" 하나로 거절한다.
-- 기록: `.head/tf/<이름>/tf.json`(지우지 않는다. 풀린 구성원은 `removed_at`을 단 채 남는다), 현황판 `board.html`(`assets/tf-board.html` 사본)과 `board.js`(`tfBoard(<JSON>);`). 모든 쓰기는 `.head/tf/.all.lock` 안에서 `core/tf.mjs`만 한다. 현황판은 `board.js`를 2초마다 스크립트로 다시 읽어 `file://`로 열어도 보이고, "도는 중"(그 대화의 명령줄 턴 잠금 주인이 살아 있음)을 보인다.
+- 기록: `.head/tf/<이름>/tf.json`(지우지 않는다. 풀린 구성원은 `removed_at`을 단 채 남는다), 현황판 `board.html`(`assets/tf-board.html` 사본)과 `board.js`(`tfBoard(<JSON>);`). `board.html`은 그 틀을 마지막으로 바꾼 판을 `<meta name="head-tf-board" content="<판>">`으로 지니고, 코어는 자기보다 높은 판의 틀은 덮지 않는다(표시 없는 틀은 가장 낮은 판, 0.10.3). 모든 쓰기는 `.head/tf/.all.lock` 안에서 `core/tf.mjs`만 한다. 현황판은 `board.js`를 2초마다 스크립트로 다시 읽어 `file://`로 열어도 보이고, "도는 중"(그 대화의 명령줄 턴 잠금 주인이 살아 있음)을 보인다.
 - 현황판 화면(0.10.1): 한눈에 보는 곳이다. 머리는 제목·목표 한 줄·상대 시각("8분 전 갱신")만 보인다. 정할 것은 한 줄에 번호·짧은 제목·추천 배지이고 눌러야 물음·근거·기다리는 일이 펼쳐진다. 구성원은 한 줄에 이름·상태 배지·짧은 다음이고, 앱·작업 세션·상세는 툴팁과 펼침에 있다. 최근 끝난 일은 접혀 있고 펼치면 최근 5개다. 데이터가 바뀔 때만 다시 그려 펼친 것을 그대로 둔다.
 - 들어가기(0.10.1): 구성원 줄 전체가 들어가기다. 감싼 화면(iframe) 안이면 부모에게 `postMessage({type:'head-tf-open', host, id}, '*')`를 보내고, 부모가 0.5초 안에 `{type:'head-tf-open-ack', id}`를 돌려주면 끝이다(부모가 그 대화를 연다). 답이 없거나 감싼 화면 밖이면 그 줄을 펼쳐 터미널에서 그 대화를 이어 쓰는 명령을 보이고 복사하게 한다: `cd "<프로젝트>" && claude --resume <ID>` / `codex resume <ID>` / `agy --conversation <ID>`(세 앱 실측. 다른 폴더에서 열면 Claude는 그 폴더에서 이어 쓰고, Codex는 폴더를 묻고, Antigravity는 그 폴더 신뢰를 묻는다).
 - 시작 훅 `tf` 칸(세 앱): 시작·/clear·압축·재개 때 관리자에게 관리자 지침과 현황을 직접 넣고(9,000자를 넘으면 현황을 줄이고 전체 보는 명령을 붙임), 구성원에게 구성원 안내(그때의 관리자 주소 포함)를 넣는다. 포크·하위 에이전트에는 넣지 않는다. /clear·이어짐으로 바뀐 대화는 명단의 자기 자리를 이어받는다(옛 ID는 `previous`).
 - 관리자·구성원 사이 보내기는 대화 간 메시지 그대로다. 받는 쪽이 끝난 터미널 대화면 받기 갈래가 한 턴 이어 돌린다.
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
+
+## 0.10.3에서 바뀐 것
+
+- 관리 TF 구성원 띄우기가 세 앱에서 같다. 띄우기 명령의 요청에 시작 파일 내용 `start`(`session`, `tf_slot`)가 실리고, 세 앱 시작 훅이 시작 파일의 `tf_slot`으로 자리를 채운다. 그래서 대화별 env를 줄 수 없는 Codex·Antigravity 엔진(모바일챗)에서도 구성원이 그 엔진의 대화로 뜬다(`tf_spawn.codex`·`tf_spawn.antigravity`).
+- 같은 순간에 편지함에 들어온 메시지의 순서가 바뀌던 것을 고쳤다(Claude·Antigravity 편지함 이름에 같은 밀리초 순번이 없었다).
+- 명령줄 이어 돌리기·띄우기 실행기가 user systemd가 있으면 자기 scope에서 돈다. 보낸 대화를 다시 띄워도 받는 대화의 턴이 끊기지 않는다.
+- 현황판 틀에 판 표시를 둔다. 낮은 판 코어가 더 높은 판의 틀을 덮지 않고, 표시 없는 옛 틀(0.10.0~0.10.2)은 다시 그릴 때 이 판 틀로 되살린다.
+- 정할 것 자리 옮기기(`board --part move --key K [--to N]`).
+- Codex: Codex 판 0.10.3. 업데이트 뒤 훅을 한 번 다시 신뢰한다.
 
 ## 0.10.2에서 바뀐 것
 
@@ -358,6 +369,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 모바일챗처럼 새 대화를 직접 여는 클라이언트가 /clear할 때 앞 대화를 알려 주면, Antigravity·Codex 새 대화도 Claude Code /clear처럼 이어진다. 시작 파일(`.head/state/start/<host>-<ID>.json`)에 `previous`(앞 대화 ID)를 적으면, 새 대화가 앞 대화의 작업 세션·작업 브랜치를 이어받고, 연결 기록에 `previous`를 남기고, 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화의 최근 주고받기 5번 원문을 넣는다.
 - Codex도 시작 파일을 읽는다(`codex-<thread ID>.json`, 첫 `turn/start` 전에 씀). 모델이 `load`를 부르지 않아도 첫 턴에 작업 세션·작업 브랜치에 붙는다.
 - 시작 파일은 `session` 없이 `previous`만 있어도 된다. `branch`는 `session`과 함께 준다.
+- 시작 파일 `tf_slot`(`"<관리 TF 이름>/<자리>"`, 0.10.3): 관리 TF가 띄운 구성원의 자리. 세 앱 시작 훅의 tf 부분이 `HEAD_CONTEXT_TF_SLOT`과 같게 그 자리를 채운다. `HEAD_CONTEXT_SESSION`이 있는 대화(모바일챗 Claude)는 작업 세션을 그 변수로 정하고 시작 파일에서는 `tf_slot`만 읽는다(Claude는 첫 시작의 tf 부분이 한 번 읽고 지운다).
 - 압축·/clear 뒤 복원 블록에 「최근 경과」 단계를 더했다. 작업 브랜치면 첫 기록(`read entry`) 다음에 `read recent`로 최근 기록 본문을 읽고, 메인이면 「이 대화가 남긴 기록」의 맨 위 기록부터 `read entry`로 읽는다. 그다음이 「지금 할 일」이다(세 앱 같음).
 
 ## 0.9.24에서 바뀐 것
