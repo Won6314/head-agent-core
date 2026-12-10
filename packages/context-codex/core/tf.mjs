@@ -10,7 +10,7 @@ import { sessions } from './sessions.mjs';
 //   tf.json   — {version, name, title, goal, status:'open'|'closed', permission:'full'|'project',
 //                manager:{host,id,since,previous}, members:[{role,host,id,previous,session,how,
 //                slot?,status,next,detail?,added_at,updated_at,removed_at?,removed_reason?}],
-//                asks:[{key,title,recommend,text?,waiting?,at}], recent, created_at, updated_at,
+//                asks:[{key,title,recommend,text?,waiting?,at}] (in the order the board shows), recent, created_at, updated_at,
 //                closed_at?}. Nothing is deleted: a closed TF stays closed,
 //                a member who left keeps its line with removed_at.
 //   board.js  — tfBoard(<JSON>); the board page (board.html, a copy of assets/tf-board.html)
@@ -82,6 +82,7 @@ export const E = {
   E25: () =>
     fail('E25', '그 대화는 작업 세션에 연결돼 있지 않습니다. 그 대화가 작업 세션을 먼저 불러와야 묶을 수 있습니다.'),
   E26: (name) => fail('E26', `관리 TF '${name}'이 없습니다.`),
+  E29: () => fail('E29', '--to는 1 이상의 정수입니다(1이 맨 위).'),
   E27: (field, count, detail) =>
     fail(
       'E27',
@@ -376,6 +377,19 @@ export function boardLine(ctx, tf, part, o) {
     if (!ask) E.E21(k);
     tf.asks = tf.asks.filter((a) => a.key !== k);
     pushRecent(tf, '결정', `${ask.title || ask.text} → ${text}`);
+  } else if (part === 'move') {
+    // An ask to place `to` (1 is the top, past the end is the last); its key and words stay.
+    const k = key();
+    const asks = [...(tf.asks || [])];
+    const i = asks.findIndex((a) => a.key === k);
+    if (i < 0) E.E21(k);
+    const to = o.to === undefined || o.to === '' ? 1 : Number(o.to);
+    if (!Number.isInteger(to) || to < 1) E.E29();
+    const j = Math.min(to, asks.length) - 1;
+    if (i === j) return 'same';
+    const [ask] = asks.splice(i, 1);
+    asks.splice(j, 0, ask);
+    tf.asks = asks;
   } else if (part === 'row') {
     const role = typeof o.role === 'string' ? o.role.trim() : o.role;
     const member = taken(tf, role);
@@ -391,7 +405,7 @@ export function boardLine(ctx, tf, part, o) {
     member.updated_at = nowIso();
     if (ended) pushRecent(tf, '끝남', next ? `${member.role}: ${next}` : member.role);
   } else if (part === 'done') pushRecent(tf, '끝남', line(String(o.text ?? ''), 'text'));
-  else throw new Error('part는 goal·ask·answer·row·done 중 하나입니다.');
+  else throw new Error('part는 goal·ask·move·answer·row·done 중 하나입니다.');
   ctx.save(tf);
   return 'saved';
 }
@@ -449,6 +463,19 @@ export function boardData(project, tf) {
     updated_at: tf.updated_at || nowIso(),
   };
 }
+// The board page carries the version of the core that last changed it (<meta name="head-tf-board">).
+// A core draws its page over one of the same or a lower version (or none: 0.10.0-0.10.2 wrote none),
+// never over a higher one: a TF that an older core still writes to keeps the newer page. board.js
+// is always written.
+const BOARD_MARK = /<meta name="head-tf-board" content="([0-9.]+)">/;
+export const boardVersion = (html) => (BOARD_MARK.exec(html || '') || [])[1] || null;
+export function newerBoard(a, b) {
+  const x = String(a || '0').split('.').map(Number),
+    y = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++)
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
 export function renderBoard(project, tf) {
   const dir = tfDir(project, tf.name);
   fs.mkdirSync(dir, { recursive: true });
@@ -460,7 +487,7 @@ export function renderBoard(project, tf) {
   } catch {
     /* not written yet */
   }
-  if (was !== html) atomicText(target, html);
+  if (was !== html && !newerBoard(boardVersion(was), boardVersion(html))) atomicText(target, html);
   atomicText(path.join(dir, 'board.js'), `tfBoard(${JSON.stringify(boardData(project, tf))});\n`);
 }
 
@@ -579,6 +606,9 @@ export function hookText(project, { host, id, previous = [], slot, pluginRoot = 
 }
 // What a spawned conversation starts with: its work session and its TF place, which its first start hook fills.
 export const memberEnv = (name, slot, session) => ({ HEAD_CONTEXT_SESSION: session, HEAD_CONTEXT_TF_SLOT: `${name}/${slot}` });
+// The same as a start file (core/start.mjs): what a starter that learns the conversation's id only once it
+// has started it (an engine holding many conversations) writes to .head/state/start/<host>-<id>.json.
+export const memberStart = (name, slot, session) => ({ session, tf_slot: `${name}/${slot}` });
 // The request a spawn leaves for its starter (state/turn/new-<slot>.json, owner-only).
 export function writeRequest(project, slot, request) {
   const file = turnFile(project, `new-${slot}.json`);

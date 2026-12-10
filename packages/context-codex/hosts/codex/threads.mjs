@@ -2,12 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
 import { locations, recordFile, records, atomicJSON, noSymlink, readLoose, readTail } from '../../core/storage.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
 import { instructionLine } from '../../core/instruction.mjs';
 import { processOf } from '../../core/platform.mjs';
-import { takeFrom } from '../../core/inbox.mjs';
+import { takeFrom, inboxName } from '../../core/inbox.mjs';
 import { RECENT_DAYS } from '../../core/recovery.mjs';
 
 // The Codex conversations of a project, as the project itself records them: the start hook
@@ -65,15 +64,9 @@ const inboxDir = (project, id) => {
   recordFile(locations(project).state, 'inbox', id, 'codex');
   return noSymlink(path.join(locations(project).state, 'inbox', `codex-${id}`));
 };
-// File names sort oldest first: time, then a count kept by this process for one millisecond.
-let last = '',
-  count = 0;
 export function queue(project, id, { from, from_name, text }) {
-  const dir = inboxDir(project, id),
-    at = new Date().toISOString();
-  count = at === last ? count + 1 : 0;
-  last = at;
-  const file = path.join(dir, `${at.replace(/[:.]/g, '-')}-${String(count).padStart(6, '0')}-${randomUUID()}.json`);
+  const at = new Date().toISOString();
+  const file = inboxName(inboxDir(project, id), at);
   atomicJSON(file, {
     from,
     ...(from_name ? { from_name } : {}),

@@ -3,11 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
 import { locations, recordFile, atomicJSON, atomicText, noSymlink, readLoose } from './storage.mjs';
 import { hold, heldBy } from './lock.mjs';
 import { isWindows } from './platform.mjs';
-import { takeFrom, asMessage } from './inbox.mjs';
+import { takeFrom, asMessage, inboxName } from './inbox.mjs';
 import { allTfs, roleOf, withTf, fill, current, turnBase, requestFile, memberEnv, PLUGIN_ROOT } from './tf.mjs';
 import * as claudeTurn from '../hosts/claude/turn.mjs';
 import * as codexTurn from '../hosts/codex/turn.mjs';
@@ -113,7 +112,7 @@ const claudeInbox = (project, id) => {
 };
 function queueClaude(project, id, { from, from_name, text }) {
   const at = new Date().toISOString();
-  const file = path.join(claudeInbox(project, id), `${at.replace(/[:.]/g, '-')}-${randomUUID()}.json`);
+  const file = inboxName(claudeInbox(project, id), at);
   atomicJSON(file, { from, ...(from_name ? { from_name } : {}), text, at });
   return file;
 }
@@ -149,10 +148,36 @@ export const turnHeld = (project, host, id) => {
   }
 };
 
+// Where a runner starts: on Linux with a user systemd, in a scope of its own (`systemd-run --user
+// --scope`), so it is not in the process group of whoever started it — stopping that conversation's
+// unit (a holder restarted) would stop the runner and the turn it runs. Without it (no systemd-run,
+// no user manager to reach, another system): started as before. Tried once per process.
+let scope;
+export function scopePrefix({ platform = process.platform, env = process.env, run = spawnSync } = {}) {
+  if (scope !== undefined) return scope;
+  scope = null;
+  if (platform !== 'linux') return scope;
+  const bin = onPath('systemd-run', env);
+  if (!bin) return scope;
+  const base = [bin, '--user', '--scope', '--quiet', '--collect'];
+  const r = run(bin, [...base.slice(1), '--', 'true'], { stdio: 'ignore', timeout: 5000, env });
+  if (r.status === 0) scope = base;
+  return scope;
+}
+export const resetScope = () => {
+  scope = undefined;
+};
+// The runner's command: this module's entry with args, in its own scope when there is one.
+function runnerCommand(args, what) {
+  const own = scopePrefix();
+  const command = [...(own ? [...own, `--description=head-context ${what}`, '--'] : []), process.execPath, ENTRY, ...args];
+  return [command[0], command.slice(1)];
+}
 // Run this module's entry on its own, not waited for. false when it could not be started.
 function detach(args, project, run = spawn) {
   try {
-    const child = run(process.execPath, [ENTRY, ...args], {
+    const [bin, rest] = runnerCommand(args, `turn ${args[1]}:${args[2]}`);
+    const child = run(bin, rest, {
       detached: true,
       stdio: 'ignore',
       cwd: project,
@@ -169,7 +194,8 @@ function detach(args, project, run = spawn) {
 }
 export const startNew = (project, slot, run = spawn) => {
   try {
-    const child = run(process.execPath, [ENTRY, '--new', project, slot], {
+    const [bin, rest] = runnerCommand(['--new', project, slot], `TF spawn ${slot}`);
+    const child = run(bin, rest, {
       detached: true,
       stdio: 'ignore',
       cwd: project,

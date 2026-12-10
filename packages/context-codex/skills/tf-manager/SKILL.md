@@ -14,7 +14,7 @@ description: 관리 TF(관리자 대화 하나가 구성원 대화들을 맡아 
 - 승격하면 그 출력으로 관리자 지침과 현황이 들어온다. 그 지침을 따른다. 압축·/clear·재시작 뒤에는 시작 안내가 같은 지침과 현황을 다시 넣는다.
 
 ## 관리자의 동작 (요약 — 자세한 것은 승격 때 들어오는 지침)
-- `status` 현황 읽기 · `board --part goal|ask|answer|row|done …` 현황판 한 줄 고치기. 현황판은 한눈에 보는 곳이라 짧게 쓰고 상세는 상세 칸에 쓴다(정할 것 `--title` 20자·`--recommend` 12자, 구성원 줄 `--next` 30자 이하)
+- `status` 현황 읽기 · `board --part goal|ask|move|answer|row|done …` 현황판 한 줄 고치기(`move --key K --to N`: 정할 것을 N번째 자리로, 빼면 맨 위). 현황판은 한눈에 보는 곳이라 짧게 쓰고 상세는 상세 칸에 쓴다(정할 것 `--title` 20자·`--recommend` 12자, 구성원 줄 `--next` 30자 이하)
 - `spawn --role <맡은 일> --session <작업 세션> --prompt <첫 지시>` 같은 앱 새 대화를 구성원으로 띄우기
 - `add --role <맡은 일> --conversation <대화 목록의 보낼 곳>` 있는 대화 묶기 · `remove --role <맡은 일> [--reason <까닭>]` 풀기
 - `address <맡은 일>` 구성원 주소 · `close [--reason <까닭>]` TF 닫기

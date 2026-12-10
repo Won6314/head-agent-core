@@ -4,11 +4,14 @@ import { locations, recordFile } from './storage.mjs';
 
 // A start file: a client that opens a conversation (mobile chat) writes
 // .head/state/start/<host>-<id>.json after it has the new ID and before the first prompt:
-//   { session?, branch?, previous? } — at least session or previous.
+//   { session?, branch?, previous?, tf_slot? } — at least session or previous.
 // previous is the conversation this one replaces (a /clear): the new one takes over its place
 // the way a Claude /clear does, and records it as previous. session/branch place a
 // conversation with no previous place. Only the start hook reads it; no model or tool call
-// is needed to choose this conversation's work.
+// is needed to choose this conversation's work. tf_slot ("<TF name>/<slot>") is a TF member's
+// place, the one its spawn reserved (core/tf.mjs memberStart): the start hook's tf part fills it,
+// as HEAD_CONTEXT_TF_SLOT does for a conversation started with that variable.
+// With HEAD_CONTEXT_SESSION set the conversation's place is the variable's: only tf_slot is read.
 //
 // consume: read once and remove (Antigravity: one start hook). Without it the file stays
 // (Codex: several hook parts read the same file, in any order) until it is a day old.
@@ -43,10 +46,23 @@ export function readStart(project, id, host, { consume = false } = {}) {
   // A consumed request (including a bad one or one overridden by the env) must
   // not unexpectedly attach a later start. Errors go to the hook's one-line notice.
   if (consume) fs.unlinkSync(file);
-  if (process.env.HEAD_CONTEXT_SESSION) return null;
+  const SLOT = /^[^/\r\n]+\/[A-Za-z0-9_-]+$/;
+  // The variable places the conversation: the file gives only a well-formed tf_slot, and is otherwise ignored.
+  if (process.env.HEAD_CONTEXT_SESSION) {
+    let slot = null;
+    try {
+      slot = JSON.parse(text)?.tf_slot;
+    } catch {
+      /* ignored */
+    }
+    return typeof slot === 'string' && SLOT.test(slot) ? { tf_slot: slot } : null;
+  }
   const value = JSON.parse(text);
   if (!value || typeof value !== 'object') throw new Error('시작 파일은 JSON 객체여야 합니다.');
   const given = (key) => value[key] !== undefined && value[key] !== null;
+  if (given('tf_slot') && (typeof value.tf_slot !== 'string' || !SLOT.test(value.tf_slot)))
+    throw new Error('시작 파일의 tf_slot은 "<관리 TF 이름>/<자리>"여야 합니다.');
+  const slot = given('tf_slot') ? { tf_slot: value.tf_slot } : {};
   if (given('session') && (typeof value.session !== 'string' || !value.session.trim()))
     throw new Error('시작 파일의 session은 비어 있지 않은 작업 세션 이름이어야 합니다.');
   if (given('branch') && (typeof value.branch !== 'string' || !value.branch.trim()))
@@ -61,5 +77,6 @@ export function readStart(project, id, host, { consume = false } = {}) {
     ...(given('session') ? { session: value.session } : {}),
     ...(given('branch') ? { branch: value.branch } : {}),
     ...(given('previous') ? { previous: value.previous } : {}),
+    ...slot,
   };
 }

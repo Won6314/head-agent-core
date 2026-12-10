@@ -33,7 +33,7 @@ import { hookText } from '../../core/tf.mjs';
 //   tf       — a managed TF's manager gets its instructions and the status, a member its short
 //     notice (core/tf.mjs hookText), on every start but a fork, resume included. A conversation
 //     that replaces one in the TF (a start file's previous) takes over its place; a spawned one
-//     fills its slot (HEAD_CONTEXT_TF_SLOT).
+//     fills its slot (HEAD_CONTEXT_TF_SLOT, or the start file's tf_slot).
 // UserPromptSubmit:
 //   inbox        — messages other conversations left for this one while it could not be
 //     woken (its engine is not the shared one), given with the prompt.
@@ -108,10 +108,10 @@ function startPart(name, s) {
   if (name === 'instructions') return quiet ? null : instructionsFor('codex');
   if (name === 'tf') {
     if (source === 'fork' || input.agent_id) return null;
-    let previous = [];
+    let start = null;
     if (source === 'startup' || source === 'clear')
       try {
-        previous = [readStart(project, id, 'codex')?.previous].filter(Boolean);
+        start = readStart(project, id, 'codex');
       } catch {
         /* a bad start file is told by the session part */
       }
@@ -119,8 +119,8 @@ function startPart(name, s) {
       hookText(project, {
         host: 'codex',
         id,
-        previous,
-        slot: process.env.HEAD_CONTEXT_TF_SLOT,
+        previous: [start?.previous].filter(Boolean),
+        slot: process.env.HEAD_CONTEXT_TF_SLOT || start?.tf_slot,
         pluginRoot: PLUGIN_ROOT,
         budget: HOOK_BUDGET,
       }) || null

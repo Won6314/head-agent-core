@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { atomicJSON, locations, recordFile, readLoose, records, noSymlink } from '../../core/storage.mjs';
-import { takeFrom } from '../../core/inbox.mjs';
+import { takeFrom, inboxName } from '../../core/inbox.mjs';
 import { instructionLine } from '../../core/instruction.mjs';
 import { agyOwner, antigravityAlive, runOf } from './process.mjs';
 import { processOf } from '../../core/platform.mjs';
@@ -54,7 +53,7 @@ const inboxDir = (project, id) => {
 };
 export function queue(project, id, { from, from_name, text }) {
   const at = new Date().toISOString();
-  const file = path.join(inboxDir(project, id), `${at.replace(/[:.]/g, '-')}-${randomUUID()}.json`);
+  const file = inboxName(inboxDir(project, id), at);
   atomicJSON(file, {
     from,
     ...(from_name ? { from_name } : {}),
