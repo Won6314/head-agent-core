@@ -25,6 +25,12 @@ import * as agyThreads from '../hosts/antigravity/threads.mjs';
 // Apps a person or another app holds (the desktop apps, mobile chat, ACP) are never run here.
 const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'app-turn.mjs');
 const RESULTS = 500;
+// The input of a resumed turn: one head line, then the waiting messages as envelopes (결정 C-1).
+// Claude Code 2.1.340 answers a `-p --resume` prompt that begins with the envelope itself, in
+// bypassPermissions, with "No messages returned from query"; with this line before it the turn runs.
+// The same input goes to every app.
+export const TURN_HEAD = '다른 대화에서 온 메시지:';
+export const turnInput = (messages) => `${TURN_HEAD}\n${messages.map(asMessage).join('\n\n')}`;
 export const ADAPTERS = { claude: claudeTurn, codex: codexTurn, antigravity: agyTurn };
 const nowIso = () => new Date().toISOString();
 
@@ -339,7 +345,7 @@ export async function runTurns(project, host, id, { held = null } = {}) {
       }
       tf = participant(project, host, id);
       if (tf) drawBoard(project, tf.name);
-      const message = t.messages.map(asMessage).join('\n\n');
+      const message = turnInput(t.messages);
       const bin = binOf(project, host);
       const since = nowIso();
       let r;
