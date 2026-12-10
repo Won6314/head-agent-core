@@ -138,8 +138,12 @@ const readConfig = readSettings;
 // The project's own starter of a TF member for an app (.head/config.json tf_spawn.<host>): a program and its
 // arguments, which a spawn runs with its request file last instead of the app's command line (scripts/tf.mjs
 // spawn). null when the project names none, or not as a list of strings.
-export function tfSpawnCommand(project, host) {
-  const command = readConfig(files(project).config).tf_spawn?.[host];
+export const tfSpawnCommand = (project, host) => tfCommand(project, 'tf_spawn', host);
+// The same for closing a member's conversation (tf_close.<host>, 0.10.4): an environment that holds conversations
+// (e.g. mobile chat) closes the ones it holds (scripts/tf.mjs remove --close, close --close).
+export const tfCloseCommand = (project, host) => tfCommand(project, 'tf_close', host);
+function tfCommand(project, key, host) {
+  const command = readConfig(files(project).config)[key]?.[host];
   return Array.isArray(command) && command.length && command.every((a) => typeof a === 'string' && a) ? command : null;
 }
 export function firstRun(project) {

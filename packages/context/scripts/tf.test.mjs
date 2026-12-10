@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { sessions } from '../core/sessions.mjs';
 import { HOOK_BUDGET } from '../core/recovery.mjs';
 import * as T from '../core/tf.mjs';
@@ -221,11 +221,12 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
   ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '물음', '--recommend', '예']));
-  assert.match(ok(tf(dir, 'claude', 'm1', ['close', '--reason', '다 함'])), /닫았습니다/);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['close', '--keep', '작업', '--reason', '다 함'])), /닫았습니다/);
   const closed = read(dir, 'tf1');
   assert.equal(closed.status, 'closed');
   assert.deepEqual(closed.asks, []);
   assert.equal(closed.members[0].removed_reason, '다 함');
+  assert.equal(closed.members[0].left, 'kept');
   assert.ok(closed.members[0].removed_at);
   assert.deepEqual(closed.recent[0].kind, '끝남');
   for (const args of [
@@ -233,7 +234,9 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
     ['spawn', '--role', '둘', '--session', 's1', '--prompt', 'x'],
     ['board', '--part', 'goal', '--text', 'g'],
     ['close'],
+    ['close', '--all', 'keep'],
     ['remove', '--role', '작업'],
+    ['remove', '--close', '작업'],
     ['address', '관리자'],
   ])
     assert.equal(refused(tf(dir, 'claude', 'm1', args)), "관리 TF 'tf1'은 닫혀 있습니다.", args.join(' '));
@@ -257,14 +260,16 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
     refused(tf(dir, 'claude', 'm2', ['add', '--role', '작업', '--conversation', 'claude:x1'])),
     /^그 대화는 관리 TF '하나'에 속해 있습니다/,
   );
-  const released = ok(tf(dir, 'claude', 'm1', ['remove', '--role', '작업', '--reason', '옮김']));
+  const released = ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '작업', '--reason', '옮김']));
+  assert.match(released, /^'작업'을 명단에서만 풀었습니다\. 대화는 그대로 두었고/);
   assert.match(released, /관리 TF '하나'에서 풀렸습니다\. 이제 관리자에게 보고하지 않아도 됩니다\.\n\n주소: claude:x1/);
   const added = ok(tf(dir, 'claude', 'm2', ['add', '--role', '작업', '--conversation', 'claude:x1']));
   assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- .*지금 관리자 주소: claude:m2 /);
   assert.match(added, /주소: claude:x1\n이 주소로 위 안내를 보내세요\./);
   assert.equal(read(dir, 'tf1').members[0].removed_reason, '옮김');
   assert.equal(read(dir, 'tf2').members[0].how, 'bound');
-  assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--role', '작업'])), /^이 TF에 '작업' 구성원이 없습니다\.$/);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--keep', '작업'])), /^이 TF에 '작업' 구성원이 없습니다\.$/);
+  assert.equal(read(dir, 'tf1').members[0].left, 'kept');
 });
 
 test('T7 a spawned place is filled by the first start hook (HEAD_CONTEXT_TF_SLOT) once; the member notice', () => {
@@ -629,7 +634,7 @@ test('T-join: a connected conversation joins itself (how joined, the manager add
   );
   assert.match(refused(tf(dir, 'claude', 'j2', ['join', '--name', 'tf1', '--role', '관리자'])), /맡은 일 이름은/);
   assert.match(refused(tf(dir, 'claude', 'j2', ['join', '--name', 'tf1', '--role', '조사'])), /맡은 일 이름은/);
-  ok(tf(dir, 'claude', 'm1', ['close']));
+  ok(tf(dir, 'claude', 'm1', ['close', '--all', 'keep']));
   assert.match(
     refused(tf(dir, 'claude', 'j2', ['join', '--name', 'tf1', '--role', '둘'])),
     /^관리 TF 'tf1'은 닫혀 있습니다\.$/,
@@ -873,4 +878,191 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
     [T.newerBoard('0.10.10', '0.10.3'), T.newerBoard('0.10.3', '0.10.3'), T.newerBoard(null, '0.10.3'), T.newerBoard('0.11', '0.10.9')],
     [true, false, false, true],
   );
+});
+
+// 0.10.4: letting a member go says whether its conversation is closed or kept; no default.
+const living = () => {
+  const child = spawn('sleep', ['60'], { stdio: 'ignore' });
+  return child;
+};
+const turnLock = (dir, host, id, pid) => {
+  const lock = path.join(dir, '.head/state/turn', `${host}-${id}.lock`);
+  fs.mkdirSync(lock, { recursive: true });
+  fs.writeFileSync(path.join(lock, 'owner'), String(pid));
+  return lock;
+};
+const holds = (id, pid) => {
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${pid}.json`);
+  fs.writeFileSync(file, JSON.stringify({ pid, sessionId: id, cwd: '/nowhere' }));
+  return file;
+};
+// A project's closer (tf_close.claude): answers as its environment would, and keeps the requests it got.
+function closer(dir, answer) {
+  const script = path.join(dir, 'closer.mjs');
+  fs.writeFileSync(
+    script,
+    `import fs from 'node:fs';\nconst r = JSON.parse(fs.readFileSync(process.argv.at(-1), 'utf8'));\nfs.appendFileSync(${JSON.stringify(path.join(dir, 'closed.jsonl'))}, JSON.stringify(r) + '\\n');\nconst a = (${JSON.stringify(answer)})[r.role] || { closed: true };\nif (a.error) { process.stderr.write(a.error + '\\n'); process.exit(1); }\nconsole.log(JSON.stringify(a));\n`,
+  );
+  const config = JSON.parse(fs.readFileSync(path.join(dir, '.head/config.json'), 'utf8'));
+  config.tf_close = { claude: [process.execPath, script] };
+  fs.writeFileSync(path.join(dir, '.head/config.json'), JSON.stringify(config));
+  return () => {
+    try {
+      return fs.readFileSync(path.join(dir, 'closed.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    } catch {
+      return [];
+    }
+  };
+}
+const CHOICE = /^구성원을 풀 때는 그 대화를 닫을지 남길지 정해야 합니다\(풀지 않았습니다\)\. remove --close <맡은 일>: 명단에서 풀고 그 대화를 닫음\(돌고 있는 대화는 닫지 않고 알림\) · remove --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠\(스스로 도는 대화로 돌아감\)\./;
+
+test('0.10.4 remove: no choice is refused with both choices (E30, E32); --close with nothing holding it; --keep as before', () => {
+  const dir = project();
+  for (const id of ['b1', 'b2']) connect(dir, 'claude', id);
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '하나', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '둘', '--conversation', 'claude:b2']));
+  const before = read(dir, 'tf1').members;
+  assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--role', '하나'])), CHOICE);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--role', '하나', '--reason', '끝'])), CHOICE);
+  assert.match(
+    refused(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', '--keep', '하나'])),
+    /^'하나'을 닫기\(--close\)와 남기기\(--keep\)에 함께 주었습니다\. 하나만 고르세요\.$/,
+  );
+  assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', '--close', '둘'])), CHOICE);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--role', '하나', '--close', '둘'])), CHOICE);
+  assert.deepEqual(read(dir, 'tf1').members, before);
+  // Close: a conversation nothing runs (a command-line one between turns) has no process to close.
+  const closed = ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', '--reason', '끝']));
+  assert.equal(closed.trim(), "'하나'을 명단에서 풀고 그 대화를 닫았습니다(도는 프로세스가 없음). 닫은 대화에는 풀림 안내를 보내지 않습니다.");
+  const one = read(dir, 'tf1').members.find((m) => m.role === '하나');
+  assert.ok(one.removed_at);
+  assert.equal(one.left, 'closed');
+  assert.equal(one.removed_reason, '끝');
+  // --role with an empty --keep at the end is the same member.
+  const kept = ok(tf(dir, 'claude', 'm1', ['remove', '--role', '둘', '--keep']));
+  assert.match(kept, /^'둘'을 명단에서만 풀었습니다\. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다\.\n\n관리 TF 'tf1'에서 풀렸습니다\./);
+  assert.match(kept, /주소: claude:b2\n이 주소로 위 안내를 보내세요\./);
+  assert.equal(read(dir, 'tf1').members.find((m) => m.role === '둘').left, 'kept');
+});
+
+test('0.10.4 remove --close never forces: a turn running or a process holding it is told and the roster stays', () => {
+  const dir = project();
+  for (const id of ['b1', 'b2']) connect(dir, 'claude', id);
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '하나', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '둘', '--conversation', 'claude:b2']));
+  const before = read(dir, 'tf1').members;
+  const a = living(),
+    b = living();
+  const lock = turnLock(dir, 'claude', 'b1', a.pid);
+  const entry = holds('b2', b.pid);
+  try {
+    assert.match(
+      refused(tf(dir, 'claude', 'm1', ['remove', '--close', '하나'])),
+      /^'하나'의 대화를 닫지 못했습니다: 명령줄 턴을 돌고 있습니다\(그 턴이 끝난 뒤 다시 하세요\)\. 명단은 그대로입니다\(풀지 않음\)\. .*remove --keep '하나'\.$/,
+    );
+    assert.match(
+      refused(tf(dir, 'claude', 'm1', ['remove', '--close', '둘'])),
+      /^'둘'의 대화를 닫지 못했습니다: 다른 곳\(터미널·앱\)이 이 대화를 쥐고 있어 이 스크립트가 닫지 못합니다/,
+    );
+    assert.deepEqual(read(dir, 'tf1').members, before);
+    // The TF close is refused the same way before anything is closed.
+    assert.match(
+      refused(tf(dir, 'claude', 'm1', ['close', '--all', 'close'])),
+      /^'하나'의 대화를 닫지 못했습니다: 명령줄 턴을 돌고 있습니다\. TF를 닫지 않았습니다\(아무 대화도 닫지 않음\)/,
+    );
+    assert.equal(read(dir, 'tf1').status, 'open');
+    assert.deepEqual(read(dir, 'tf1').members, before);
+    // Keep needs nothing of the conversation.
+    ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '하나']));
+  } finally {
+    a.kill();
+    b.kill();
+    fs.rmSync(lock, { recursive: true, force: true });
+    fs.rmSync(entry, { force: true });
+  }
+});
+
+test('0.10.4 the project closer (tf_close.<host>): it closes what it holds, refuses one running, or says it does not hold it', () => {
+  const dir = project();
+  for (const id of ['b1', 'b2', 'b3']) connect(dir, 'claude', id);
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '하나', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '둘', '--conversation', 'claude:b2']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '셋', '--conversation', 'claude:b3']));
+  const got = closer(dir, { 둘: { error: '모바일챗 닫기: 대화가 턴을 돌고 있습니다' }, 셋: { held: false } });
+  assert.match(
+    ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나'])),
+    /^'하나'을 명단에서 풀고 그 대화를 닫았습니다\(이 프로젝트의 닫기 명령으로 닫음\)/,
+  );
+  assert.deepEqual(got()[0], { op: 'close', project: dir, tf: 'tf1', role: '하나', host: 'claude', id: 'b1' });
+  assert.match(
+    refused(tf(dir, 'claude', 'm1', ['remove', '--close', '둘'])),
+    /^'둘'의 대화를 닫지 못했습니다: 모바일챗 닫기: 대화가 턴을 돌고 있습니다\. 명단은 그대로입니다/,
+  );
+  assert.ok(!read(dir, 'tf1').members.find((m) => m.role === '둘').removed_at);
+  // Not held there and nothing else holds it: no process to close.
+  assert.match(ok(tf(dir, 'claude', 'm1', ['remove', '--close', '셋'])), /\(도는 프로세스가 없음\)/);
+  // The request files are gone.
+  assert.deepEqual(
+    fs.readdirSync(path.join(dir, '.head/state/turn')).filter((f) => f.startsWith('close-')),
+    [],
+  );
+});
+
+test('0.10.4 close: each member closed or kept (E31 names the ones left out, --all, E11, E34); a closer refusing one keeps the TF open', () => {
+  const dir = project();
+  for (const id of ['b1', 'b2', 'b3']) connect(dir, 'claude', id);
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '가', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '나', '--conversation', 'claude:b2']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '다', '--conversation', 'claude:b3']));
+  const before = read(dir, 'tf1');
+  assert.match(
+    refused(tf(dir, 'claude', 'm1', ['close'])),
+    /^TF를 닫으려면 구성원마다 그 대화를 닫을지 남길지 정해야 합니다\(닫지 않았습니다\)\. 정하지 않은 구성원: '가', '나', '다'\. --close <맡은 일>: 명단에서 풀고 그 대화를 닫음 · --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠/,
+  );
+  assert.match(refused(tf(dir, 'claude', 'm1', ['close', '--close', '가', '--keep', '나'])), /정하지 않은 구성원: '다'\./);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['close', '--close', '가', '--keep', '가', '--all', 'keep'])), /^'가'을 닫기/);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['close', '--close', '없음', '--all', 'keep'])), /^이 TF에 '없음' 구성원이 없습니다\.$/);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['close', '--all', 'yes'])), /^--all은 close 또는 keep입니다\.$/);
+  assert.deepEqual(read(dir, 'tf1'), before);
+  // The closer refuses '나': '가' is closed and off the roster, '나' and '다' stay, the TF stays open.
+  const got = closer(dir, { 나: { error: '모바일챗 닫기: 대화가 턴을 돌고 있습니다' } });
+  assert.match(
+    refused(tf(dir, 'claude', 'm1', ['close', '--close', '가', '--close', '나', '--keep', '다'])),
+    /^'나'의 대화를 닫지 못했습니다: 모바일챗 닫기: 대화가 턴을 돌고 있습니다\. 대화를 닫은 '가'은 명단에서 풀었고, 나머지 구성원과 TF는 그대로 열려 있습니다\./,
+  );
+  let now = read(dir, 'tf1');
+  assert.equal(now.status, 'open');
+  assert.deepEqual(
+    now.members.map((m) => [m.role, Boolean(m.removed_at), m.left || null]),
+    [
+      ['가', true, 'closed'],
+      ['나', false, null],
+      ['다', false, null],
+    ],
+  );
+  // Again, '나' kept this time (--all for the rest).
+  const out = ok(tf(dir, 'claude', 'm1', ['close', '--keep', '나', '--all', 'close', '--reason', '끝']));
+  assert.match(out, /^관리 TF '하나'을 닫았습니다\./m);
+  assert.match(out, /대화를 닫은 구성원: '다'\(이 프로젝트의 닫기 명령으로 닫음\)\. 닫은 대화에는 안내를 보내지 않습니다\./);
+  assert.match(out, /대화를 남긴 구성원\(스스로 도는 대화로 돌아감\): '나'\. 아래 안내를 각 주소로 보내세요\.\n관리 TF '하나'에서 풀렸습니다\..*\n주소: claude:b2/);
+  now = read(dir, 'tf1');
+  assert.equal(now.status, 'closed');
+  assert.deepEqual(
+    now.members.map((m) => [m.role, m.left]),
+    [
+      ['가', 'closed'],
+      ['나', 'kept'],
+      ['다', 'closed'],
+    ],
+  );
+  assert.deepEqual(got().map((r) => r.role), ['가', '나', '다']);
+  // A TF with no current member closes with no choice.
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
+  assert.match(ok(tf(dir, 'claude', 'm1', ['close'])), /닫았습니다/);
 });
