@@ -577,6 +577,8 @@ export function hookText(project, { host, id, previous = [], slot, pluginRoot = 
   }
   return '';
 }
+// What a spawned conversation starts with: its work session and its TF place, which its first start hook fills.
+export const memberEnv = (name, slot, session) => ({ HEAD_CONTEXT_SESSION: session, HEAD_CONTEXT_TF_SLOT: `${name}/${slot}` });
 // The request a spawn leaves for its starter (state/turn/new-<slot>.json, owner-only).
 export function writeRequest(project, slot, request) {
   const file = turnFile(project, `new-${slot}.json`);
