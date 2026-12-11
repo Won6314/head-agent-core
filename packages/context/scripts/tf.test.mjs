@@ -437,7 +437,7 @@ test('T9 board: ask, answer, row ended twice — the asks empty, one decision an
     ]),
   );
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '어느 쪽으로?', '--recommend', 'A']));
-  assert.deepEqual(read(dir, 'tf1').asks.map(({ at, ...a }) => a), [{ key: 'q1', title: '어느 쪽으로?', recommend: 'A' }]);
+  assert.deepEqual(read(dir, 'tf1').asks.map(({ at, since, ...a }) => a), [{ key: 'q1', title: '어느 쪽으로?', recommend: 'A' }]);
   assert.match(fs.readFileSync(path.join(dir, '.head/tf/tf1/board.js'), 'utf8'), /어느 쪽으로\?/);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', 'A로']));
   assert.match(
@@ -861,7 +861,7 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
     data = path.join(dir, '.head/tf/tfb/board.js');
   const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   const plugin = JSON.parse(fs.readFileSync(path.resolve('plugin.json'), 'utf8')).version;
-  assert.equal(T.boardVersion(asset), '0.10.3');
+  assert.equal(T.boardVersion(asset), '0.10.4');
   assert.equal(T.newerBoard(T.boardVersion(asset), plugin), false, 'the page is not newer than the plugin');
   assert.equal(fs.readFileSync(page, 'utf8'), asset);
   // An older core (no mark) drew its page: the next drawing puts this one back.
@@ -869,7 +869,7 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'goal', '--text', '하나']));
   assert.equal(fs.readFileSync(page, 'utf8'), asset);
   // A newer core's page stays; the data is written all the same.
-  const newer = asset.replace('content="0.10.3"', 'content="0.10.10"');
+  const newer = asset.replace('content="0.10.4"', 'content="0.10.10"');
   fs.writeFileSync(page, newer);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'goal', '--text', '둘']));
   assert.equal(fs.readFileSync(page, 'utf8'), newer);
@@ -1065,4 +1065,190 @@ test('0.10.4 close: each member closed or kept (E31 names the ones left out, --a
   // A TF with no current member closes with no choice.
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
   assert.match(ok(tf(dir, 'claude', 'm1', ['close'])), /닫았습니다/);
+});
+
+// 0.10.4 gathering for the person (모아 올리기): members raise and go on, the manager gathers to a checkpoint and raises
+// once; a "must not be missed" mark in the person's words, a condition met (due), told once.
+test('0.10.4 gathering: the member notice raises the four and goes on; the manager instructions filter, bundle, gather, raise, mark', () => {
+  const dir = project();
+  connect(dir, 'claude', 'g1');
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfg']));
+  const added = ok(tf(dir, 'claude', 'm1', ['add', '--role', '조사', '--conversation', 'claude:g1']));
+  for (const said of [
+    '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
+    '- 사용자 결정이 필요하면 관리자에게 올리고 계속한다. 올릴 때 넷을 적는다: 무엇을 정해야 하나 / 선택지와 추천 / 이 답을 기다리는 일 / 답 없이도 할 수 있는 일. 올린 뒤에는 답 없이도 할 수 있는 일을 계속한다.',
+    '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',
+  ])
+    assert.ok(added.includes(said), said);
+  // The same notice at the member's start (start hook), and for one that joins itself.
+  const hooked = T.hookText(dir, { host: 'claude', id: 'g1' });
+  assert.match(hooked, /관리자에게 올리고 계속한다\. 올릴 때 넷을 적는다/);
+  assert.doesNotMatch(hooked, /사용자 결정이 필요하면 관리자를 거친다/);
+  const manager = T.hookText(dir, { host: 'claude', id: 'm1', budget: HOOK_BUDGET });
+  assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
+  for (const said of [
+    '## 사용자에게 올리기',
+    '- 거르기: 구성원이 올린 것 가운데 합의한 결과에 이르는 방법의 선택은 관리자가 정해 그 구성원에게 바로 답한다. 결과나 방향을 바꾸는 선택, 되돌리기 어려운 일, 밖으로 나가는 일',
+    '- 묶기: 같은 주제이거나 서로 엮인 것은 정할 것 하나로 묶는다.',
+    '`board --part checkpoint --member <맡은 일> --member <맡은 일> … [--title <짧은 이름, 20자 이하>]`',
+    '일부만 돌아왔을 때는 올리지 않는다.',
+    '`board --part raise --text <올리는 요지 한 줄>`',
+    '- 사용자가 한꺼번에 답하면 답을 구성원별로 나눠 전하고',
+    '- 놓치면 안 됨: 사용자가 어떤 일을 "놓치면 안 된다"고 말했을 때만, 사용자 말대로',
+    '관리자가 지어 붙이지 않고, 조건의 기본값도 없다.',
+    '`board --part due (--key <정할 것> | --role <맡은 일>) --text <무엇을 보고 그렇게 봤나>`',
+  ])
+    assert.ok(manager.includes(said), said);
+  const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
+  assert.match(skill, /사용자 결정이 필요하면 멈추지 않고 관리자에게 올린 뒤 계속한다\. 올릴 때 넷을 적는다/);
+  assert.match(skill, /`marks \[--name <TF>\]`/);
+  assert.match(skill, /`told --name <TF> \(--key <정할 것> \| --role <맡은 일>\) \[--via <알린 곳>\]`/);
+});
+
+test('0.10.4 checkpoint and raise: what it gathers, back when a line turns 끝남·기다림 after it (or left), raised once; E35~E37, E42', () => {
+  const dir = project();
+  for (const id of ['c1', 'c2', 'c3']) connect(dir, 'claude', id);
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfc']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '가', '--conversation', 'claude:c1']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '나', '--conversation', 'claude:c2']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '다', '--conversation', 'claude:c3']));
+  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'raise'])), /^이번 체크포인트가 없습니다\./);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'checkpoint'])), /^체크포인트에는 이번에 결과물이 모여야 할 구성원을 --member/);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'checkpoint', '--member', '없음'])), /^이 TF에 '없음' 구성원이 없습니다\.$/);
+  // '가' was already waiting before the checkpoint: that is not this checkpoint's result.
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '가', '--status', '기다림', '--next', '앞의 것']));
+  const set = ok(tf(dir, 'claude', 'm1', ['board', '--part', 'checkpoint', '--member', '가', '--member', '나', '--title', '1차 모음']));
+  assert.match(set, /이번 체크포인트: '가', '나'의 결과물이 모이면 올립니다/);
+  const state = () => T.checkpointState(read(dir, 'tfc'));
+  assert.deepEqual(
+    state().roles.map((r) => [r.role, r.back]),
+    [
+      ['가', false],
+      ['나', false],
+    ],
+  );
+  assert.equal(
+    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'raise'])),
+    "아직 결과물이 돌아오지 않은 구성원이 있어 올리지 않았습니다: '가', '나'. 다 돌아오면(구성원 줄이 끝남·기다림) 올립니다. 급해서 먼저 올려야 하면 --early <까닭>.",
+  );
+  // Raising an ask and going on is 진행: not back. Handing over the result (기다림) or finishing (끝남) is back.
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '가', '--status', '진행', '--next', '올리고 계속']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '다', '--status', '끝남', '--next', '다른 일']));
+  assert.equal(state().back, 0);
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '가', '--status', '기다림', '--next', '결과·정할 것 내놓음']));
+  assert.equal(state().back, 1);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'raise'])), /돌아오지 않은 구성원이 있어 올리지 않았습니다: '나'\./);
+  // The board shows it, and the status: what it gathers, how many are back, not raised.
+  const data = () => JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tfc/board.js'), 'utf8').replace(/^tfBoard\(/, '').replace(/\);\n$/, ''));
+  assert.deepEqual(
+    { ...data().checkpoint, set_at: 0 },
+    { title: '1차 모음', roles: [{ role: '가', back: true }, { role: '나', back: false }], back: 1, set_at: 0, raised_at: null },
+  );
+  assert.match(
+    ok(tf(dir, 'claude', 'm1', ['status'])),
+    /\n체크포인트 '1차 모음': 돌아옴 1\/2 \(가 돌아옴, 나 아직\) · 모으는 중\(다 돌아오면 raise\)\n/,
+  );
+  // A member let go after the checkpoint was set no longer holds it up.
+  ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '나', '--reason', '다른 데로']));
+  assert.deepEqual(state().roles[1], { role: '나', back: true, left: true });
+  const raised = ok(tf(dir, 'claude', 'm1', ['board', '--part', 'raise', '--text', '결과 둘, 정할 것 하나']));
+  assert.match(raised, /체크포인트를 올렸습니다\(돌아옴 2\/2\)/);
+  const t = read(dir, 'tfc');
+  assert.ok(Date.parse(t.checkpoint.raised_at) > 0);
+  assert.equal(t.checkpoint.raised_text, '결과 둘, 정할 것 하나');
+  assert.deepEqual([t.recent[0].kind, t.recent[0].text], ['올림', '1차 모음 올림 (돌아옴 2/2)']);
+  assert.match(data().checkpoint.raised_at, /^\d{4}-/);
+  assert.equal(
+    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'raise'])),
+    `이번 체크포인트는 이미 올렸습니다(${t.checkpoint.raised_at}). 다음에 모을 것은 새 checkpoint로 정합니다.`,
+  );
+  // A new checkpoint starts over; one not all back goes up only --early, with the reason kept.
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'checkpoint', '--member', '가', '--member', '다']));
+  assert.equal(read(dir, 'tfc').checkpoint.raised_at, null);
+  assert.equal(state().back, 0);
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'raise', '--early', '오늘 안에 결제 막힘']));
+  assert.equal(read(dir, 'tfc').checkpoint.early, '오늘 안에 결제 막힘');
+  assert.equal(read(dir, 'tfc').recent[0].text, '체크포인트 올림 (돌아옴 0/2, 먼저: 오늘 안에 결제 막힘)');
+  // A member cannot set or raise one.
+  assert.match(refused(tf(dir, 'claude', 'c1', ['board', '--part', 'raise', '--early', 'x'])), /^관리 TF의 관리자만 할 수 있습니다\.$/);
+  // No checkpoint at all: raise --early makes one that is raised.
+  const other = project();
+  ok(tf(other, 'claude', 'm1', ['promote', '--name', 'tfe']));
+  ok(tf(other, 'claude', 'm1', ['board', '--part', 'raise', '--early', '급함']));
+  assert.deepEqual(
+    (({ roles, early }) => ({ roles, early }))(read(other, 'tfe').checkpoint),
+    { roles: [], early: '급함' },
+  );
+});
+
+test('0.10.4 must not be missed: the person\'s words kept with when it was put, a time only when named; due; told once; marks', () => {
+  const dir = project();
+  connect(dir, 'claude', 'k1');
+  connect(dir, 'claude', 'sec', 's2');
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfk', '--title', '모아 올리기 시험']));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '배포', '--conversation', 'claude:k1']));
+  const ask = (key, ...more) =>
+    tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', key, '--title', `물음 ${key}`, '--recommend', 'A', ...more]);
+  ok(ask('q1', '--must', '오늘 3시 반까지 답 없으면 알려줘', '--check-at', '2026-12-11 15:30'));
+  ok(ask('q2'));
+  const q1 = () => read(dir, 'tfk').asks.find((a) => a.key === 'q1');
+  assert.deepEqual(
+    { ...q1().must, at: typeof q1().must.at },
+    { text: '오늘 3시 반까지 답 없으면 알려줘', at: 'string', check_at: new Date(2026, 11, 11, 15, 30).toISOString() },
+  );
+  assert.equal(read(dir, 'tfk').asks.find((a) => a.key === 'q2').must, undefined);
+  // Written again: when it was first put up and its mark stay.
+  const first = q1();
+  ok(ask('q1', '--text', '고친 물음'));
+  assert.equal(q1().since, first.since);
+  assert.deepEqual(q1().must, first.must);
+  // No default condition; a time needs a mark; a time with its zone; one or the other target.
+  assert.equal(
+    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--key', 'q2'])),
+    '놓치면 안 됨 표시에는 사용자가 말한 알릴 조건을 --text에 사용자 말 그대로 적습니다(기본값 없음).',
+  );
+  assert.match(refused(ask('q3', '--check-at', '2026-12-11 15:30')), /^놓치면 안 됨 표시에는 사용자가 말한 알릴 조건을 --must에/);
+  assert.match(
+    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--key', 'q2', '--text', 'x', '--check-at', '내일'])),
+    /^--check-at은 시각입니다/,
+  );
+  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--text', 'x'])), /^--key <정할 것> 또는 --role <구성원> 중 하나만 줍니다\.$/);
+  assert.match(
+    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--key', 'q2', '--role', '배포', '--text', 'x'])),
+    /중 하나만 줍니다/,
+  );
+  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'due', '--key', 'q2'])), /^정할 것 'q2'에 놓치면 안 됨 표시가 없습니다\.$/);
+  // On a member line, with a zoned time; taken off with --off (a flag that takes no value).
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--role', '배포', '--text', '배포 전에 꼭 물어봐', '--check-at', '2026-12-11T15:30+09:00']));
+  assert.equal(read(dir, 'tfk').members[0].must.check_at, '2026-12-11T06:30:00.000Z');
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--key', 'q2', '--text', '다른 조건']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--off', '--key', 'q2']));
+  assert.equal(read(dir, 'tfk').asks.find((a) => a.key === 'q2').must, undefined);
+  // The manager sees a condition that is not a time met: kept once.
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'due', '--role', '배포', '--text', '배포 창이 열림']));
+  assert.match(ok(tf(dir, 'claude', 'm1', ['board', '--part', 'due', '--role', '배포'])), /바뀐 것이 없습니다/);
+  assert.equal(read(dir, 'tfk').members[0].must.due_text, '배포 창이 열림');
+  // The board and the status show the marks.
+  const board = fs.readFileSync(path.join(dir, '.head/tf/tfk/board.js'), 'utf8');
+  assert.match(board, /"must":\{"text":"오늘 3시 반까지 답 없으면 알려줘"/);
+  assert.match(board, /"must":\{"text":"배포 전에 꼭 물어봐"/);
+  const status = ok(tf(dir, 'claude', 'm1', ['status']));
+  assert.match(status, /- \[q1\] 물음 q1 .* · 놓치면 안 됨: '오늘 3시 반까지 답 없으면 알려줘'\(붙인 때 [^)]+\) · 확인 시각 [^ ]+ · 기다린 시간 [^·]+ · 아직 알리지 않음\n/);
+  assert.match(status, /- 배포 · 진행 .* · 놓치면 안 됨: '배포 전에 꼭 물어봐'.* · 조건 됨 [^ ]+\(배포 창이 열림\) · 아직 알리지 않음/);
+  // A conversation outside the TF (the one that tells the person) reads the marks and says it told, once.
+  const listed = ok(tf(dir, 'claude', 'sec', ['marks']));
+  assert.match(listed, /^- tfk\/정할 것 q1 · '모아 올리기 시험'의 물음 q1 · 놓치면 안 됨: '오늘 3시 반까지 답 없으면 알려줘'.* · 관리자 대화 claude:m1 · 알렸음 남기기: told --name tfk --key "q1"\n- tfk\/구성원 배포 · /);
+  assert.doesNotMatch(listed, /q2/);
+  assert.match(ok(tf(dir, 'claude', 'sec', ['told', '--name', 'tfk', '--key', 'q1', '--via', '디스코드'])), /^알렸음을 남겼습니다\([^)]+\): 정할 것 'q1'\./);
+  assert.match(ok(tf(dir, 'claude', 'sec', ['told', '--name', 'tfk', '--key', 'q1'])), /^이미 알렸습니다\([^)]+\): 정할 것 'q1'\. 다시 알리지 않습니다\./);
+  assert.equal(q1().must.told_via, '디스코드');
+  assert.match(ok(tf(dir, 'claude', 'sec', ['marks', '--name', 'tfk'])), /알렸음 [^ ]+\(디스코드\)/);
+  assert.match(refused(tf(dir, 'claude', 'sec', ['told', '--name', 'tfk', '--key', 'q2'])), /^정할 것 'q2'에 놓치면 안 됨 표시가 없습니다\.$/);
+  assert.match(refused(tf(dir, 'claude', 'sec', ['marks', '--name', 'none'])), /^관리 TF 'none'이 없습니다\.$/);
+  // Answered: off the board, so no longer waiting on the person.
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', 'A']));
+  assert.doesNotMatch(ok(tf(dir, 'claude', 'sec', ['marks'])), /q1/);
+  assert.equal(T.timeOf('2026-12-11 15:30:20'), new Date(2026, 11, 11, 15, 30, 20).toISOString());
+  assert.equal(T.timeOf('2026-12-11T06:30:00Z'), '2026-12-11T06:30:00.000Z');
+  assert.throws(() => T.timeOf('2026-12-11'), /--check-at은 시각입니다/);
 });

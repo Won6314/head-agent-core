@@ -5,6 +5,7 @@
 //   close (--close R | --keep R)… [--all close|keep] [--reason R] · add --role R --conversation ADDR
 //   remove (--close R | --keep R) [--reason X]
 //   spawn --role R --session S --prompt P · board --part P … · status · address <R|관리자>
+//   marks [--name N] · told --name N (--key K | --role R) [--via X]   (any conversation of the project, 0.10.4)
 // It finds the conversation itself (the nearest app among its ancestors and the conversation id
 // that app gives its shell) and the project: the folder the app recorded for that conversation (the
 // one its start hook and tool server use), else the nearest folder with .head/config.json above
@@ -107,15 +108,18 @@ export function caller({
   );
 }
 
-// --close and --keep may be given more than once (close: one per member); their values are kept as a list then.
-const MANY = new Set(['close', 'keep']);
+// --close, --keep and --member may be given more than once (close: one per member; a checkpoint's members); their
+// values are kept as a list then. --off takes no value. Keys may have a hyphen (--check-at).
+const MANY = new Set(['close', 'keep', 'member']);
+const FLAGS = new Set(['off']);
 function parse(argv) {
   const [action, ...rest] = argv;
   const options = {},
     words = [];
   for (let i = 0; i < rest.length; i++) {
-    const m = /^--([a-z]+)$/.exec(rest[i]);
-    if (m) {
+    const m = /^--([a-z][a-z-]*)$/.exec(rest[i]);
+    if (m && FLAGS.has(m[1])) options[m[1]] = true;
+    else if (m) {
       const value = rest[i + 1] ?? '';
       options[m[1]] = MANY.has(m[1]) && Object.hasOwn(options, m[1]) ? [options[m[1]], value].flat() : value;
       i++;
@@ -431,11 +435,43 @@ export const actions = {
     return `띄우는 중: '${role}'. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.`;
   },
   board(who, o) {
-    const did = T.withTf(who.project, (ctx) => {
+    const { did, tf } = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
-      return T.boardLine(ctx, tf, o.part, o);
+      return { did: T.boardLine(ctx, tf, o.part, o), tf };
     });
-    return did === 'same' ? '바뀐 것이 없습니다.' : `현황판을 고쳤습니다(${o.part}).`;
+    if (did === 'same') return '바뀐 것이 없습니다.';
+    const c = T.checkpointState(tf);
+    if (o.part === 'checkpoint')
+      return `현황판을 고쳤습니다(checkpoint). 이번 체크포인트: ${c.roles.map((r) => `'${r.role}'`).join(', ')}의 결과물이 모이면 올립니다. 구성원이 일을 끝냈거나 답 없이 더 할 것이 없어 결과와 정할 것을 내놓으면 그 줄을 끝남·기다림으로 고칩니다(그것이 돌아온 것). 그 사이 돌아온 것은 현황판에 쌓기만 합니다.`;
+    if (o.part === 'raise')
+      return `현황판을 고쳤습니다(raise). 체크포인트를 올렸습니다(돌아옴 ${c.back}/${c.roles.length}). 이 대화에 결과와 정할 것을 묶음마다 추천·기다리는 일과 함께 정리해 사용자에게 한 번에 보입니다.`;
+    return `현황판을 고쳤습니다(${o.part}).`;
+  },
+  // 0.10.4: the marked things still waiting on the person, in every open TF of this project (or one), for whoever tells
+  // the person of them (the secretary in an environment that has one). Any conversation of the project may read them.
+  marks(who, o) {
+    const name = given(o.name) ? validName(String(o.name).trim()) : null;
+    const tfs = T.allTfs(who.project).filter((t) => !name || t.name === name);
+    if (name && !tfs.length) T.E.E26(name);
+    const list = T.marks(tfs);
+    if (!list.length) return '놓치면 안 됨 표시가 붙은 기다리는 일이 없습니다.';
+    return list
+      .map(
+        (m) =>
+          `- ${m.tf}/${m.kind === 'ask' ? `정할 것 ${m.ref}` : `구성원 ${m.ref}`} · '${m.tfTitle}'의 ${m.title} · ${T.markLine(m.must, m.since)} · 관리자 대화 ${m.manager} · 알렸음 남기기: told --name ${m.tf} ${m.kind === 'ask' ? '--key' : '--role'} ${JSON.stringify(m.ref)}`,
+      )
+      .join('\n');
+  },
+  // 0.10.4: the person was told of a marked thing (once): kept on the mark. Any conversation of the project may say so.
+  told(who, o) {
+    const name = validName(String(o.name ?? '').trim());
+    const r = T.withTf(who.project, (ctx) => {
+      const tf = ctx.get(name);
+      if (!tf) T.E.E26(name);
+      if (tf.status !== 'open') T.E.E5(tf);
+      return T.told(ctx, tf, o);
+    });
+    return r.same ? `이미 알렸습니다(${r.at}): ${r.label}. 다시 알리지 않습니다.` : `알렸음을 남겼습니다(${r.at}): ${r.label}.`;
   },
   status(who) {
     const b = T.belonging(T.allTfs(who.project), who.host, who.id);
