@@ -7,7 +7,7 @@ import { locations, recordFile, atomicJSON, atomicText, noSymlink, readLoose } f
 import { hold, heldBy } from './lock.mjs';
 import { isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxName } from './inbox.mjs';
-import { allTfs, roleOf, withTf, fill, current, turnBase, requestFile, memberEnv, PLUGIN_ROOT } from './tf.mjs';
+import { allTfs, roleOf, withTf, fill, current, turnBase, requestFile, memberEnv, modelLine, PLUGIN_ROOT } from './tf.mjs';
 import * as claudeTurn from '../hosts/claude/turn.mjs';
 import * as codexTurn from '../hosts/codex/turn.mjs';
 import * as agyTurn from '../hosts/antigravity/turn.mjs';
@@ -211,7 +211,8 @@ export const startNew = (project, slot, run = spawn) => {
 
 // A TF member started by the project's own starter (project.mjs tfSpawnCommand): the command with the request
 // file last, waited for (up to two minutes). It starts the conversation with the request's env and prompt and
-// exits 0, or exits otherwise with its reason as its last line on stderr. null when it started; else the Error.
+// exits 0, or exits otherwise with its reason as its last line on stderr. {answer} when it started (its last stdout
+// line as JSON, null when it is none; 0.10.5: {model?, effort?} the conversation got); else {error}.
 export function startWith(project, command, file, run = spawnSync) {
   const r = run(command[0], [...command.slice(1), file], {
     cwd: project,
@@ -220,10 +221,19 @@ export function startWith(project, command, file, run = spawnSync) {
     timeout: 120000,
     windowsHide: true,
   });
-  if (r.error) return r.error;
-  if (r.status === 0) return null;
+  if (r.error) return { error: r.error };
+  if (r.status === 0) {
+    const last = String(r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop();
+    let answer = null;
+    try {
+      answer = last ? JSON.parse(last) : null;
+    } catch {
+      /* a starter that says nothing readable started it all the same */
+    }
+    return { answer: answer && typeof answer === 'object' ? answer : null };
+  }
   const said = String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean).pop();
-  return new Error(said || (r.signal ? `띄우기 명령이 멈췄습니다(${r.signal})` : `띄우기 명령이 ${r.status}로 끝났습니다`));
+  return { error: new Error(said || (r.signal ? `띄우기 명령이 멈췄습니다(${r.signal})` : `띄우기 명령이 ${r.status}로 끝났습니다`)) };
 }
 
 // A TF member's conversation closed by the project's own closer (project.mjs tfCloseCommand, 0.10.4): the command
@@ -371,8 +381,14 @@ function runChild(bin, args, { cwd, env }, started) {
     started(child);
   });
 }
+// The model and effort a TF member was started on (0.10.5), for its resumed turns: {} for any other conversation.
+function chosenOf(tf, host, id) {
+  const m = tf ? current(tf).find((x) => x.host === host && x.id === id) : null;
+  return { ...(m?.model ? { model: m.model } : {}), ...(m?.effort ? { effort: m.effort } : {}) };
+}
 // The arguments of one resumed turn, keeping what the conversation ran with (결정 C6).
 function resumeArgsOf(project, host, id, message, tf) {
+  const chosen = chosenOf(tf, host, id);
   if (host === 'claude')
     return claudeTurn.resumeArgs({
       id,
@@ -380,6 +396,7 @@ function resumeArgsOf(project, host, id, message, tf) {
       mode: claudeTurn.lastPermission(claudeTurn.transcriptOf(project, id)),
       tfProject: tf?.permission === 'project',
       pluginRoot: PLUGIN_ROOT,
+      ...chosen,
     });
   if (host === 'codex') {
     const presence = codexThreads.readPresence(project, id);
@@ -387,9 +404,10 @@ function resumeArgsOf(project, host, id, message, tf) {
       id,
       message,
       full: codexTurn.lastPermission(presence?.transcript_path) === 'full',
+      ...chosen,
     });
   }
-  return agyTurn.resumeArgs({ id, message, full: tf?.permission === 'full' });
+  return agyTurn.resumeArgs({ id, message, full: tf?.permission === 'full', ...chosen });
 }
 // A resumed turn keeps the conversation's kind: a person's gets HEAD_CONTEXT_PERSON=1, a copy not.
 const resumeEnv = (project, host, id) =>
@@ -504,7 +522,7 @@ export async function runNew(project, slot) {
   const request = readLoose(file);
   fs.rmSync(file, { force: true });
   if (!request) return;
-  const { tf: name, role, host, session, prompt, permission } = request;
+  const { tf: name, role, host, session, prompt, permission, model, effort } = request;
   const lockBase =
     host === 'claude' ? turnBase(project, 'claude', request.id) : path.join(path.dirname(file), `new-${slot}`);
   const h = hold(lockBase);
@@ -524,22 +542,28 @@ export async function runNew(project, slot) {
     else {
       done = await runChild(
         bin,
-        ADAPTERS[host].newArgs({ id: request.id, prompt, permission, pluginRoot: PLUGIN_ROOT }),
+        ADAPTERS[host].newArgs({ id: request.id, prompt, permission, pluginRoot: PLUGIN_ROOT, model, effort }),
         { cwd: project, env },
         () => {},
       );
       r = ADAPTERS[host].parse(done.stdout, done.stderr, done.code);
     }
     id = r.id && /^[A-Za-z0-9_-]+$/.test(r.id) ? r.id : null;
-    const cause = id ? null : noIdCause(r, done);
+    // 0.10.5: a member started on a chosen model whose first turn failed did not start: an app that does not know the
+    // name (Claude, Codex) still opens the conversation and fails its first turn. Its place goes as a failed spawn's.
+    const refused = Boolean(id && (model || effort) && !r.ok);
+    const cause = !id ? noIdCause(r, done) : refused ? { reason: `${modelLine({ model, effort })}로 첫 턴이 실패함: ${r.error}` } : null;
     let manager = null;
     withTf(project, (ctx) => {
       const tf = ctx.get(name);
       if (!tf) return;
       manager = tf.manager;
-      if (id) fill(ctx, tf, { slot, host, id });
+      if (id && !refused) fill(ctx, tf, { slot, host, id });
       else {
-        const member = current(tf).find((m) => m.slot === slot);
+        // Its start hook may have filled the place already (a refused first turn still ran it).
+        const member =
+          current(tf).find((m) => m.slot === slot) ||
+          (refused ? current(tf).find((m) => m.host === host && m.id === id) : null);
         if (member) {
           member.removed_at = nowIso();
           member.removed_reason = `띄우기 실패: ${cause.reason}`;
@@ -547,7 +571,7 @@ export async function runNew(project, slot) {
         } else ctx.render(tf);
       }
     });
-    if (id)
+    if (id && !refused)
       appendResult(project, host, id, {
         since,
         ended: nowIso(),

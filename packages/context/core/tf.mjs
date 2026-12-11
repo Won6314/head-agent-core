@@ -21,6 +21,8 @@ import { sessions } from './sessions.mjs';
 //                was put, check_at?: a time the person named, due_at?, due_text?: when the manager saw the condition
 //                met, told_at?, told_via?: when someone told the person of it}. A member line keeps status_at, when
 //                its status last changed.
+//                (0.10.5) model?, effort?: on a spawned member line, the model and reasoning effort it was started
+//                with, only when the manager gave them (a member started on its app's default has neither).
 //   board.js  — tfBoard(<JSON>); the board page (board.html, a copy of assets/tf-board.html)
 //                loads it again every 2 seconds.
 // This module is the only writer of these files, always under .head/tf/.all.lock (withTf). It
@@ -110,6 +112,12 @@ export const E = {
   E40: (what) => fail('E40', `${what}에 필수 확인 표시가 없습니다.`),
   E41: () => fail('E41', '--key <정할 것> 또는 --role <구성원> 중 하나만 줍니다.'),
   E42: () => fail('E42', '체크포인트에는 이번에 결과물이 모여야 할 구성원을 --member <맡은 일>로 하나 이상 줍니다(여러 번).'),
+  // 0.10.5: a member started on a model and reasoning effort the manager chose.
+  E43: (flag) =>
+    fail(
+      'E43',
+      `${flag}에는 그 앱이 아는 이름 하나를 줍니다(영문·숫자·._:/[]- 80자 이하, 빈 값 안 됨). 고르지 않으려면 ${flag}를 빼면 그 앱의 기본으로 뜹니다.`,
+    ),
   // 0.10.4: letting a member go says what becomes of its conversation; there is no default.
   E30: () =>
     fail(
@@ -337,8 +345,21 @@ export function removeMember(ctx, tf, role, reason, left) {
   ctx.save(tf);
   return member;
 }
+// 0.10.5 spawn --model / --effort: a name as the app takes it, passed on as given (the core keeps no list of
+// models: they differ by app and change). undefined when not given; a value of another shape is E43.
+const CHOICE = /^[A-Za-z0-9._:/\[\]-]{1,80}$/;
+export function choiceOf(value, flag) {
+  if (value === undefined) return undefined;
+  const v = String(value).trim();
+  if (!CHOICE.test(v)) E.E43(flag);
+  return v;
+}
+// What a member line says of the model it was started on: '모델 haiku', '모델 haiku · 추론 low', '추론 low'; '' for none.
+export const modelLine = (m) =>
+  [m?.model ? `모델 ${m.model}` : '', m?.effort ? `추론 ${m.effort}` : ''].filter(Boolean).join(' · ');
 // ②-5 spawn: an empty place for a conversation still being started (slot), with its request file.
-export function reserve(ctx, tf, { role, host, id, slot, session }) {
+// model, effort (0.10.5): what the manager chose, kept on the line when given.
+export function reserve(ctx, tf, { role, host, id, slot, session, model, effort }) {
   if (taken(tf, role)) E.E6();
   const at = nowIso();
   const member = {
@@ -349,12 +370,30 @@ export function reserve(ctx, tf, { role, host, id, slot, session }) {
     slot,
     session,
     how: 'spawned',
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
     status: '진행',
     next: '',
     added_at: at,
     updated_at: at,
   };
   tf.members = [...(tf.members || []), member];
+  ctx.save(tf);
+  return member;
+}
+// 0.10.5: the model and effort the starter says the conversation actually got (an alias may come back as the model
+// it names); a value it does not say is left out. The line is found by its slot, or (its start hook already filled
+// it) by the conversation's id. Same as before: nothing.
+export function started(ctx, tf, { slot, host, id }, { model, effort } = {}) {
+  const member =
+    current(tf).find((m) => m.slot === slot) || (id ? current(tf).find((m) => m.host === host && m.id === id) : null);
+  if (!member) return null;
+  const want = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+  if ((member.model || undefined) === want.model && (member.effort || undefined) === want.effort) return member;
+  delete member.model;
+  delete member.effort;
+  Object.assign(member, want);
+  member.updated_at = nowIso();
   ctx.save(tf);
   return member;
 }
@@ -671,6 +710,8 @@ export function boardData(project, tf) {
       updated_at: m.updated_at || null,
       status_at: m.status_at || null,
       ...(m.must ? { must: m.must } : {}),
+      ...(m.model ? { model: m.model } : {}),
+      ...(m.effort ? { effort: m.effort } : {}),
     })),
     updated_at: tf.updated_at || nowIso(),
   };
@@ -725,6 +766,7 @@ function statusLines(project, tf) {
     const bits = [
       `- ${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail ? ` · 상세: ${m.detail}` : ''}`,
       m.id ? `${m.host}:${m.id}` : `${m.host}: 띄우는 중`,
+      ...(modelLine(m) ? [modelLine(m)] : []),
       ...(running(project, m) ? ['도는 중'] : []),
       ...(last ? [`마지막 턴: ${last.result}${last.ended ? ` ${last.ended}` : ''}`] : []),
       ...(m.must ? [markLine(m.must, m.status === '기다림' && m.status_at ? m.status_at : m.must.at)] : []),

@@ -15,7 +15,7 @@ import { deliverToCodex } from '../hosts/codex/deliver.mjs';
 import { writePresence as codexPresence, drain } from '../hosts/codex/threads.mjs';
 import { antigravityPeer } from '../hosts/antigravity/peer.mjs';
 import { transcriptsOf } from '../hosts/claude/process.mjs';
-import { actions } from './tf.mjs';
+import { actions, deps } from './tf.mjs';
 import { runHook } from './hook-run.mjs';
 
 // The receive branch (상세변경계획 B ⑤ R1~R12) and a spawn's first turn, with stand-ins for the
@@ -798,4 +798,146 @@ test('0.10.3 the runner in its own scope: with a user systemd that answers, syst
   } finally {
     resetScope();
   }
+});
+
+// 0.10.5: a member started on a chosen model and effort.
+test('0.10.5 the project starter gets --model/--effort in the request and says what it started on; an older starter is told as ignored; a refusal is E15 with its words', () => {
+  const dir = project();
+  sessions(dir, { host: 'claude' }).load({ name: 's1', conversation_id: 'cm5' });
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf5', host: 'claude', id: 'cm5' }));
+  const who = { host: 'claude', id: 'cm5', project: dir };
+  const config = path.join(dir, '.head/config.json');
+  const base = JSON.parse(fs.readFileSync(config, 'utf8'));
+  const members = () => JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf5/tf.json'), 'utf8')).members;
+  const starter = path.join(fresh('starter5'), 'start.cjs');
+  const kept = path.join(path.dirname(starter), 'kept.json');
+  fs.writeFileSync(
+    starter,
+    `const fs = require('fs'); const [mode, file] = process.argv.slice(2);
+const request = JSON.parse(fs.readFileSync(file, 'utf8')); fs.writeFileSync(${JSON.stringify(kept)}, JSON.stringify(request));
+if (mode === 'refuse') { console.error('모바일챗 띄우기: 모르는 모델 \\'' + request.model + '\\'입니다(띄우지 않음). 이 앱에서 고를 수 있는 모델: haiku, sonnet'); process.exit(1); }
+if (mode === 'old') { console.log(JSON.stringify({ ok: true, conversationId: request.id })); process.exit(0); }
+console.log(JSON.stringify({ ok: true, conversationId: request.id, ...(request.model ? { model: 'claude-' + request.model + '-5-5' } : {}), ...(request.effort ? { effort: request.effort } : {}) }));`,
+  );
+  const setting = (mode) =>
+    fs.writeFileSync(config, JSON.stringify({ ...base, tf_spawn: { claude: [process.execPath, starter, mode] } }));
+  setting('new');
+  assert.equal(
+    actions.spawn(who, { role: '가벼운', session: 's1', prompt: '해 줘', model: 'haiku', effort: 'low' }),
+    "띄웠습니다: '가벼운'(이 프로젝트의 띄우기 명령, 모델 claude-haiku-5-5 · 추론 low). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.",
+  );
+  const got = JSON.parse(fs.readFileSync(kept, 'utf8'));
+  assert.deepEqual([got.model, got.effort], ['haiku', 'low']);
+  let m = members().find((x) => x.role === '가벼운');
+  assert.deepEqual([m.model, m.effort], ['claude-haiku-5-5', 'low'], 'what it started on, as the starter says');
+  // Filled by its start hook before the starter answered: found by its id all the same.
+  setting('new');
+  const was = deps.startWith;
+  deps.startWith = (project, command, file) => {
+    const request = JSON.parse(fs.readFileSync(file, 'utf8'));
+    T.withTf(project, (ctx) => T.fill(ctx, ctx.get('tf5'), { slot: request.slot, host: 'claude', id: request.id }));
+    return { answer: { ok: true, conversationId: request.id, model: 'claude-sonnet-5-5' } };
+  };
+  try {
+    actions.spawn(who, { role: '이미 참', session: 's1', prompt: '해 줘', model: 'sonnet' });
+  } finally {
+    deps.startWith = was;
+  }
+  m = members().find((x) => x.role === '이미 참');
+  assert.deepEqual([m.model, 'slot' in m], ['claude-sonnet-5-5', false]);
+  // None given: nothing in the request, nothing on the line.
+  actions.spawn(who, { role: '기본', session: 's1', prompt: '해 줘' });
+  assert.equal('model' in JSON.parse(fs.readFileSync(kept, 'utf8')), false);
+  assert.equal('model' in members().find((x) => x.role === '기본'), false);
+  // A starter from before 0.10.5 (it says no model): started on the app's default, told so, nothing on the line.
+  setting('old');
+  assert.match(
+    actions.spawn(who, { role: '옛', session: 's1', prompt: '해 줘', model: 'haiku', effort: 'low' }),
+    /이 프로젝트의 띄우기 명령이 --model·--effort를 받지 않아\(0\.10\.5 전의 띄우기 명령\) 그 앱의 기본으로 떴습니다\.$/,
+  );
+  m = members().find((x) => x.role === '옛');
+  assert.equal('model' in m || 'effort' in m, false);
+  // A name the app does not know: refused with the starter's words, the roster as it was.
+  setting('refuse');
+  const before = members();
+  assert.throws(
+    () => actions.spawn(who, { role: '모름', session: 's1', prompt: 'x', model: 'nope' }),
+    (e) =>
+      e.code === 'E15' &&
+      e.message ===
+        "띄우지 못했습니다: 모바일챗 띄우기: 모르는 모델 'nope'입니다(띄우지 않음). 이 앱에서 고를 수 있는 모델: haiku, sonnet. 명단은 되돌렸습니다.",
+  );
+  assert.deepEqual(members(), before);
+});
+
+test('0.10.5 the command line (no starter): each app starts the member on the chosen model and effort and keeps them on its resumed turns; a refused first turn lets the place go and tells the manager', async () => {
+  const dir = project();
+  sessions(dir, { host: 'codex' }).load({ name: 's1', conversation_id: 'mgr5' });
+  codexWindow(dir, 'mgr5');
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf6', host: 'codex', id: 'mgr5' }));
+  const tfJson = () => JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf6/tf.json'), 'utf8'));
+  const who = { host: 'codex', id: 'mgr5', project: dir };
+  // Codex: -m and the model_reasoning_effort setting, first and resumed.
+  plan({ newId: 'cx-5' });
+  actions.spawn(who, { role: '코덱스', session: 's1', prompt: '해 줘', model: 'gpt-x', effort: 'low' });
+  const [first] = await until(() => log().length && log(), 'codex first turn');
+  assert.deepEqual(first.argv.slice(-5), ['-m', 'gpt-x', '-c', 'model_reasoning_effort="low"', '해 줘']);
+  await until(() => tfJson().members[0].id === 'cx-5', 'filled');
+  await until(() => results(dir, 'codex', 'cx-5').length, 'first result');
+  await until(() => lockGone(dir, 'codex', 'cx-5'), 'first turn released');
+  plan();
+  await queueFor('codex')(dir, 'cx-5', { from: 'codex:mgr5', text: '다음' });
+  await runTurns(dir, 'codex', 'cx-5');
+  // (the first turn's runner may take it itself on its way out)
+  const resumed = (await until(() => log().length && log(), 'resumed turn'))[0].argv;
+  assert.deepEqual(resumed.slice(0, 2), ['exec', 'resume']);
+  assert.deepEqual(resumed.slice(-4, -2), ['-c', 'model_reasoning_effort="low"']);
+  assert.ok(resumed.includes('-m') && resumed[resumed.indexOf('-m') + 1] === 'gpt-x');
+  // Antigravity and Claude adapters: --model and --effort on both kinds of turn; none given, none passed.
+  for (const [host, adapter] of [
+    ['antigravity', await import('../hosts/antigravity/turn.mjs')],
+    ['claude', await import('../hosts/claude/turn.mjs')],
+  ]) {
+    const a = adapter.newArgs({ id: 'i', prompt: 'p', permission: 'full', model: 'm1', effort: 'high' });
+    const b = adapter.resumeArgs({ id: 'i', message: 'p', model: 'm1', effort: 'high' });
+    for (const args of [a, b]) {
+      assert.equal(args[args.indexOf('--model') + 1], 'm1', host);
+      assert.equal(args[args.indexOf('--effort') + 1], 'high', host);
+    }
+    for (const args of [adapter.newArgs({ id: 'i', prompt: 'p' }), adapter.resumeArgs({ id: 'i', message: 'p' })])
+      assert.equal(args.includes('--model') || args.includes('--effort'), false, host);
+  }
+  // Claude through runNew: the flags before the prompt; a first turn that fails on the chosen name lets the place go.
+  T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf7', host: 'codex', id: 'mgr7' }));
+  sessions(dir, { host: 'codex' }).load({ name: 's1', conversation_id: 'mgr7' });
+  codexWindow(dir, 'mgr7');
+  const slot = 'slot-7',
+    id = '77777777-2222-4333-8444-555555555555';
+  T.withTf(dir, (ctx) =>
+    T.reserve(ctx, ctx.get('tf7'), { role: '모름', host: 'claude', id, slot, session: 's1', model: 'nope' }),
+  );
+  T.writeRequest(dir, slot, { tf: 'tf7', role: '모름', host: 'claude', id, session: 's1', prompt: '첫 지시', permission: 'full', model: 'nope' });
+  // Its start hook filled the place during the first turn (as a real one does).
+  T.withTf(dir, (ctx) => T.fill(ctx, ctx.get('tf7'), { slot, host: 'claude', id }));
+  plan({ newResult: 'fail' });
+  await runNew(dir, slot);
+  const call = log()[0].argv;
+  assert.deepEqual(call.slice(-4), ['--model', 'nope', '--', '첫 지시']);
+  const place = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf7/tf.json'), 'utf8')).members[0];
+  assert.equal(place.removed_reason, '띄우기 실패: 모델 nope로 첫 턴이 실패함: 시험 오류');
+  assert.equal(T.current(T.allTfs(dir).find((t) => t.name === 'tf7')).length, 0, 'not on the roster');
+  const told = await until(() => {
+    const got = drain(dir, 'mgr7');
+    return got.length && got;
+  }, 'manager told');
+  assert.match(told[0].text, /^`claude:77777777` 대화에 메시지를 넣지 못했습니다: 띄우기 실패: 모델 nope로 첫 턴이 실패함: 시험 오류\.\n전하지 못한 말:\n첫 지시$/);
+  // The same failure with no model chosen keeps the place, as before (a failed first turn of a started conversation).
+  const slot2 = 'slot-8',
+    id2 = '88888888-2222-4333-8444-555555555555';
+  T.withTf(dir, (ctx) => T.reserve(ctx, ctx.get('tf7'), { role: '기본', host: 'claude', id: id2, slot: slot2, session: 's1' }));
+  T.writeRequest(dir, slot2, { tf: 'tf7', role: '기본', host: 'claude', id: id2, session: 's1', prompt: 'x', permission: 'full' });
+  plan({ newResult: 'fail' });
+  await runNew(dir, slot2);
+  const kept = T.current(T.allTfs(dir).find((t) => t.name === 'tf7'));
+  assert.deepEqual(kept.map((m) => [m.role, m.id]), [['기본', id2]]);
 });

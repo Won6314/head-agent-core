@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="head-tf-board" content="0.10.4">
+<meta name="head-tf-board" content="0.10.5">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>관리 TF 현황판</title>
 <style>
@@ -50,6 +50,7 @@
   .who .in { color: var(--run); }
   .must { font-size: 11px; font-weight: 700; color: var(--stop); border: 1px solid var(--stop); border-radius: 10px; padding: 0 6px; white-space: nowrap; flex: none; }
   .waited { font-size: 12px; color: var(--stop); white-space: nowrap; flex: none; }
+  .model { font-size: 11px; color: var(--mute); border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; white-space: nowrap; flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
@@ -183,6 +184,10 @@
   function where(row) {
     return [row.host, row.session].filter(Boolean).join(' · ');
   }
+  // 0.10.5: the model (and reasoning effort) a member was started on, only when the manager chose them.
+  function modelOf(row) {
+    return [row.model || '', row.effort ? '추론 ' + row.effort : ''].filter(Boolean).join(' · ');
+  }
   function drawAsks() {
     var box = el('asks');
     box.textContent = '';
@@ -217,10 +222,11 @@
       var key = r.id || r.role;
       var line = document.createElement('div');
       line.className = 'row' + (key in openRows ? ' opened' : '');
-      line.title = [where(r), r.detail].filter(Boolean).join('\n');
+      line.title = [where(r), modelOf(r), r.detail].filter(Boolean).join('\n');
       line.appendChild(text('span', r.role, 'name'));
       line.appendChild(text('span', r.status, 'badge ' + (BADGE[r.status] || 'done')));
       line.appendChild(text('span', r.pending ? '띄우는 중' : r.next, 'next'));
+      if (modelOf(r)) line.appendChild(text('span', r.model || modelOf(r), 'model'));
       if (r.must) mustTag(line, r.must, r.status === '기다림' && r.status_at ? r.status_at : r.must.at);
       if (r.running) line.appendChild(text('span', '도는 중', 'spin'));
       line.appendChild(text('span', '›', 'go'));
@@ -230,6 +236,7 @@
       var open = document.createElement('div');
       open.className = 'open';
       if (where(r)) open.appendChild(text('div', where(r)));
+      if (modelOf(r)) open.appendChild(text('div', (r.model ? '모델 ' : '') + modelOf(r)));
       if (r.detail) open.appendChild(text('div', r.detail));
       if (r.must) open.appendChild(text('div', mustMore(r.must), 'warn'));
       if (r.pending) { open.appendChild(text('div', '띄우는 중 — 첫 턴이 끝나면 들어갈 수 있습니다')); box.appendChild(open); return; }

@@ -28,20 +28,28 @@ export function lastPermission(transcript) {
   }
   return null;
 }
-export const newArgs = ({ prompt, permission }) => [
+// model, effort (0.10.5): a TF member's chosen model (-m) and reasoning effort (the model_reasoning_effort setting),
+// on its first turn and every resumed one.
+const chosen = ({ model, effort }) => [
+  ...(model ? ['-m', model] : []),
+  ...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
+];
+export const newArgs = ({ prompt, permission, model, effort }) => [
   'exec',
   '--skip-git-repo-check',
   '--json',
   ...(permission === 'project' ? [] : ['-s', 'danger-full-access']),
+  ...chosen({ model, effort }),
   prompt,
 ];
 // `exec resume` takes no -s (measured: "unexpected argument '-s'").
-export const resumeArgs = ({ id, message, full }) => [
+export const resumeArgs = ({ id, message, full, model, effort }) => [
   'exec',
   'resume',
   '--skip-git-repo-check',
   '--json',
   ...(full ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+  ...chosen({ model, effort }),
   id,
   message,
 ];

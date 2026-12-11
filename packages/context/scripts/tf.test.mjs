@@ -861,7 +861,7 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
     data = path.join(dir, '.head/tf/tfb/board.js');
   const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   const plugin = JSON.parse(fs.readFileSync(path.resolve('plugin.json'), 'utf8')).version;
-  assert.equal(T.boardVersion(asset), '0.10.4');
+  assert.equal(T.boardVersion(asset), '0.10.5');
   assert.equal(T.newerBoard(T.boardVersion(asset), plugin), false, 'the page is not newer than the plugin');
   assert.equal(fs.readFileSync(page, 'utf8'), asset);
   // An older core (no mark) drew its page: the next drawing puts this one back.
@@ -1252,4 +1252,79 @@ test('0.10.4 must-check (필수 확인): the person\'s words kept with when it w
   assert.equal(T.timeOf('2026-12-11 15:30:20'), new Date(2026, 11, 11, 15, 30, 20).toISOString());
   assert.equal(T.timeOf('2026-12-11T06:30:00Z'), '2026-12-11T06:30:00.000Z');
   assert.throws(() => T.timeOf('2026-12-11'), /--check-at은 시각입니다/);
+});
+
+// 0.10.5 (0.10.5-구성원-모델지정-명세).
+test('0.10.5 spawn --model/--effort: kept on the request and the member line (status, board) only when given; a bad shape is E43 and nothing is written', () => {
+  const dir = project();
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
+  const before = read(dir, 'tf1');
+  for (const [flag, value] of [
+    ['--model', ''],
+    ['--model', 'two words'],
+    ['--effort', ' '],
+    ['--model', 'a'.repeat(81)],
+  ])
+    assert.match(
+      refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--prompt', 'x', flag, value])),
+      new RegExp(`^${flag}에는 그 앱이 아는 이름 하나를 줍니다.*${flag}를 빼면 그 앱의 기본으로 뜹니다\\.$`),
+    );
+  assert.deepEqual(read(dir, 'tf1').members, before.members);
+  const was = deps.startNew;
+  deps.startNew = () => null;
+  try {
+    assert.equal(
+      actions.spawn(
+        { host: 'claude', id: 'm1', project: dir },
+        { role: '가벼운 일', session: 's1', prompt: '해 줘', model: 'haiku', effort: 'low' },
+      ),
+      "띄우는 중: '가벼운 일'(모델 haiku · 추론 low). 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다. 그 앱이 이 이름을 모르면 첫 턴이 실패해 명단에서 빠지고 이 대화로 까닭이 옵니다.",
+    );
+    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', prompt: '해 줘' });
+    actions.spawn(
+      { host: 'claude', id: 'm1', project: dir },
+      { role: '강도만', session: 's1', prompt: '해 줘', effort: 'high' },
+    );
+  } finally {
+    deps.startNew = was;
+  }
+  const [light, plain, effortOnly] = read(dir, 'tf1').members;
+  assert.deepEqual([light.model, light.effort], ['haiku', 'low']);
+  assert.equal('model' in plain || 'effort' in plain, false, 'none given: the line says nothing of a model');
+  assert.deepEqual([effortOnly.model, effortOnly.effort], [undefined, 'high']);
+  const request = JSON.parse(fs.readFileSync(path.join(dir, '.head/state/turn', `new-${light.slot}.json`), 'utf8'));
+  assert.deepEqual([request.model, request.effort], ['haiku', 'low']);
+  const bare = JSON.parse(fs.readFileSync(path.join(dir, '.head/state/turn', `new-${plain.slot}.json`), 'utf8'));
+  assert.equal('model' in bare || 'effort' in bare, false);
+  const status = ok(tf(dir, 'claude', 'm1', ['status']));
+  assert.match(status, /^- 가벼운 일 · 진행 · claude:[0-9a-f-]{36} · 모델 haiku · 추론 low$/m);
+  assert.match(status, /^- 기본 · 진행 · claude:[0-9a-f-]{36}$/m);
+  assert.match(status, /^- 강도만 · 진행 · claude:[0-9a-f-]{36} · 추론 high$/m);
+  const board = fs.readFileSync(path.join(dir, '.head/tf/tf1/board.js'), 'utf8');
+  const rows = JSON.parse(board.slice('tfBoard('.length, board.lastIndexOf(');'))).rows;
+  assert.deepEqual(
+    rows.map((r) => [r.role, r.model, r.effort]),
+    [
+      ['가벼운 일', 'haiku', 'low'],
+      ['기본', undefined, undefined],
+      ['강도만', undefined, 'high'],
+    ],
+  );
+  // The page shows it on the member line (and the version it carries is this core's).
+  const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
+  assert.equal(T.boardVersion(asset), '0.10.5');
+  assert.match(asset, /function modelOf\(row\)/);
+});
+
+test('0.10.5 the manager instructions and the skill: one broad line on choosing a model, no model named', () => {
+  const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
+  const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
+  assert.match(body, /`spawn --role <맡은 일> --session <작업 세션> --prompt <첫 지시> \[--model <모델>\] \[--effort <추론 강도>\]`/);
+  assert.match(
+    body,
+    /^- 모델과 추론 강도는 맡길 일의 무게에 맞게 골라 주고, 사용자가 모델을 말했으면 그대로 따르며, 판단이 서지 않으면 주지 않는다\(그 앱의 기본으로 뜬다\)\./m,
+  );
+  assert.match(skill, /\[--model <모델>\] \[--effort <추론 강도>\]/);
+  for (const text of [body, skill])
+    assert.doesNotMatch(text, /\b(haiku|sonnet|opus|fable|gpt-[0-9]|gemini|o3)\b/i, 'no model name in the instructions');
 });
