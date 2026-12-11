@@ -149,13 +149,13 @@
     var d = new Date(iso);
     return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
   }
-  // The "must not be missed" mark: a tag and how long it has waited on the line; the words when opened.
+  // The must-check mark (필수 확인): a tag and how long it has waited on the line; the words when opened.
   function mustTag(line, must, since) {
-    line.appendChild(text('span', '놓치면 안 됨', 'must'));
+    line.appendChild(text('span', '필수 확인', 'must'));
     if (since) line.appendChild(text('span', waited(since) + ' 기다림', 'waited'));
   }
   function mustMore(must) {
-    var bits = ['놓치면 안 됨: ' + must.text + ' (' + hm(must.at) + ' 붙임)'];
+    var bits = ['필수 확인: ' + must.text + ' (' + hm(must.at) + ' 붙임)'];
     if (must.check_at) bits.push('확인 ' + hm(must.check_at));
     if (must.due_at) bits.push('조건 됨 ' + hm(must.due_at));
     if (must.told_at) bits.push('알렸음 ' + hm(must.told_at));
