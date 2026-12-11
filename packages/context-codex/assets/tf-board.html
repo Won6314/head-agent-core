@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="head-tf-board" content="0.10.3">
+<meta name="head-tf-board" content="0.10.4">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>관리 TF 현황판</title>
 <style>
@@ -41,6 +41,15 @@
   .recent summary { font-size: 13px; color: var(--mute); }
   .recent ul { margin: 0 0 10px; padding-left: 20px; }
   .recent li { font-size: 13px; color: var(--mute); margin: 3px 0; }
+  .cp { margin: 14px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  .cp-line { display: flex; gap: 8px; align-items: center; }
+  .cp-name { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .raised { color: #fff; background: var(--ask); }
+  .who { color: var(--mute); font-size: 12px; margin-top: 4px; }
+  .who span { margin-right: 8px; white-space: nowrap; }
+  .who .in { color: var(--run); }
+  .must { font-size: 11px; font-weight: 700; color: var(--stop); border: 1px solid var(--stop); border-radius: 10px; padding: 0 6px; white-space: nowrap; flex: none; }
+  .waited { font-size: 12px; color: var(--stop); white-space: nowrap; flex: none; }
 </style>
 </head>
 <body>
@@ -48,6 +57,7 @@
   <h1 id="title">관리 TF</h1>
   <div class="sub" id="sub"></div>
   <div class="problem" id="problem">현황판 파일을 읽지 못합니다 — 다시 열어 주세요</div>
+  <div class="cp" id="cp" style="display:none"></div>
   <h2 id="asks-head">정할 것</h2>
   <div id="asks"></div>
   <h2 id="rows-head">구성원</h2>
@@ -62,7 +72,7 @@
   var RECENT_SHOWN = 5;
   var ACK_WAIT = 500;
   var failures = 0;
-  var data = null, drawn = '';
+  var data = null, drawn = '', drawnMinute = 0;
   var openAsks = {}, openRows = {}, waiting = {};
   var framed = (function () { try { return window.self !== window.top; } catch (e) { return true; } })();
   var el = function (id) { return document.getElementById(id); };
@@ -127,6 +137,49 @@
     clearTimeout(waiting[m.id]);
     delete waiting[m.id];
   });
+  // How long a thing has waited, short.
+  function waited(iso) {
+    var minutes = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+    if (!(minutes >= 1)) return '방금';
+    if (minutes < 60) return minutes + '분';
+    if (minutes < 1440) return Math.floor(minutes / 60) + '시간';
+    return Math.floor(minutes / 1440) + '일';
+  }
+  function hm(iso) {
+    var d = new Date(iso);
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+  // The "must not be missed" mark: a tag and how long it has waited on the line; the words when opened.
+  function mustTag(line, must, since) {
+    line.appendChild(text('span', '놓치면 안 됨', 'must'));
+    if (since) line.appendChild(text('span', waited(since) + ' 기다림', 'waited'));
+  }
+  function mustMore(must) {
+    var bits = ['놓치면 안 됨: ' + must.text + ' (' + hm(must.at) + ' 붙임)'];
+    if (must.check_at) bits.push('확인 ' + hm(must.check_at));
+    if (must.due_at) bits.push('조건 됨 ' + hm(must.due_at));
+    if (must.told_at) bits.push('알렸음 ' + hm(must.told_at));
+    return bits.join(' · ');
+  }
+  // This checkpoint: what it gathers, how many came back, whether it went up to the person.
+  function drawCheckpoint() {
+    var box = el('cp'), c = data.checkpoint;
+    box.textContent = '';
+    box.style.display = c ? '' : 'none';
+    if (!c) return;
+    var head = document.createElement('div');
+    head.className = 'cp-line';
+    head.appendChild(text('span', c.title || '이번 체크포인트', 'cp-name'));
+    head.appendChild(text('span', '돌아옴 ' + c.back + '/' + c.roles.length, 'badge ' + (c.back >= c.roles.length ? 'run' : 'wait')));
+    head.appendChild(text('span', c.raised_at ? '올림 ' + hm(c.raised_at) : '모으는 중', 'badge ' + (c.raised_at ? 'raised' : 'done')));
+    box.appendChild(head);
+    if (c.roles.length) {
+      var who = document.createElement('div');
+      who.className = 'who';
+      c.roles.forEach(function (r) { who.appendChild(text('span', (r.back ? '✓ ' : '· ') + r.role + (r.left ? '(빠짐)' : ''), r.back ? 'in' : '')); });
+      box.appendChild(who);
+    }
+  }
   function where(row) {
     return [row.host, row.session].filter(Boolean).join(' · ');
   }
@@ -143,9 +196,11 @@
       s.appendChild(text('span', String(i + 1), 'n'));
       // Asks written before short titles (0.10.0) have their question as the title.
       s.appendChild(text('span', a.title || a.text, 't'));
+      if (a.must) mustTag(s, a.must, a.since || a.at);
       if (a.title && a.recommend) s.appendChild(text('span', a.recommend, 'rec'));
       d.appendChild(s);
       var more = [];
+      if (a.must) more.push(mustMore(a.must));
       if (a.title && a.text) more.push(a.text);
       if (!a.title && a.recommend) more.push('추천: ' + a.recommend);
       if (a.waiting) more.push('기다리는 일: ' + a.waiting);
@@ -166,6 +221,7 @@
       line.appendChild(text('span', r.role, 'name'));
       line.appendChild(text('span', r.status, 'badge ' + (BADGE[r.status] || 'done')));
       line.appendChild(text('span', r.pending ? '띄우는 중' : r.next, 'next'));
+      if (r.must) mustTag(line, r.must, r.status === '기다림' && r.status_at ? r.status_at : r.must.at);
       if (r.running) line.appendChild(text('span', '도는 중', 'spin'));
       line.appendChild(text('span', '›', 'go'));
       line.onclick = function () { enter(r); };
@@ -175,6 +231,7 @@
       open.className = 'open';
       if (where(r)) open.appendChild(text('div', where(r)));
       if (r.detail) open.appendChild(text('div', r.detail));
+      if (r.must) open.appendChild(text('div', mustMore(r.must), 'warn'));
       if (r.pending) { open.appendChild(text('div', '띄우는 중 — 첫 턴이 끝나면 들어갈 수 있습니다')); box.appendChild(open); return; }
       if (r.running && (r.host === 'claude' || r.host === 'antigravity'))
         open.appendChild(text('div', '지금 명령줄 턴이 돌고 있어 열면 기록이 겹칠 수 있습니다', 'warn'));
@@ -206,12 +263,19 @@
     if (!data) return;
     el('sub').textContent = [data.goal, ago(data.updated_at)].filter(Boolean).join(' · ');
     var json = JSON.stringify(data);
-    if (!again && json === drawn) return;
+    // The same data: drawn again once a minute only, for how long the marked things have waited.
+    var minute = Math.floor(Date.now() / 60000);
+    if (!again && json === drawn) {
+      if (minute !== drawnMinute) { drawnMinute = minute; drawAsks(); drawRows(); }
+      return;
+    }
+    drawnMinute = minute;
     drawn = json;
     var title = el('title');
     title.textContent = data.title;
     if (data.status === 'closed') title.appendChild(text('span', '닫힘', 'closed'));
     document.title = data.title + ' — 현황판';
+    drawCheckpoint();
     drawAsks();
     drawRows();
     drawRecent();

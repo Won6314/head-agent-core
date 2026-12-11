@@ -10,10 +10,17 @@ import { sessions } from './sessions.mjs';
 //   tf.json   — {version, name, title, goal, status:'open'|'closed', permission:'full'|'project',
 //                manager:{host,id,since,previous}, members:[{role,host,id,previous,session,how,
 //                slot?,status,next,detail?,added_at,updated_at,removed_at?,removed_reason?,left?}],
-//                asks:[{key,title,recommend,text?,waiting?,at}] (in the order the board shows), recent, created_at, updated_at,
-//                closed_at?}. Nothing is deleted: a closed TF stays closed,
+//                asks:[{key,title,recommend,text?,waiting?,at,since?,must?}] (in the order the board shows), recent,
+//                checkpoint?, created_at, updated_at, closed_at?}. Nothing is deleted: a closed TF stays closed,
 //                a member who left keeps its line with removed_at, and (0.10.4) left: 'closed' (its
 //                conversation was closed) or 'kept' (its conversation was left as it was).
+//                (0.10.4, gathering for the person) checkpoint: {title?, roles:[the members whose result it
+//                gathers], set_at, raised_at: null | when it was raised to the person, raised_text?, early?}: a member's
+//                result is back when its line turned 끝남 or 기다림 after set_at (status_at), or it left after set_at.
+//                must (on an ask or a member line): {text: the person's own words for when to be told, at: when it
+//                was put, check_at?: a time the person named, due_at?, due_text?: when the manager saw the condition
+//                met, told_at?, told_via?: when someone told the person of it}. A member line keeps status_at, when
+//                its status last changed.
 //   board.js  — tfBoard(<JSON>); the board page (board.html, a copy of assets/tf-board.html)
 //                loads it again every 2 seconds.
 // This module is the only writer of these files, always under .head/tf/.all.lock (withTf). It
@@ -84,6 +91,25 @@ export const E = {
     fail('E25', '그 대화는 작업 세션에 연결돼 있지 않습니다. 그 대화가 작업 세션을 먼저 불러와야 묶을 수 있습니다.'),
   E26: (name) => fail('E26', `관리 TF '${name}'이 없습니다.`),
   E29: () => fail('E29', '--to는 1 이상의 정수입니다(1이 맨 위).'),
+  // 0.10.4 gathering for the person: the checkpoint and the "must not be missed" mark.
+  E35: () =>
+    fail(
+      'E35',
+      '이번 체크포인트가 없습니다. 먼저 `board --part checkpoint --member <맡은 일> …`로 무엇이 모이면 올릴지 정하세요(급해서 지금 올려야 하면 `raise --early <까닭>`).',
+    ),
+  E36: (at) => fail('E36', `이번 체크포인트는 이미 올렸습니다(${at}). 다음에 모을 것은 새 checkpoint로 정합니다.`),
+  E37: (roles) =>
+    fail(
+      'E37',
+      `아직 결과물이 돌아오지 않은 구성원이 있어 올리지 않았습니다: ${roles.map((r) => `'${r}'`).join(', ')}. 다 돌아오면(구성원 줄이 끝남·기다림) 올립니다. 급해서 먼저 올려야 하면 --early <까닭>.`,
+    ),
+  E38: () =>
+    fail('E38', '--check-at은 시각입니다(예: 2026-12-11 15:30 은 이 컴퓨터 시간, 또는 시간대가 붙은 2026-12-11T15:30+09:00).'),
+  E39: (flag) =>
+    fail('E39', `놓치면 안 됨 표시에는 사용자가 말한 알릴 조건을 ${flag}에 사용자 말 그대로 적습니다(기본값 없음).`),
+  E40: (what) => fail('E40', `${what}에 놓치면 안 됨 표시가 없습니다.`),
+  E41: () => fail('E41', '--key <정할 것> 또는 --role <구성원> 중 하나만 줍니다.'),
+  E42: () => fail('E42', '체크포인트에는 이번에 결과물이 모여야 할 구성원을 --member <맡은 일>로 하나 이상 줍니다(여러 번).'),
   // 0.10.4: letting a member go says what becomes of its conversation; there is no default.
   E30: () =>
     fail(
@@ -369,6 +395,68 @@ export function follow(ctx, tf, { host, id, previous }) {
   if (changed) ctx.save(tf);
   return changed;
 }
+// A time the person named (--check-at): "YYYY-MM-DD HH:MM[:SS]" is this computer's time; anything else must
+// carry its zone (ISO 8601 with Z or ±hh:mm). Kept as ISO (UTC).
+export function timeOf(value) {
+  const text = String(value ?? '').trim();
+  const local = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  const ms = local
+    ? new Date(+local[1], +local[2] - 1, +local[3], +local[4], +local[5], +(local[6] || 0)).getTime()
+    : /(Z|[+-]\d{2}:?\d{2})$/i.test(text)
+      ? Date.parse(text)
+      : NaN;
+  if (!Number.isFinite(ms)) E.E38();
+  return new Date(ms).toISOString();
+}
+// The thing a mark is on: an ask (--key) or a member line (--role), one of them.
+function marked(tf, o) {
+  const hasKey = given(o.key),
+    hasRole = given(o.role);
+  if (hasKey === hasRole) E.E41();
+  if (hasKey) {
+    if (typeof o.key !== 'string' || !KEY.test(o.key)) E.E22();
+    const ask = (tf.asks || []).find((a) => a.key === o.key);
+    if (!ask) E.E21(o.key);
+    return { item: ask, label: `정할 것 '${o.key}'` };
+  }
+  const role = String(o.role).trim();
+  const member = taken(tf, role);
+  if (!member) E.E11(role);
+  return { item: member, label: `구성원 '${role}'` };
+}
+// The "must not be missed" mark: the person's words for when to be told, kept as said; when it was put; a time
+// only when the person named one. There is no default condition.
+const mustOf = (text, checkAt, flag) => {
+  if (!given(text)) E.E39(flag);
+  return {
+    text: line(String(text), 'must'),
+    at: nowIso(),
+    ...(given(checkAt) ? { check_at: timeOf(checkAt) } : {}),
+  };
+};
+// Where this checkpoint stands: each member it gathers, and whether its result is back (its line turned 끝남 or
+// 기다림 after the checkpoint was set, or it left the TF after that). null when there is none.
+const BACK = new Set(['끝남', '기다림']);
+export function checkpointState(tf) {
+  const c = tf.checkpoint;
+  if (!c) return null;
+  const set = Date.parse(c.set_at) || 0;
+  const roles = (c.roles || []).map((role) => {
+    const now = taken(tf, role);
+    if (now) return { role, back: BACK.has(now.status) && (Date.parse(now.status_at) || 0) >= set };
+    const gone = [...(tf.members || [])].reverse().find((m) => m.role === role && m.removed_at);
+    return { role, back: true, left: true, ...(gone ? {} : { unknown: true }) };
+  });
+  return {
+    title: c.title || '',
+    roles,
+    back: roles.filter((r) => r.back).length,
+    set_at: c.set_at,
+    raised_at: c.raised_at || null,
+    ...(c.raised_text ? { raised_text: c.raised_text } : {}),
+    ...(c.early ? { early: c.early } : {}),
+  };
+}
 // ②-6 board: one line of the board. Returns what it says it did.
 export function boardLine(ctx, tf, part, o) {
   const key = () => {
@@ -379,16 +467,23 @@ export function boardLine(ctx, tf, part, o) {
   else if (part === 'ask') {
     const k = key();
     if (!given(o.title) || !given(o.recommend)) E.E28();
+    const asks = tf.asks || [];
+    const i = asks.findIndex((a) => a.key === k);
+    const was = i >= 0 ? asks[i] : null;
+    const at = nowIso();
+    // The same ask written again keeps when it was first put up (how long it has waited) and its mark.
+    const must = o.must !== undefined ? mustOf(o.must, o['check-at'], '--must') : was?.must;
+    if (o.must === undefined && given(o['check-at'])) E.E39('--must');
     const ask = {
       key: k,
       title: short(o.title, 'title', 'text'),
       recommend: short(o.recommend, 'recommend', 'text'),
       ...(o.text !== undefined ? { text: oneLine(o.text, 'text') } : {}),
       ...(o.waiting !== undefined ? { waiting: oneLine(o.waiting, 'waiting') } : {}),
-      at: nowIso(),
+      at,
+      since: was ? was.since || was.at : at,
+      ...(must ? { must } : {}),
     };
-    const asks = tf.asks || [];
-    const i = asks.findIndex((a) => a.key === k);
     tf.asks = i >= 0 ? asks.map((a, j) => (j === i ? ask : a)) : [...asks, ask];
   } else if (part === 'answer') {
     const k = key();
@@ -419,15 +514,109 @@ export function boardLine(ctx, tf, part, o) {
     const detail = o.detail === undefined ? member.detail : line(String(o.detail), 'detail');
     const ended = o.status === '끝남' && member.status !== '끝남';
     if (member.status === o.status && member.next === next && member.detail === detail) return 'same';
+    if (member.status !== o.status) member.status_at = nowIso();
     member.status = o.status;
     member.next = next;
     if (detail !== undefined) member.detail = detail;
     member.updated_at = nowIso();
     if (ended) pushRecent(tf, '끝남', next ? `${member.role}: ${next}` : member.role);
   } else if (part === 'done') pushRecent(tf, '끝남', line(String(o.text ?? ''), 'text'));
-  else throw new Error('part는 goal·ask·move·answer·row·done 중 하나입니다.');
+  else if (part === 'checkpoint') {
+    // What this checkpoint gathers: the members whose result must be back before it goes up to the person.
+    const roles = [...new Set([o.member].flat().filter((r) => given(r)).map((r) => String(r).trim()))];
+    if (!roles.length) E.E42();
+    for (const role of roles) if (!taken(tf, role)) E.E11(role);
+    tf.checkpoint = {
+      ...(given(o.title) ? { title: short(o.title, 'title', 'text') } : {}),
+      roles,
+      set_at: nowIso(),
+      raised_at: null,
+    };
+  } else if (part === 'raise') {
+    // Raised: everything gathered goes up to the person at once (an environment may tell the person now).
+    const early = given(o.early) ? line(String(o.early), 'early') : null;
+    if (!tf.checkpoint) {
+      if (!early) E.E35();
+      tf.checkpoint = { roles: [], set_at: nowIso(), raised_at: null };
+    }
+    const c = tf.checkpoint;
+    if (c.raised_at) E.E36(c.raised_at);
+    const state = checkpointState(tf);
+    const out = state.roles.filter((r) => !r.back).map((r) => r.role);
+    if (out.length && !early) E.E37(out);
+    c.raised_at = nowIso();
+    if (given(o.text)) c.raised_text = line(String(o.text), 'text');
+    if (early) c.early = early;
+    pushRecent(
+      tf,
+      '올림',
+      `${c.title || '체크포인트'} 올림 (돌아옴 ${state.back}/${state.roles.length}${early ? `, 먼저: ${early}` : ''})`,
+    );
+  } else if (part === 'must') {
+    // Put on (or, with --off, taken off) only when the person said this must not be missed, in their words.
+    const { item, label } = marked(tf, o);
+    if (given(o.off)) {
+      if (!item.must) E.E40(label);
+      delete item.must;
+    } else item.must = mustOf(o.text, o['check-at'], '--text');
+  } else if (part === 'due') {
+    // The person's condition (one that is not a time) is met, as the manager sees it; an environment may tell the person.
+    const { item, label } = marked(tf, o);
+    if (!item.must) E.E40(label);
+    if (item.must.due_at) return 'same';
+    item.must.due_at = nowIso();
+    if (given(o.text)) item.must.due_text = line(String(o.text), 'text');
+  } else throw new Error('part는 goal·ask·move·answer·row·done·checkpoint·raise·must·due 중 하나입니다.');
   ctx.save(tf);
   return 'saved';
+}
+// Someone told the person of a marked thing (the secretary, by its own channel): kept, so it is told once.
+export function told(ctx, tf, o) {
+  const { item, label } = marked(tf, o);
+  if (!item.must) E.E40(label);
+  if (item.must.told_at) return { same: true, at: item.must.told_at, label };
+  item.must.told_at = nowIso();
+  if (given(o.via)) item.must.told_via = line(String(o.via), 'via');
+  ctx.save(tf);
+  return { same: false, at: item.must.told_at, label };
+}
+// Every marked thing still waiting on the person in the open TFs: an ask on the board, or a current member line.
+export function marks(tfs) {
+  const out = [];
+  for (const tf of tfs.filter(isOpen)) {
+    for (const a of tf.asks || [])
+      if (a.must) out.push({ tf: tf.name, tfTitle: tf.title, manager: address(tf.manager), kind: 'ask', ref: a.key, title: a.title || a.text, since: a.since || a.at, must: a.must });
+    for (const m of current(tf))
+      if (m.must)
+        out.push({
+          tf: tf.name,
+          tfTitle: tf.title,
+          manager: address(tf.manager),
+          kind: 'row',
+          ref: m.role,
+          title: m.role,
+          since: m.status === '기다림' && m.status_at ? m.status_at : m.must.at,
+          must: m.must,
+        });
+  }
+  return out;
+}
+const ago = (iso, now = Date.now()) => {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60000);
+  if (!(minutes >= 1)) return '1분 안';
+  if (minutes < 60) return `${minutes}분`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
+  return `${Math.floor(minutes / 1440)}일 ${Math.floor((minutes % 1440) / 60)}시간`;
+};
+// One mark as a line of text (status, marks).
+export function markLine(must, since) {
+  return [
+    `놓치면 안 됨: '${must.text}'(붙인 때 ${must.at})`,
+    ...(must.check_at ? [`확인 시각 ${must.check_at}`] : []),
+    ...(since ? [`기다린 시간 ${ago(since)}`] : []),
+    ...(must.due_at ? [`조건 됨 ${must.due_at}${must.due_text ? `(${must.due_text})` : ''}`] : []),
+    must.told_at ? `알렸음 ${must.told_at}${must.told_via ? `(${must.told_via})` : ''}` : '아직 알리지 않음',
+  ].join(' · ');
 }
 
 // The state of a command-line turn of one conversation (core/app-turn.mjs): whether one runs now
@@ -468,6 +657,7 @@ export function boardData(project, tf) {
     folder: project,
     asks: tf.asks || [],
     recent: tf.recent || [],
+    checkpoint: checkpointState(tf),
     rows: current(tf).map((m) => ({
       role: m.role,
       status: m.status,
@@ -479,6 +669,8 @@ export function boardData(project, tf) {
       pending: !m.id,
       running: running(project, m),
       updated_at: m.updated_at || null,
+      status_at: m.status_at || null,
+      ...(m.must ? { must: m.must } : {}),
     })),
     updated_at: tf.updated_at || nowIso(),
   };
@@ -519,9 +711,14 @@ function statusLines(project, tf) {
     `목표: ${tf.goal || '(없음)'}`,
     `관리자: ${address(tf.manager) || '(없음)'} · 권한: ${tf.permission}`,
   ];
+  const c = checkpointState(tf);
+  if (c)
+    head.push(
+      `체크포인트${c.title ? ` '${c.title}'` : ''}: 돌아옴 ${c.back}/${c.roles.length}${c.roles.length ? ` (${c.roles.map((r) => `${r.role} ${r.left ? '빠짐' : r.back ? '돌아옴' : '아직'}`).join(', ')})` : ''} · ${c.raised_at ? `올림 ${c.raised_at}${c.early ? ` (먼저: ${c.early})` : ''}` : '모으는 중(다 돌아오면 raise)'}`,
+    );
   const asks = (tf.asks || []).map(
     (a) =>
-      `- [${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}`,
+      `- [${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${a.must ? ` · ${markLine(a.must, a.since || a.at)}` : ''}`,
   );
   const members = current(tf).map((m) => {
     const last = lastTurn(project, m.host, m.id);
@@ -530,6 +727,7 @@ function statusLines(project, tf) {
       m.id ? `${m.host}:${m.id}` : `${m.host}: 띄우는 중`,
       ...(running(project, m) ? ['도는 중'] : []),
       ...(last ? [`마지막 턴: ${last.result}${last.ended ? ` ${last.ended}` : ''}`] : []),
+      ...(m.must ? [markLine(m.must, m.status === '기다림' && m.status_at ? m.status_at : m.must.at)] : []),
     ];
     return bits.join(' · ');
   });
@@ -590,7 +788,9 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
     `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다. 하던 일은 그대로 이어 간다.`,
     `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')} address 관리자\`로 다시 받는다).`,
     '- 결과·막힘·질문은 관리자에게 보고한다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다(목록에 없으면 위 주소).',
-    '- 사용자 결정이 필요하면 관리자를 거친다.',
+    '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
+    '- 사용자 결정이 필요하면 관리자에게 올리고 계속한다. 올릴 때 넷을 적는다: 무엇을 정해야 하나 / 선택지와 추천 / 이 답을 기다리는 일 / 답 없이도 할 수 있는 일. 올린 뒤에는 답 없이도 할 수 있는 일을 계속한다.',
+    '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',
   ].join('\n');
 }
 export const releasedText = (tf) => `관리 TF '${tf.title}'에서 풀렸습니다. 이제 관리자에게 보고하지 않아도 됩니다.`;
