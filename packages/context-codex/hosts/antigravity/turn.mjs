@@ -6,14 +6,17 @@ import { antigravityAlive } from './process.mjs';
 export const isTerminal = (presence) => presence?.run === 'terminal' || presence?.run === 'print';
 export const ended = (presence) => !antigravityAlive(presence);
 const skip = (full) => (full ? ['--dangerously-skip-permissions'] : []);
-export const newArgs = ({ prompt, permission }) => [
+// model, effort (0.10.5): a TF member's chosen model and reasoning effort, on its first turn and every resumed one.
+const chosen = ({ model, effort }) => [...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
+export const newArgs = ({ prompt, permission, model, effort }) => [
   '-p',
   prompt,
   '--output-format',
   'json',
   ...skip(permission !== 'project'),
+  ...chosen({ model, effort }),
 ];
-export const resumeArgs = ({ id, message, full }) => [
+export const resumeArgs = ({ id, message, full, model, effort }) => [
   '-p',
   message,
   '--conversation',
@@ -21,6 +24,7 @@ export const resumeArgs = ({ id, message, full }) => [
   '--output-format',
   'json',
   ...skip(full),
+  ...chosen({ model, effort }),
 ];
 // `agy -p --output-format json`: {conversation_id, status, response, denied_actions, ...}. A denied
 // tool still reports SUCCESS with an empty response.

@@ -4,7 +4,7 @@
 //   join --name N --role R
 //   close (--close R | --keep R)… [--all close|keep] [--reason R] · add --role R --conversation ADDR
 //   remove (--close R | --keep R) [--reason X]
-//   spawn --role R --session S --prompt P · board --part P … · status · address <R|관리자>
+//   spawn --role R --session S --prompt P [--model M] [--effort E] · board --part P … · status · address <R|관리자>
 //   marks [--name N] · told --name N (--key K | --role R) [--via X]   (any conversation of the project, 0.10.4)
 // It finds the conversation itself (the nearest app among its ancestors and the conversation id
 // that app gives its shell) and the project: the folder the app recorded for that conversation (the
@@ -391,6 +391,10 @@ export const actions = {
     const role = T.checkRole(o.role);
     const prompt = o.prompt;
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 100000) T.E.E14();
+    // 0.10.5: the model and reasoning effort the manager chose, passed on as given; none: the app's default.
+    const model = T.choiceOf(o.model, '--model'),
+      effort = T.choiceOf(o.effort, '--effort');
+    const chosen = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
     const slot = randomUUID(),
       id = who.host === 'claude' ? randomUUID() : null;
     // The project may start members its own way (an environment holding the conversations, e.g. mobile chat):
@@ -398,7 +402,7 @@ export const actions = {
     const command = tfSpawnCommand(who.project, who.host);
     const tf = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
-      T.reserve(ctx, tf, { role, host: who.host, id, slot, session });
+      T.reserve(ctx, tf, { role, host: who.host, id, slot, session, ...chosen });
       T.writeRequest(who.project, slot, {
         tf: tf.name,
         role,
@@ -407,6 +411,7 @@ export const actions = {
         session,
         prompt,
         permission: tf.permission,
+        ...chosen,
         ...(command
           ? {
               project: who.project,
@@ -418,9 +423,9 @@ export const actions = {
       });
       return tf;
     });
-    const error = command
-      ? deps.startWith(who.project, command, T.requestFile(who.project, slot))
-      : deps.startNew(who.project, slot);
+    let error, answer;
+    if (command) ({ error, answer } = deps.startWith(who.project, command, T.requestFile(who.project, slot)));
+    else error = deps.startNew(who.project, slot);
     if (command) fs.rmSync(T.requestFile(who.project, slot), { force: true });
     if (error) {
       T.withTf(who.project, (ctx) => {
@@ -430,9 +435,24 @@ export const actions = {
       fs.rmSync(T.requestFile(who.project, slot), { force: true });
       T.E.E15(error.message);
     }
-    if (command)
-      return `띄웠습니다: '${role}'(이 프로젝트의 띄우기 명령). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.`;
-    return `띄우는 중: '${role}'. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.`;
+    const asked = T.modelLine(chosen);
+    if (command) {
+      // The model the starter says it started on. A starter from before 0.10.5 says none: it took no model, so the
+      // conversation runs on its app's default and the line says nothing of a model.
+      const got = {
+        ...(model && typeof answer?.model === 'string' && answer.model ? { model: answer.model } : {}),
+        ...(effort && typeof answer?.effort === 'string' && answer.effort ? { effort: answer.effort } : {}),
+      };
+      T.withTf(who.project, (ctx) => {
+        const again = ctx.get(tf.name);
+        const started = typeof answer?.conversationId === 'string' ? answer.conversationId : id;
+        if (again) T.started(ctx, again, { slot, host: who.host, id: started }, got);
+      });
+      const ignored = [model && !got.model ? '--model' : '', effort && !got.effort ? '--effort' : ''].filter(Boolean);
+      const on = T.modelLine(got);
+      return `띄웠습니다: '${role}'(이 프로젝트의 띄우기 명령${on ? `, ${on}` : ''}). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${ignored.length ? ` 이 프로젝트의 띄우기 명령이 ${ignored.join('·')}를 받지 않아(0.10.5 전의 띄우기 명령) 그 앱의 기본으로 떴습니다.` : ''}`;
+    }
+    return `띄우는 중: '${role}'${asked ? `(${asked})` : ''}. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${asked ? ' 그 앱이 이 이름을 모르면 첫 턴이 실패해 명단에서 빠지고 이 대화로 까닭이 옵니다.' : ''}`;
   },
   board(who, o) {
     const { did, tf } = T.withTf(who.project, (ctx) => {

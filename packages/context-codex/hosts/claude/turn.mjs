@@ -40,7 +40,10 @@ export function lastPermission(transcript) {
 const allowTf = (pluginRoot) => ['--allowedTools', `Bash(node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}:*)`];
 // A new conversation's first turn, its id given: full runs without asking; project asks nothing
 // and allows only what the TF script needs.
-export const newArgs = ({ id, prompt, permission, pluginRoot }) => [
+// model, effort (0.10.5): a TF member's chosen model and reasoning effort, on its first turn and every resumed one
+// (a resumed turn runs on the default model unless told again).
+const chosen = ({ model, effort }) => [...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
+export const newArgs = ({ id, prompt, permission, pluginRoot, model, effort }) => [
   '-p',
   '--session-id',
   id,
@@ -49,10 +52,11 @@ export const newArgs = ({ id, prompt, permission, pluginRoot }) => [
   '--permission-mode',
   permission === 'project' ? 'dontAsk' : 'bypassPermissions',
   ...(permission === 'project' ? allowTf(pluginRoot) : []),
+  ...chosen({ model, effort }),
   '--',
   prompt,
 ];
-export const resumeArgs = ({ id, message, mode, tfProject, pluginRoot }) => [
+export const resumeArgs = ({ id, message, mode, tfProject, pluginRoot, model, effort }) => [
   '-p',
   '--resume',
   id,
@@ -60,6 +64,7 @@ export const resumeArgs = ({ id, message, mode, tfProject, pluginRoot }) => [
   'json',
   ...(mode ? ['--permission-mode', mode] : []),
   ...(tfProject ? allowTf(pluginRoot) : []),
+  ...chosen({ model, effort }),
   '--',
   message,
 ];
