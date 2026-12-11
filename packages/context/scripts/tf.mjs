@@ -454,7 +454,7 @@ export const actions = {
     const tfs = T.allTfs(who.project).filter((t) => !name || t.name === name);
     if (name && !tfs.length) T.E.E26(name);
     const list = T.marks(tfs);
-    if (!list.length) return '놓치면 안 됨 표시가 붙은 기다리는 일이 없습니다.';
+    if (!list.length) return '필수 확인 표시가 붙은 기다리는 일이 없습니다.';
     return list
       .map(
         (m) =>

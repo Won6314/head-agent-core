@@ -17,7 +17,7 @@ import { sessions } from './sessions.mjs';
 //                (0.10.4, gathering for the person) checkpoint: {title?, roles:[the members whose result it
 //                gathers], set_at, raised_at: null | when it was raised to the person, raised_text?, early?}: a member's
 //                result is back when its line turned 끝남 or 기다림 after set_at (status_at), or it left after set_at.
-//                must (on an ask or a member line): {text: the person's own words for when to be told, at: when it
+//                must (필수 확인, on an ask or a member line): {text: the person's own words for when to be told, at: when it
 //                was put, check_at?: a time the person named, due_at?, due_text?: when the manager saw the condition
 //                met, told_at?, told_via?: when someone told the person of it}. A member line keeps status_at, when
 //                its status last changed.
@@ -91,7 +91,7 @@ export const E = {
     fail('E25', '그 대화는 작업 세션에 연결돼 있지 않습니다. 그 대화가 작업 세션을 먼저 불러와야 묶을 수 있습니다.'),
   E26: (name) => fail('E26', `관리 TF '${name}'이 없습니다.`),
   E29: () => fail('E29', '--to는 1 이상의 정수입니다(1이 맨 위).'),
-  // 0.10.4 gathering for the person: the checkpoint and the "must not be missed" mark.
+  // 0.10.4 gathering for the person: the checkpoint and the must-check mark (필수 확인).
   E35: () =>
     fail(
       'E35',
@@ -106,8 +106,8 @@ export const E = {
   E38: () =>
     fail('E38', '--check-at은 시각입니다(예: 2026-12-11 15:30 은 이 컴퓨터 시간, 또는 시간대가 붙은 2026-12-11T15:30+09:00).'),
   E39: (flag) =>
-    fail('E39', `놓치면 안 됨 표시에는 사용자가 말한 알릴 조건을 ${flag}에 사용자 말 그대로 적습니다(기본값 없음).`),
-  E40: (what) => fail('E40', `${what}에 놓치면 안 됨 표시가 없습니다.`),
+    fail('E39', `필수 확인 표시에는 사용자가 말한 알릴 조건을 ${flag}에 사용자 말 그대로 적습니다(기본값 없음).`),
+  E40: (what) => fail('E40', `${what}에 필수 확인 표시가 없습니다.`),
   E41: () => fail('E41', '--key <정할 것> 또는 --role <구성원> 중 하나만 줍니다.'),
   E42: () => fail('E42', '체크포인트에는 이번에 결과물이 모여야 할 구성원을 --member <맡은 일>로 하나 이상 줍니다(여러 번).'),
   // 0.10.4: letting a member go says what becomes of its conversation; there is no default.
@@ -424,7 +424,7 @@ function marked(tf, o) {
   if (!member) E.E11(role);
   return { item: member, label: `구성원 '${role}'` };
 }
-// The "must not be missed" mark: the person's words for when to be told, kept as said; when it was put; a time
+// The must-check mark (필수 확인): the person's words for when to be told, kept as said; when it was put; a time
 // only when the person named one. There is no default condition.
 const mustOf = (text, checkAt, flag) => {
   if (!given(text)) E.E39(flag);
@@ -553,7 +553,7 @@ export function boardLine(ctx, tf, part, o) {
       `${c.title || '체크포인트'} 올림 (돌아옴 ${state.back}/${state.roles.length}${early ? `, 먼저: ${early}` : ''})`,
     );
   } else if (part === 'must') {
-    // Put on (or, with --off, taken off) only when the person said this must not be missed, in their words.
+    // Put on (or, with --off, taken off) only when the person said they must check this themselves, in their words.
     const { item, label } = marked(tf, o);
     if (given(o.off)) {
       if (!item.must) E.E40(label);
@@ -611,7 +611,7 @@ const ago = (iso, now = Date.now()) => {
 // One mark as a line of text (status, marks).
 export function markLine(must, since) {
   return [
-    `놓치면 안 됨: '${must.text}'(붙인 때 ${must.at})`,
+    `필수 확인: '${must.text}'(붙인 때 ${must.at})`,
     ...(must.check_at ? [`확인 시각 ${must.check_at}`] : []),
     ...(since ? [`기다린 시간 ${ago(since)}`] : []),
     ...(must.due_at ? [`조건 됨 ${must.due_at}${must.due_text ? `(${must.due_text})` : ''}`] : []),

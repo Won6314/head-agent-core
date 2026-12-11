@@ -1068,7 +1068,7 @@ test('0.10.4 close: each member closed or kept (E31 names the ones left out, --a
 });
 
 // 0.10.4 gathering for the person (모아 올리기): members raise and go on, the manager gathers to a checkpoint and raises
-// once; a "must not be missed" mark in the person's words, a condition met (due), told once.
+// once; a must-check mark (필수 확인) in the person's words, a condition met (due), told once.
 test('0.10.4 gathering: the member notice raises the four and goes on; the manager instructions filter, bundle, gather, raise, mark', () => {
   const dir = project();
   connect(dir, 'claude', 'g1');
@@ -1094,8 +1094,9 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
     '일부만 돌아왔을 때는 올리지 않는다.',
     '`board --part raise --text <올리는 요지 한 줄>`',
     '- 사용자가 한꺼번에 답하면 답을 구성원별로 나눠 전하고',
-    '- 놓치면 안 됨: 사용자가 어떤 일을 "놓치면 안 된다"고 말했을 때만, 사용자 말대로',
-    '관리자가 지어 붙이지 않고, 조건의 기본값도 없다.',
+    '- 필수 확인: 사용자가 어떤 일을 자기가 꼭 확인해야 한다고 직접 짚었을 때만 그 정할 것이나 구성원 줄에 필수 확인을 붙인다',
+    '--text <사용자가 말한 알릴 조건, 사용자 말 그대로>`',
+    '관리자가 중요해 보인다고 스스로 붙이지 않고, 조건을 지어 넣지도 않는다(기본값 없음).',
     '`board --part due (--key <정할 것> | --role <맡은 일>) --text <무엇을 보고 그렇게 봤나>`',
   ])
     assert.ok(manager.includes(said), said);
@@ -1181,7 +1182,7 @@ test('0.10.4 checkpoint and raise: what it gathers, back when a line turns 끝�
   );
 });
 
-test('0.10.4 must not be missed: the person\'s words kept with when it was put, a time only when named; due; told once; marks', () => {
+test('0.10.4 must-check (필수 확인): the person\'s words kept with when it was put, a time only when named; due; told once; marks', () => {
   const dir = project();
   connect(dir, 'claude', 'k1');
   connect(dir, 'claude', 'sec', 's2');
@@ -1205,9 +1206,9 @@ test('0.10.4 must not be missed: the person\'s words kept with when it was put, 
   // No default condition; a time needs a mark; a time with its zone; one or the other target.
   assert.equal(
     refused(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--key', 'q2'])),
-    '놓치면 안 됨 표시에는 사용자가 말한 알릴 조건을 --text에 사용자 말 그대로 적습니다(기본값 없음).',
+    '필수 확인 표시에는 사용자가 말한 알릴 조건을 --text에 사용자 말 그대로 적습니다(기본값 없음).',
   );
-  assert.match(refused(ask('q3', '--check-at', '2026-12-11 15:30')), /^놓치면 안 됨 표시에는 사용자가 말한 알릴 조건을 --must에/);
+  assert.match(refused(ask('q3', '--check-at', '2026-12-11 15:30')), /^필수 확인 표시에는 사용자가 말한 알릴 조건을 --must에/);
   assert.match(
     refused(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--key', 'q2', '--text', 'x', '--check-at', '내일'])),
     /^--check-at은 시각입니다/,
@@ -1217,7 +1218,7 @@ test('0.10.4 must not be missed: the person\'s words kept with when it was put, 
     refused(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--key', 'q2', '--role', '배포', '--text', 'x'])),
     /중 하나만 줍니다/,
   );
-  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'due', '--key', 'q2'])), /^정할 것 'q2'에 놓치면 안 됨 표시가 없습니다\.$/);
+  assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'due', '--key', 'q2'])), /^정할 것 'q2'에 필수 확인 표시가 없습니다\.$/);
   // On a member line, with a zoned time; taken off with --off (a flag that takes no value).
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--role', '배포', '--text', '배포 전에 꼭 물어봐', '--check-at', '2026-12-11T15:30+09:00']));
   assert.equal(read(dir, 'tfk').members[0].must.check_at, '2026-12-11T06:30:00.000Z');
@@ -1233,17 +1234,17 @@ test('0.10.4 must not be missed: the person\'s words kept with when it was put, 
   assert.match(board, /"must":\{"text":"오늘 3시 반까지 답 없으면 알려줘"/);
   assert.match(board, /"must":\{"text":"배포 전에 꼭 물어봐"/);
   const status = ok(tf(dir, 'claude', 'm1', ['status']));
-  assert.match(status, /- \[q1\] 물음 q1 .* · 놓치면 안 됨: '오늘 3시 반까지 답 없으면 알려줘'\(붙인 때 [^)]+\) · 확인 시각 [^ ]+ · 기다린 시간 [^·]+ · 아직 알리지 않음\n/);
-  assert.match(status, /- 배포 · 진행 .* · 놓치면 안 됨: '배포 전에 꼭 물어봐'.* · 조건 됨 [^ ]+\(배포 창이 열림\) · 아직 알리지 않음/);
+  assert.match(status, /- \[q1\] 물음 q1 .* · 필수 확인: '오늘 3시 반까지 답 없으면 알려줘'\(붙인 때 [^)]+\) · 확인 시각 [^ ]+ · 기다린 시간 [^·]+ · 아직 알리지 않음\n/);
+  assert.match(status, /- 배포 · 진행 .* · 필수 확인: '배포 전에 꼭 물어봐'.* · 조건 됨 [^ ]+\(배포 창이 열림\) · 아직 알리지 않음/);
   // A conversation outside the TF (the one that tells the person) reads the marks and says it told, once.
   const listed = ok(tf(dir, 'claude', 'sec', ['marks']));
-  assert.match(listed, /^- tfk\/정할 것 q1 · '모아 올리기 시험'의 물음 q1 · 놓치면 안 됨: '오늘 3시 반까지 답 없으면 알려줘'.* · 관리자 대화 claude:m1 · 알렸음 남기기: told --name tfk --key "q1"\n- tfk\/구성원 배포 · /);
+  assert.match(listed, /^- tfk\/정할 것 q1 · '모아 올리기 시험'의 물음 q1 · 필수 확인: '오늘 3시 반까지 답 없으면 알려줘'.* · 관리자 대화 claude:m1 · 알렸음 남기기: told --name tfk --key "q1"\n- tfk\/구성원 배포 · /);
   assert.doesNotMatch(listed, /q2/);
   assert.match(ok(tf(dir, 'claude', 'sec', ['told', '--name', 'tfk', '--key', 'q1', '--via', '디스코드'])), /^알렸음을 남겼습니다\([^)]+\): 정할 것 'q1'\./);
   assert.match(ok(tf(dir, 'claude', 'sec', ['told', '--name', 'tfk', '--key', 'q1'])), /^이미 알렸습니다\([^)]+\): 정할 것 'q1'\. 다시 알리지 않습니다\./);
   assert.equal(q1().must.told_via, '디스코드');
   assert.match(ok(tf(dir, 'claude', 'sec', ['marks', '--name', 'tfk'])), /알렸음 [^ ]+\(디스코드\)/);
-  assert.match(refused(tf(dir, 'claude', 'sec', ['told', '--name', 'tfk', '--key', 'q2'])), /^정할 것 'q2'에 놓치면 안 됨 표시가 없습니다\.$/);
+  assert.match(refused(tf(dir, 'claude', 'sec', ['told', '--name', 'tfk', '--key', 'q2'])), /^정할 것 'q2'에 필수 확인 표시가 없습니다\.$/);
   assert.match(refused(tf(dir, 'claude', 'sec', ['marks', '--name', 'none'])), /^관리 TF 'none'이 없습니다\.$/);
   // Answered: off the board, so no longer waiting on the person.
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', 'A']));
