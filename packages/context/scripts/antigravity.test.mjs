@@ -805,6 +805,51 @@ test('ACP path unchanged', async () => {
     fs.rmSync(log, { force: true }); clearKeys();
   }
 });
+// The language server takes any port the OS gives; fetch() would refuse the WHATWG bad ports.
+test('wake reaches a language server on a fetch-blocked port', async (t) => {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    for await (const chunk of req) {}
+    requests.push(req.headers);
+    res.writeHead(200).end('{}');
+  });
+  let port = null;
+  for (const candidate of [6000, 6665, 6666, 6667, 6668, 6669, 10080]) {
+    const listening = once(server, 'listening').then(() => true);
+    const failed = once(server, 'error').then(() => false);
+    server.listen(candidate, '127.0.0.1');
+    if (await Promise.race([listening, failed])) { port = candidate; break; }
+  }
+  if (port === null) return t.skip('no blocked port is free');
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/`), 'fetch still refuses this port');
+  const dir = fresh(), presence = path.join(locations(dir).state, 'presence');
+  fs.mkdirSync(presence, { recursive: true });
+  const logs = path.join(os.homedir(), '.gemini/antigravity-cli/log');
+  fs.mkdirSync(logs, { recursive: true });
+  const acp = holder(lockFile('acp-target'), ['acp']);
+  await once(acp.stdout, 'data');
+  const terminal = holder(lockFile('target'), []);
+  await once(terminal.stdout, 'data');
+  const log = path.join(logs, `acp-server-20261214_120000-${acp.pid}.log`);
+  const put = (child) => fs.writeFileSync(path.join(presence, 'antigravity-target.json'),
+    JSON.stringify({ pid: child.pid, start: processBirth(child.pid) }));
+  const send = () => antigravityPeer.send('antigravity:target', 'MESSAGE', { project: dir, from: 'claude:sender' });
+  try {
+    clearKeys();
+    fs.writeFileSync(log, `Language server listening on random port at ${port} for HTTP\n`);
+    put(acp);
+    assert.equal(await send(), 'started');
+    put(terminal);
+    writeKey({ pid: terminal.pid, start: processBirth(terminal.pid) }, { address: `localhost:${port}`, token: TEST_TOKEN });
+    assert.equal(await send(), 'started');
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1]['x-codeium-csrf-token'], TEST_TOKEN);
+  } finally {
+    acp.kill(); terminal.kill();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(log, { force: true }); clearKeys();
+  }
+});
 test('Old Node', () => {
   clearKeys();
   const fake = fakeAgy();
