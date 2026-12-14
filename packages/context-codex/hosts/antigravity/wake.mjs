@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { antigravityAlive } from './process.mjs';
@@ -33,23 +34,8 @@ async function acpSignal(presence, id, birth) {
     const log = fs.readFileSync(path.join(dir, logs[0]), 'utf8');
     const port = /Language server listening on random port at (\d+) for HTTP\r?$/m.exec(log)?.[1];
     if (!port || Number(port) < 1 || Number(port) > 65535 || !antigravityAlive(presence, { birth })) return false;
-    const response = await fetch(
-      `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/SendAgentMessage`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // The payload is delivered only by the inbox hook, not by this signal.
-        body: JSON.stringify({
-          recipient: id,
-          content: '다른 대화에서 메시지가 도착했습니다.',
-          senderId: 'head-context',
-        }),
-        signal: AbortSignal.timeout(3000),
-        redirect: 'error',
-      },
-    );
-    await response.text();
-    return response.ok;
+    // The payload is delivered only by the inbox hook, not by this signal.
+    return signal(port, id, {});
 }
 
 // A terminal agy needs the CSRF token its own model's command recorded, and only the
@@ -61,17 +47,31 @@ async function terminalSignal(presence, id, birth) {
   if (!key || port === null || typeof key.token !== 'string' || !key.token) return false;
   // holdsLock takes seconds on Windows: the start time is read anew after it.
   if (!holdsLock(presence.pid, id) || !antigravityAlive(presence, { fresh: true, birth })) return false;
-  const response = await fetch(
-    `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/SendAgentMessage`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-codeium-csrf-token': key.token },
-      // The payload is delivered only by the inbox hook, not by this signal.
-      body: JSON.stringify({ recipient: id, content: '다른 대화에서 메시지가 도착했습니다.', senderId: 'head-context' }),
-      signal: AbortSignal.timeout(3000),
-      redirect: 'error',
-    },
-  );
-  await response.text();
-  return response.ok;
+  // The payload is delivered only by the inbox hook, not by this signal.
+  return signal(port, id, { 'x-codeium-csrf-token': key.token });
+}
+
+// node:http, not fetch(): fetch refuses the WHATWG "bad ports" (6000, 6665-6669, 10080, ...), and
+// the language server takes whatever random port the OS gives it. node:http follows no redirect.
+function signal(port, id, headers) {
+  const body = JSON.stringify({ recipient: id, content: '다른 대화에서 메시지가 도착했습니다.', senderId: 'head-context' });
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: Number(port),
+        path: '/exa.language_server_pb.LanguageServerService/SendAgentMessage',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...headers },
+        signal: AbortSignal.timeout(3000),
+      },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode >= 200 && res.statusCode < 300));
+        res.on('error', reject);
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
 }
