@@ -4,6 +4,7 @@ import { sessions, CONTEXT_REQUIRED } from './sessions.mjs';
 import { setupTool } from './project.mjs';
 import { takeNotices } from './storage.mjs';
 import { runtimeProblem } from './platform.mjs';
+import { MAP_CHARS } from './graph.mjs';
 export const INSTRUCTIONS = `일을 시작할 때는 먼저 start-job 스킬을 불러옵니다. 시작할 때 작업 세션에 연결되지 않았다는 안내를 받은 대화는 첫 말을 받을 때도 불러옵니다.
 
 작업 세션
@@ -22,7 +23,7 @@ export const INSTRUCTIONS = `일을 시작할 때는 먼저 start-job 스킬을 
 
 읽기
 - 무엇: 작업 세션의 기록을 연결을 바꾸지 않고 읽습니다(read).
-- 언제: 지금 하는 일이나 지난 일을 찾을 때는 무조건 read부터 씁니다. 물음의 낱말로 read find, 없으면 read recent. 파일·코드는 그다음에 봅니다.
+- 언제: 지금 하는 일이나 지난 일(한 것·정한 것)을 찾을 때는 read부터 씁니다. 물음의 낱말 한두 개로 read(action: find), 없으면 read(action: recent). 파일·코드는 그다음에 봅니다. 바깥 사실(가격·외부 문서·서비스 상태)은 그 원천에서 바로 찾습니다.
 
 할 일
 - 무엇: 작업 세션에 남는 나중에 할 일입니다. 작업 브랜치가 닫혀도 남습니다.
@@ -131,7 +132,7 @@ export const DEFINITIONS = [
   ],
   [
     'read',
-    '연결을 바꾸지 않고 기록을 읽습니다: overview(둘러보기: 불러올 때와 같은 작업 맥락 — context.md 전문, 열린 작업 브랜치와 다음, 할 일, 흐름 지도, 작업 세션 전체의 최근 기록 — 을 연결 없이) / map(흐름 지도) / recent(최근 본문) / entry(지도의 짧은 ID 또는 전체 ID) / find(file은 그 파일을 가리키는 기록, query는 본문 낱말) / files(id 기록 또는 branch 작업 브랜치 기록 전체가 가리킨 파일과, 그 파일들이 링크·백틱 경로로 가리킨 파일을 나무 모양으로. depth 1~3, 기본 2, 파일 50개까지). name은 다른 작업 세션, branch는 그 작업 브랜치(부모 포함). limit는 지도·결과 건수(보통 기본값 30으로 충분합니다), 0 전체.',
+    `연결 바꾸지 않고 기록을 읽습니다: overview(둘러보기: 불러올 때와 같은 작업 맥락 — context.md 전문, 열린 작업 브랜치와 다음, 할 일, 흐름 지도, 작업 세션 전체의 최근 기록 — 을 연결 없이) / map(흐름 지도. limit가 몇이든 ${MAP_CHARS.toLocaleString('en-US')}자까지만 보이고, 넘으면 오래된 쪽을 잘라 끝 줄에 적습니다) / recent(최근 본문) / entry(id 기록의 본문. id는 find·지도가 보여 준 짧은 ID 또는 작업세션/짧은ID를 그대로 주고, 전체 ID·시각·브랜치@시각도 받습니다. 시각만 주면 branch로 좁힐 수 있습니다) / find(file은 그 파일을 가리키는 기록. query는 공백으로 나눈 낱말이 모두 본문에 든 기록이며 대소문자를 가리지 않습니다. name이 없으면 이 대화의 작업 세션만 찾고, 거기 없으면 다른 작업 세션의 건수를 알려 줍니다. 결과 줄 맨 앞의 ID를 entry의 id로 주고, 그 아래 들여 쓴 줄은 맞은 대목입니다) / files(id 기록 또는 branch 작업 브랜치 기록 전체가 가리킨 파일과, 그 파일들이 링크·백틱 경로로 가리킨 파일을 나무 모양으로. depth 1~3, 기본 2, 파일 50개까지). name은 다른 작업 세션, branch는 그 작업 브랜치(부모 포함). limit는 지도·결과 건수(보통 기본값 30으로 충분합니다), 0 전체(지도는 글자 한도까지).`,
     {
       action: { type: 'string', enum: ['overview', 'map', 'recent', 'entry', 'find', 'files'] },
       name: string,
@@ -166,6 +167,10 @@ export const DEFINITIONS = [
 ].map(([name, description, properties, required]) => ({
   name,
   description,
+  // Claude Code defers MCP tools behind tool search unless a tool asks to load upfront
+  // (code.claude.com/docs/en/mcp, "Mark a tool to load upfront or stay deferred"); read is
+  // the first call of most turns. Hosts that do not know the key ignore `_meta`.
+  ...(name === 'read' ? { _meta: { 'anthropic/alwaysLoad': true } } : {}),
   inputSchema: {
     type: 'object',
     properties: {
