@@ -13,7 +13,7 @@ import {
   RECENT_COUNT,
   SUMMARY_LIMIT,
 } from './recovery.mjs';
-import { withGraph, withGraphRead, resolveRef } from './graph.mjs';
+import { withGraph, withGraphRead, resolveRef, idSession, queryWords } from './graph.mjs';
 import { conversationKey, chainOf, recoveryText } from './conversation-map.mjs';
 import { clock } from './map-view.mjs';
 import { branchPath, branchText, branchHeader, withStatus, withRecap, WORK_MONTH } from './branch-format.mjs';
@@ -43,15 +43,79 @@ export const RECAP_REFUSED =
   '다음이 있는 저장에는 recap을 받지 않습니다. 정리는 작업 브랜치를 닫는 저장(다음 없음)에만 씁니다.';
 export const NOT_CONNECTED = '이 대화는 아직 작업 세션에 연결되지 않았습니다. 먼저 작업 세션을 불러오거나 만드세요.';
 const MAIN = ['main', '메인'];
+// One line of text, cut to n characters.
+const clip = (t, n = 80) => {
+  const a = Array.from(String(t).replace(/\s+/g, ' ').trim());
+  return a.length > n ? `${a.slice(0, n).join('')}…` : a.join('');
+};
+// A find excerpt: the body line (not the heading or a marker line) holding the most query
+// words, cut to EXCERPT_CHARS where it holds the most of them, starting a little before the
+// first. None when the words are only in the heading or marker lines, or the line is the
+// summary already shown.
+const MARKER_LINE = /^(##|대화:|요약:|상태:|브랜치:|기록:|이유:|이름표:|참조파일:)/;
+const EXCERPT_CHARS = 80;
+const EXCERPT_LEAD = 20;
+function excerpt(e, words) {
+  let best = '',
+    most = 0;
+  for (const raw of e.body.split('\n')) {
+    const line = raw.replace(/\s+/g, ' ').trim(),
+      lower = line.toLocaleLowerCase();
+    if (!line || MARKER_LINE.test(line)) continue;
+    const count = words.filter((w) => lower.includes(w)).length;
+    if (count > most) [best, most] = [line, count];
+  }
+  if (!best || best.includes(e.summary)) return '';
+  // Each word's places in characters (not UTF-16 units), then the window holding most words.
+  const lower = best.toLocaleLowerCase(),
+    places = words.map((w) => {
+      const out = [];
+      for (let i = lower.indexOf(w); i >= 0; i = lower.indexOf(w, i + 1))
+        out.push(Array.from(lower.slice(0, i)).length);
+      return { length: Array.from(w).length, out };
+    });
+  let start = 0,
+    held = -1;
+  for (const at of places.flatMap((p) => p.out).sort((a, b) => a - b)) {
+    const from = Math.max(0, at - EXCERPT_LEAD),
+      count = places.filter((p) => p.out.some((i) => i >= from && i + p.length <= from + EXCERPT_CHARS)).length;
+    if (count > held) [start, held] = [from, count];
+  }
+  return start ? '…' + clip(Array.from(best).slice(start).join(''), EXCERPT_CHARS) : clip(best, EXCERPT_CHARS);
+}
+// What find answers: one line per record — the ID entry opens (the short ID, or
+// `session/shortID` when the search ran over every session), time, work branch, summary —
+// and under it the excerpt. Nothing found in a session that has the query words in other
+// sessions names those sessions instead.
+function findText(g, results, { scope, query, file }) {
+  const words = queryWords(query),
+    time = clock(g.timezone);
+  if (results.length)
+    return results
+      .map((e) => {
+        const session = idSession(e.id),
+          short = g.shortIds(session).get(e.id),
+          cut = query ? excerpt(e, words) : '';
+        return `${scope ? short : `${session}/${short}`} ${time(e.timestamp)} ${e.stem} · ${e.summary}${cut ? `\n    ${cut}` : ''}`;
+      })
+      .join('\n');
+  if (!scope || !query || file) return '(없음)';
+  const elsewhere = new Map();
+  for (const e of g.find({ query, limit: 0 })) {
+    const session = idSession(e.id);
+    if (session !== scope) elsewhere.set(session, (elsewhere.get(session) || 0) + 1);
+  }
+  if (!elsewhere.size) return '(없음)';
+  const counts = [...elsewhere]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([session, n]) => `${session} ${n}건`);
+  return `(없음: 작업 세션 ${scope}) 다른 작업 세션에 있음: ${counts.join(', ')} — read find에 name=<작업 세션>을 주어 다시 찾으세요.`;
+}
 // What each conversation is doing, for choosing where a message goes: a copy's task,
 // the work branch's name (its topic), the last thing a person said to it, and on main
 // (which has no topic) main's last save. A copy with a task carries its parent's words
 // as its own history, so only its task is shown.
 export function doing(c, branch, last) {
-  const clip = (t, n = 80) => {
-    const a = Array.from(String(t).replace(/\s+/g, ' ').trim());
-    return a.length > n ? `${a.slice(0, n).join('')}…` : a.join('');
-  };
   const parts = [
     c.task && `맡은 일: "${clip(c.task)}"`,
     branch && `주제: ${branch}`,
@@ -633,23 +697,13 @@ export function sessions(
           selected = name || previous?.session;
         if (action === 'entry') {
           if (!id) throw new Error('id가 필요합니다.');
-          return g.entry(id, selected).body;
+          return g.entry(id, selected, MAIN.includes(branch) ? 'main' : branch).body;
         }
         if (action === 'find') {
           if (!file && !query) throw new Error('find에는 file 또는 query가 필요합니다.');
-          return (
-            g
-              .find({
-                file,
-                query,
-                session:
-                  name ||
-                  (!path.isAbsolute(file || '') && !(file || '').startsWith('~/') ? previous?.session : undefined),
-                limit,
-              })
-              .map((e) => `${e.id} · ${e.summary}`)
-              .join('\n') || '(없음)'
-          );
+          const scope =
+            name || (!path.isAbsolute(file || '') && !(file || '').startsWith('~/') ? previous?.session : undefined);
+          return findText(g, g.find({ file, query, session: scope, limit }), { scope, query, file });
         }
         if (!selected) throw new Error('작업 세션 이름이 필요합니다.');
         if (action === 'map') return g.map(selected, branch, limit);

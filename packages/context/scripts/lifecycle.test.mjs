@@ -225,13 +225,22 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   // Aligned with the core: an unclear case goes to another context, results come back packaged,
   // a work branch opens once the problem, goal and conditions are agreed.
   assert.match(skill, /- 만들기나 검수를 직접 할지 맡길지 애매하면 맡긴다\./);
-  assert.match(skill, /- 맡긴 일을 돌려받을 때는 결과와 함께, 판단이 달라질 수 있는 제약·예외·불확실한 점과 근거 위치를 받는다\./);
+  assert.match(
+    skill,
+    /- 맡긴 일을 돌려받을 때는 결과와 함께, 판단이 달라질 수 있는 제약·예외·불확실한 점과 근거 위치를 받는다\./,
+  );
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
   assert.match(skill, /판단에 쓸 사실을 읽는 일은 조사 스킬을 따른다\./);
   assert.match(INSTRUCTIONS, /- 언제: 문제·목표·조건을 맞춘 일에 착수할 때, 이어서 할 일이면 엽니다\./);
   // Past or current work is looked up in the records first.
-  assert.match(INSTRUCTIONS, /\n\n읽기\n- 무엇: [^\n]+\n- 언제: 지금 하는 일이나 지난 일을 찾을 때는 무조건 read부터 씁니다\./);
-  assert.match(skill, /작업 세션 기록은 read로 먼저 찾는다/);
+  assert.match(
+    INSTRUCTIONS,
+    /\n\n읽기\n- 무엇: [^\n]+\n- 언제: 지금 하는 일이나 지난 일\(한 것·정한 것\)을 찾을 때는 read부터 씁니다\. 물음의 낱말 한두 개로 read\(action: find\), 없으면 read\(action: recent\)\. 파일·코드는 그다음에 봅니다\. 바깥 사실\(가격·외부 문서·서비스 상태\)은 그 원천에서 바로 찾습니다\.\n/,
+  );
+  assert.match(
+    skill,
+    /지금 하는 일이나 지난 일\(한 것·정한 것\)은 작업 세션 기록에서 read로 먼저 찾는다\. 물음의 낱말 한두 개로 read\(action: find\), 없으면 read\(action: recent\)\. 파일·코드는 그다음에 본다\. 바깥 사실\(가격·외부 문서·서비스 상태\)은 그 원천에서 바로 찾는다\./,
+  );
   for (const step of [
     '## 연결되지 않은 대화의 첫 말',
     '이어 갈 일인지는 사용자가 정한다.',

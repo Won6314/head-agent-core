@@ -91,7 +91,7 @@ function verify({ token, request, returned }) {
     const find = api.inspect({ action: 'find', name: 'A', query: token, limit: 0 });
     if (!recent.includes(token) || !map.includes(token) || !find.includes(token))
       throw new Error('completed token invisible ' + token);
-    const id = find.split(' · ')[0];
+    const id = find.split(' ')[0]; // the ID entry opens leads each find line
     if (!api.inspect({ action: 'entry', name: 'A', id }).includes(token)) throw new Error('entry missing');
     if (branch)
       withGraphRead(project, (g) => {

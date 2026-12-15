@@ -28,6 +28,21 @@ export function shortIds(ids) {
 }
 // The checkpoints of one session a short ID (or any longer prefix of the hash) points at.
 export const matchShort = (ids, value) => ids.filter((id) => hex(id).startsWith(value.toLowerCase()));
+// A branch save also leaves one index line on main, naming the branch's own history file;
+// the branch's record stands for it. The IDs of those lines among `rows` of one session.
+export function branchIndexLines(g, session, rows, detail = (row) => g.detail(row)) {
+  const names = new Set(g.branches(session).map((b) => b.name));
+  if (!names.size) return new Set();
+  return new Set(
+    rows
+      .filter((r) => {
+        if (r.stem !== 'main') return false;
+        const m = /^work\/([^/]+)\/history\.md$/.exec(detail(r).source || '');
+        return Boolean(m && names.has(m[1]));
+      })
+      .map((r) => r.id),
+  );
+}
 // Branch name in the map: an automatic `branch-<time>-<hex>` name shows its first four
 // hex digits, longer only where two would collide; any other name is shown as it is.
 const AUTO = /^branch-\d{8}T\d{6}-([0-9a-f]+)$/;
@@ -95,14 +110,8 @@ export function renderMap(g, session, { stem, limit = 30, current } = {}) {
       if (!details.has(row.id)) details.set(row.id, g.detail(row));
       return details.get(row.id);
     };
-  // A branch save also leaves one index line on main; the branch column already shows it.
-  const indexed = (e) => {
-    const m = /^work\/([^/]+)\/history\.md$/.exec(e.source || '');
-    return Boolean(m && byName.has(m[1]));
-  };
-  const hidden = new Set(
-    branches.length ? rows.filter((r) => r.stem === 'main' && indexed(detail(r))).map((r) => r.id) : [],
-  );
+  // The branch column already shows a branch save; its index line on main is hidden.
+  const hidden = branchIndexLines(g, session, rows, detail);
   let allowed = null;
   if (stem && stem !== 'main') {
     if (!byName.has(stem)) throw new Error(`브랜치가 없습니다: ${stem}`);
@@ -254,5 +263,5 @@ export function renderMap(g, session, { stem, limit = 30, current } = {}) {
     const ending = lanes.filter((l) => l.anchor && at.has(l.anchor.id) && at.get(l.anchor.id) === i + 1);
     if (ending.length) lines.push(...forkLines(ending, i + 0.6));
   });
-  return { lines, omitted: visible.length - shown.length, name: nameOf };
+  return { lines, shown: shown.length, omitted: visible.length - shown.length, name: nameOf };
 }

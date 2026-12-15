@@ -6,7 +6,7 @@ import { locations, validName, noSymlink, readError } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { parseHistory } from './history.mjs';
 import { branchHeader } from './branch-format.mjs';
-import { renderMap, shortIds, matchShort } from './map-view.mjs';
+import { renderMap, shortIds, matchShort, branchIndexLines } from './map-view.mjs';
 import { sqlite } from './platform.mjs';
 
 // node:sqlite is loaded on first use (platform.mjs): an older Node gets the reason, not a crash at import.
@@ -19,6 +19,27 @@ const JOIN_NODE_FIELDS = NODE_FIELDS.split(',')
 export const stemId = (session, stem) => `stem:${encodeURIComponent(session)}/${encodeURIComponent(stem)}`;
 export const checkpointId = (session, stem, time, occurrence = 1) =>
   `${encodeURIComponent(session)}/${encodeURIComponent(stem)}@${time}${occurrence > 1 ? '#' + occurrence : ''}`;
+// The session a checkpoint ID belongs to.
+export const idSession = (id) => decodeURIComponent(id.slice(0, id.indexOf('/')));
+// The words of a find query: split on spaces, compared without case.
+export const queryWords = (query) =>
+  String(query || '')
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+// A map's characters at most. Claude Code moves a tool result over 25,000 tokens or 50,000
+// characters into a file (code.claude.com/docs/en/mcp, "MCP output limits and warnings");
+// a 42,327-character map passed and 53,714 did not (2026-12 read calls).
+export const MAP_CHARS = 30000;
+const MAP_REDRAWS = 5;
+const graphOnly = (line) => /^[|/\\ +-]*$/.test(line);
+const decoded = (part) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
 // One path as written in a record or a file, to an existing file: a link target or a
 // backtick path, without its title, anchor or trailing punctuation; URLs are not files;
 // `~/` is the home folder; a relative path is tried against each folder in turn.
@@ -310,31 +331,76 @@ class Graph {
       .all(new Date(fromMs - 86400000).toISOString().slice(0, 10), new Date(toMs + 86400000).toISOString().slice(0, 10))
       .filter((row) => fromMs <= Date.parse(row.stamp) && Date.parse(row.stamp) <= toMs);
   }
-  // A map ID: the full checkpoint ID, or a short ID read inside `session`.
-  entry(id, session) {
-    if (id.includes('@')) return this.item(id);
-    if (!/^[0-9a-f]{4,40}$/i.test(id)) throw new Error('지도 ID는 짧은 ID(16진수 4자 이상) 또는 전체 ID입니다.');
-    if (!session) throw new Error('짧은 ID는 세션 안에서 읽습니다. name으로 세션을 주세요.');
+  // A record ID as find and the map show it: `[session/]shortID`, or `[session/][branch@]time[#n]`
+  // (the full checkpoint ID is the last with both parts). Without a session part the record
+  // is read inside `session`. A time alone is matched among the session's records apart
+  // from the index lines branch saves leave on main, narrowed to `branch` when given.
+  entry(id, session, branch) {
+    const slash = id.indexOf('/');
+    if (slash >= 0) session = decoded(id.slice(0, slash));
+    const rest = slash >= 0 ? id.slice(slash + 1) : id,
+      at = rest.indexOf('@'),
+      short = /^[0-9a-f]{4,40}$/i.test(rest);
+    if (at < 0 && !short && !/^\d{4}-\d{2}-\d{2}\S*$/.test(rest))
+      throw new Error('지도 ID는 짧은 ID(16진수 4자 이상), 작업세션/짧은ID, 시각, 브랜치@시각 또는 전체 ID입니다.');
+    if (!session) throw new Error('작업 세션 이름이 없는 ID는 작업 세션 안에서 읽습니다. name으로 작업 세션을 주세요.');
+    if (at >= 0) return this.item(checkpointId(session, decoded(rest.slice(0, at)), rest.slice(at + 1)));
     this.session(session);
-    const found = matchShort(
-      this.checkpoints(session).map((r) => r.id),
-      id,
-    );
-    if (!found.length) throw new Error(`세션 '${session}'에 짧은 ID ${id}가 없습니다.`);
+    const rows = this.checkpoints(session);
+    if (short) {
+      const found = matchShort(
+        rows.map((r) => r.id),
+        rest,
+      );
+      if (!found.length) throw new Error(`세션 '${session}'에 짧은 ID ${rest}가 없습니다.`);
+      if (found.length > 1)
+        throw new Error(
+          `짧은 ID ${rest}가 여러 기록과 겹칩니다: ${found.map((f) => this.shortIds(session).get(f)).join(', ')}`,
+        );
+      return this.item(found[0]);
+    }
+    const timed = rows.filter((r) => r.id.slice(r.id.indexOf('@') + 1) === rest && (!branch || r.stem === branch)),
+      index = branchIndexLines(this, session, timed),
+      own = timed.filter((r) => !index.has(r.id)),
+      found = own.length ? own : timed;
+    if (!found.length)
+      throw new Error(`세션 '${session}'에 시각 ${rest}의 기록이 없습니다${branch ? `(작업 브랜치 ${branch})` : ''}.`);
     if (found.length > 1)
       throw new Error(
-        `짧은 ID ${id}가 여러 기록과 겹칩니다: ${found.map((f) => this.shortIds(session).get(f)).join(', ')}`,
+        `시각 ${rest}의 기록이 여럿입니다: ${found.map((r) => `${this.shortIds(session).get(r.id)}(${r.stem})`).join(', ')}. 짧은 ID로 주거나 branch로 좁히세요.`,
       );
-    return this.item(found[0]);
+    return this.item(found[0].id);
   }
+  // The read map, at most MAP_CHARS characters whatever the limit: a longer map is drawn again
+  // with fewer saves, and its last line says where it was cut and how to read older records.
   map(session, stem, limit = 30) {
     this.session(session);
-    const { lines, omitted, name } = renderMap(this, session, { stem, limit });
-    return [
-      `# 지도: ${session}${stem && stem !== 'main' ? ' / ' + name(stem) : ''}`,
-      ...lines,
-      ...(omitted ? [`그 앞 ${omitted}개`] : []),
-    ].join('\n');
+    const draw = (count) => {
+      const view = renderMap(this, session, { stem, limit: count });
+      view.title = `# 지도: ${session}${stem && stem !== 'main' ? ' / ' + view.name(stem) : ''}`;
+      return view;
+    };
+    let view = draw(limit);
+    const whole = [view.title, ...view.lines, ...(view.omitted ? [`그 앞 ${view.omitted}개`] : [])].join('\n');
+    if (whole.length <= MAP_CHARS) return whole;
+    const tail = (omitted) =>
+      `그 앞 ${omitted.toLocaleString('en-US')}개 — 글자 한도 ${MAP_CHARS.toLocaleString('en-US')}자에서 잘랐습니다. 더 오래된 기록은 read find(query)로 찾아 entry로 읽으세요.`;
+    const text = (v) => [v.title, ...v.lines, tail(v.omitted)].join('\n');
+    for (let n = 0; n < MAP_REDRAWS && text(view).length > MAP_CHARS && view.shown > 1; n++)
+      view = draw(
+        Math.max(1, Math.min(view.shown - 1, Math.floor((view.shown * MAP_CHARS * 0.95) / text(view).length))),
+      );
+    if (text(view).length <= MAP_CHARS) return text(view);
+    // Still too long after the redraws: keep the newest lines that fit.
+    const kept = [];
+    let size = view.title.length + tail(view.omitted + view.shown).length + 1;
+    for (const line of view.lines) {
+      if (size + line.length + 1 > MAP_CHARS) break;
+      kept.push(line);
+      size += line.length + 1;
+    }
+    const dropped = view.lines.slice(kept.length).filter((l) => !graphOnly(l)).length;
+    return text({ ...view, lines: kept, omitted: view.omitted + dropped });
   }
   // The files one file points at, read again only when its time or size changed.
   fileLinks(file) {
@@ -464,9 +530,14 @@ class Graph {
         .prepare(`SELECT ${NODE_FIELDS} FROM nodes WHERE kind='checkpoint' ORDER BY stamp DESC,session,stem,seq DESC`)
         .all();
     if (session) rows = rows.filter((r) => r.session === session);
+    const words = queryWords(query);
     const results = rows
       .map((r) => this.detail(r))
-      .filter((e) => !query || e.body.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+      .filter((e) => {
+        if (!query) return true;
+        const body = e.body.toLocaleLowerCase();
+        return words.every((w) => body.includes(w));
+      });
     return limit === 0 ? results : results.slice(0, limit);
   }
   sync(forced = new Set()) {

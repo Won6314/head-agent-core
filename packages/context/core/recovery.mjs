@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { mapSummary, contentBody } from './history.mjs';
-import { renderMap, clock, shortStem } from './map-view.mjs';
+import { renderMap, clock, shortStem, branchIndexLines } from './map-view.mjs';
 import { isOpen } from './lifecycle.mjs';
 import { todoLine, dueSoon } from './todo.mjs';
 export const RECENT_COUNT = 3;
@@ -91,15 +91,9 @@ function saves(g, name, rows, { bodyChars = null, lineChars = null } = {}) {
 // The newest saves of a whole session, whatever line they are on. A branch save also
 // leaves an index line on main; the save itself stands for it.
 function sessionSaves(g, name, count) {
-  const branches = new Set(g.branches(name).map((b) => b.name));
-  return g
-    .checkpoints(name)
-    .filter((r) => {
-      if (r.stem !== 'main' || !branches.size) return true;
-      const m = /^work\/([^/]+)\/history\.md$/.exec(g.detail(r).source || '');
-      return !(m && branches.has(m[1]));
-    })
-    .slice(-count);
+  const rows = g.checkpoints(name),
+    hidden = branchIndexLines(g, name, rows);
+  return rows.filter((r) => !hidden.has(r.id)).slice(-count);
 }
 export function contextPart(
   g,

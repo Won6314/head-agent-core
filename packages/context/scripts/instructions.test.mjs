@@ -74,3 +74,27 @@ test("each app reads the shared part and its own part, never the other app's too
   assert.match(codex.instructions, /fork_turns "all"/);
   none(codex.instructions + codex.tools, TOOLS.claude, 'Codex');
 });
+
+// 2026-12 read tool: Claude Code loads read upfront instead of behind tool search; the same
+// server code answers in every app, and an upfront description is cut at 4,096 characters.
+test('only read carries _meta anthropic/alwaysLoad, in each app server; its description fits 4,096 characters', () => {
+  const dir = fs.mkdtempSync(path.join(process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir(), 'upfront-'));
+  for (const [script, env] of [
+    ['mcp.mjs', { CLAUDE_PROJECT_DIR: dir }],
+    ['codex-mcp.mjs', { HEAD_CONTEXT_CODEX_DATA: dir }],
+    ['antigravity-mcp.mjs', { PLUGIN_DATA: dir }],
+  ]) {
+    const r = spawnSync(process.execPath, [path.resolve('scripts', script)], {
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n',
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
+      encoding: 'utf8',
+    });
+    const tools = JSON.parse(r.stdout.trim()).result.tools;
+    assert.deepEqual(
+      tools.filter((t) => t._meta).map((t) => [t.name, t._meta]),
+      [['read', { 'anthropic/alwaysLoad': true }]],
+      script,
+    );
+  }
+  assert.ok(DEFINITIONS.find((d) => d.name === 'read').description.length <= 4096);
+});

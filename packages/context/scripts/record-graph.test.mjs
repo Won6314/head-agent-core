@@ -366,3 +366,115 @@ test('files: a record’s files and the files they link, as a tree — each once
   assert.throws(() => callTool(s, 'read', { action: 'files', id: short, depth: 0 }, 'c'), /유효하지 않은 인자: depth/);
   assert.match(callTool(s, 'read', { action: 'files', id: short, agent_id: 'fork' }, 'c'), /a\.md/); // a read: allowed in a fork
 });
+// read find and entry (2026-12 read tool): words, short IDs and excerpts, other sessions, and every
+// ID form find and the map show.
+test('find matches every query word in any case, leads each line with the ID entry opens and an excerpt under it', () => {
+  const dir = fs.mkdtempSync(path.join(root, 'find-'));
+  let time = Date.parse('2026-12-01T00:00:00.000Z');
+  const s = sessions(dir, { host: 'claude', now: () => time });
+  s.create({ name: 'demo', context: 'demo', conversation_id: 'c' });
+  s.load({ branch: 'main', conversation_id: 'c' });
+  s.save({ summary: 'first', history: 'Alpha line here\nbeta elsewhere', next: 'n', conversation_id: 'c' });
+  time += 60000;
+  s.save({ summary: 'second', history: 'only alpha', next: 'n', conversation_id: 'c' });
+  const rows = withGraph(dir, (g) => g.recent('demo', 'main', 0));
+  // Words apart in the body still match; one word finds what it found before; case is ignored.
+  const lines = s.inspect({ action: 'find', query: 'BETA alpha', conversation_id: 'c' }).split('\n');
+  assert.equal(lines.length, 2);
+  const [, short] = /^([0-9a-f]{5}) \d\d-\d\d \d\d:\d\d main · first$/.exec(lines[0]) || [];
+  assert.ok(short, lines[0]);
+  assert.equal(lines[1], '    Alpha line here');
+  assert.equal(s.inspect({ action: 'entry', id: short, conversation_id: 'c' }), rows[0].body);
+  assert.equal(s.inspect({ action: 'find', query: 'alpha', conversation_id: 'c' }).match(/^[0-9a-f]{5} /gm).length, 2);
+  assert.equal(s.inspect({ action: 'find', query: 'alpha here', conversation_id: 'c' }).split('\n').length, 2);
+  assert.equal(s.inspect({ action: 'find', query: 'alpha gamma', conversation_id: 'c' }), '(없음)');
+  // Words only in the summary line give no excerpt line.
+  assert.match(s.inspect({ action: 'find', query: 'second', conversation_id: 'c' }), /^[0-9a-f]{5} [^\n]+ · second$/);
+  // Another session: nothing here names where the words are; nowhere is (없음).
+  s.create({ name: 'other', context: 'other', conversation_id: 'd' });
+  s.load({ branch: 'main', conversation_id: 'd' });
+  s.save({ summary: 'third', history: 'gamma words', next: 'n', conversation_id: 'd' });
+  assert.equal(
+    s.inspect({ action: 'find', query: 'gamma', conversation_id: 'c' }),
+    '(없음: 작업 세션 demo) 다른 작업 세션에 있음: other 1건 — read find에 name=<작업 세션>을 주어 다시 찾으세요.',
+  );
+  assert.equal(s.inspect({ action: 'find', query: 'zzz-nowhere', conversation_id: 'c' }), '(없음)');
+  assert.match(s.inspect({ action: 'find', query: 'gamma', name: 'other', conversation_id: 'c' }), /^[0-9a-f]{5} /);
+  // A search over every session shows session/shortID; entry opens it with no name, from anywhere.
+  const all = s.inspect({ action: 'find', query: 'alpha' });
+  const [, cross] = /^(demo\/[0-9a-f]{5}) [^\n]+ · first$/m.exec(all) || [];
+  assert.ok(cross, all);
+  assert.equal(s.inspect({ action: 'entry', id: cross }), rows[0].body);
+  assert.equal(s.inspect({ action: 'entry', id: cross, conversation_id: 'd' }), rows[0].body);
+  assert.match(s.inspect({ action: 'find', query: 'gamma' }), /^other\/[0-9a-f]{5} /);
+});
+test('entry opens a time alone, branch@time, an encoded or plain full ID; a time skips the index line on main', () => {
+  const dir = fs.mkdtempSync(path.join(root, 'entry-'));
+  let time = Date.parse('2026-12-01T00:00:00.000Z');
+  const s = sessions(dir, { host: 'claude', now: () => time });
+  s.create({ name: 'demo', context: 'demo', conversation_id: 'c' });
+  s.load({ branch: 'main', conversation_id: 'c' });
+  s.save({ summary: 'on main', history: 'MAIN_BODY', next: 'n', conversation_id: 'c' });
+  const mainAt = new Date(time).toISOString();
+  time += 60000;
+  s.branch({ action: 'create', branch: '무료답', conversation_id: 'c' });
+  s.save({ summary: 'on branch', history: 'BRANCH_BODY', next: 'n', conversation_id: 'c' });
+  const at = new Date(time).toISOString();
+  const open = (args) => s.inspect({ action: 'entry', ...args });
+  assert.match(open({ id: mainAt, name: 'demo' }), /MAIN_BODY/);
+  assert.match(open({ id: `main@${mainAt}`, name: 'demo' }), /MAIN_BODY/);
+  // The branch save and its index line on main share the time: the time opens the branch save.
+  assert.ok(withGraph(dir, (g) => g.checkpoints('demo').filter((r) => r.stamp === at).length) === 2);
+  assert.match(open({ id: at, conversation_id: 'c' }), /BRANCH_BODY/);
+  assert.match(open({ id: `${encodeURIComponent('무료답')}@${at}`, name: 'demo' }), /BRANCH_BODY/);
+  assert.match(open({ id: `demo/무료답@${at}` }), /BRANCH_BODY/);
+  assert.match(open({ id: `demo/${encodeURIComponent('무료답')}@${at}` }), /BRANCH_BODY/);
+  // The same time on two branches: the candidates, unless branch narrows it.
+  s.load({ branch: 'main', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'second', conversation_id: 'c' });
+  s.save({ summary: 'also then', history: 'SECOND_BODY', next: 'n', conversation_id: 'c' });
+  assert.throws(() => open({ id: at, name: 'demo' }), /여럿입니다: [0-9a-f]{5}\((무료답|second)\), [0-9a-f]{5}\(/);
+  assert.match(open({ id: at, name: 'demo', branch: 'second' }), /SECOND_BODY/);
+  assert.match(open({ id: at, name: 'demo', branch: '무료답' }), /BRANCH_BODY/);
+  assert.throws(() => open({ id: '2020-01-01T00:00:00.000Z', name: 'demo' }), /기록이 없습니다/);
+  assert.throws(() => open({ id: at }), /name으로 작업 세션을 주세요/);
+  assert.throws(() => open({ id: `main@${at}` }), /name으로 작업 세션을 주세요/);
+});
+test('the read map stays within MAP_CHARS for any limit and says where it cut; a map that fits is unchanged', async () => {
+  const { MAP_CHARS } = await import('../core/graph.mjs');
+  const { renderMap } = await import('../core/map-view.mjs');
+  const dir = fs.mkdtempSync(path.join(root, 'map-'));
+  const base = path.join(dir, '.head/sessions/big');
+  fs.mkdirSync(base, { recursive: true });
+  fs.writeFileSync(path.join(base, 'context.md'), '# big\n');
+  const start = Date.parse('2026-11-01T00:00:00.000Z'),
+    total = 200;
+  fs.writeFileSync(
+    path.join(base, 'history.md'),
+    Array.from(
+      { length: total },
+      (_, i) =>
+        `## ${new Date(start + i * 60000).toISOString()}\n요약: ${i} ${'긴 요약 문장 '.repeat(40)}\n\n본문 ${i}\n`,
+    ).join('\n'),
+  );
+  const s = sessions(dir, { host: 'claude' });
+  const fits = withGraph(dir, (g) => {
+    const { lines, omitted } = renderMap(g, 'big', { limit: 30 });
+    return ['# 지도: big', ...lines, `그 앞 ${omitted}개`].join('\n');
+  });
+  assert.equal(s.inspect({ action: 'map', name: 'big' }), fits);
+  for (const limit of [0, 150]) {
+    const map = s.inspect({ action: 'map', name: 'big', limit });
+    assert.ok(map.length <= MAP_CHARS, `${limit}: ${map.length}`);
+    const last = map.split('\n').at(-1);
+    const [, omitted] =
+      /^그 앞 ([\d,]+)개 — 글자 한도 30,000자에서 잘랐습니다\. 더 오래된 기록은 read find\(query\)로 찾아 entry로 읽으세요\.$/.exec(
+        last,
+      ) || [];
+    assert.ok(omitted, last);
+    const shown = map.match(/^\* [0-9a-f]{5} /gm).length;
+    assert.equal(shown + Number(omitted.replace(/,/g, '')), total);
+    assert.ok(shown > 50, `${limit}: ${shown} shown`); // cut near the limit, not far below it
+    assert.match(map, new RegExp(`^\\* [0-9a-f]{5} [^\\n]+ ${total - 1} 긴 요약`, 'm')); // the newest stays
+  }
+});
