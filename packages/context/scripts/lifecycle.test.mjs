@@ -210,45 +210,45 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
     /유효하지 않은 인자: label/,
   );
   assert.throws(() => callTool(s, 'branch', { action: 'main' }, 'a'), /유효하지 않은 인자: action/);
-  for (const word of ['작업 세션', '작업 브랜치', '저장']) assert.match(INSTRUCTIONS, new RegExp(word));
+  for (const word of ['Work Session', 'Work Branch', 'Save']) assert.match(INSTRUCTIONS, new RegExp(word));
   assert.doesNotMatch(INSTRUCTIONS, /기본 포크|저장하지 않습니다|부모 대화/); // no fork save rule in the instructions: the tools refuse, the start notice tells
-  assert.doesNotMatch(FORK_WRITE_REFUSED, /포크|하위 에이전트/);
+  assert.doesNotMatch(FORK_WRITE_REFUSED, /\bfork\b|subagent/i);
   assert.ok(
     INSTRUCTIONS.startsWith(
-      '일을 시작할 때는 먼저 start-job 스킬을 불러옵니다. 시작할 때 작업 세션에 연결되지 않았다는 안내를 받은 대화는 첫 말을 받을 때도 불러옵니다.\n\n작업 세션\n',
+      'Load the start-job skill before starting any work, and on the first user message in any conversation that started without a work session.\n\nWork Session\n',
     ),
   );
   const skill = fs.readFileSync(new URL('../skills/start-job/SKILL.md', import.meta.url), 'utf8');
-  assert.match(skill, /^---\nname: start-job\ndescription: 일을 시작하기 전에 불러온다\./);
+  assert.match(skill, /^---\nname: start-job\ndescription: Load before starting any work/);
   assert.doesNotMatch(skill, /disable-model-invocation|delegate-once|context_run|plan-run/);
   assert.doesNotMatch(skill, /작업 브랜치를 생각한다/); // the session step is a proposal the user decides, not a thought
   // Aligned with the core: an unclear case goes to another context, results come back packaged,
   // a work branch opens once the problem, goal and conditions are agreed.
-  assert.match(skill, /- 만들기나 검수를 직접 할지 맡길지 애매하면 맡긴다\./);
+  assert.match(skill, /- When unsure whether to build\/review directly or delegate, delegate\./);
   assert.match(
     skill,
-    /- 맡긴 일을 돌려받을 때는 결과와 함께, 판단이 달라질 수 있는 제약·예외·불확실한 점과 근거 위치를 받는다\./,
+    /- Require delegated work to return the outcome plus anything that could change upstream decisions \(constraints, exceptions, uncertainties\) and source locations\./,
   );
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
-  assert.match(skill, /판단에 쓸 사실을 읽는 일은 조사 스킬을 따른다\./);
-  assert.match(INSTRUCTIONS, /- 언제: 문제·목표·조건을 맞춘 일에 착수할 때, 이어서 할 일이면 엽니다\./);
+  assert.match(skill, /follow `research` for reading evidence\./);
+  assert.match(INSTRUCTIONS, /- When: open one when starting work that will continue after aligning problem, goal, and constraints\./);
   // Past or current work is looked up in the records first.
   assert.match(
     INSTRUCTIONS,
-    /\n\n읽기\n- 무엇: [^\n]+\n- 언제: 지금 하는 일이나 지난 일\(한 것·정한 것\)을 찾을 때는 read부터 씁니다\. 물음의 낱말 한두 개로 read\(action: find\), 없으면 read\(action: recent\)\. 파일·코드는 그다음에 봅니다\. 바깥 사실\(가격·외부 문서·서비스 상태\)은 그 원천에서 바로 찾습니다\.\n/,
+    /\n\nRead\n- What: [^\n]+\n- When: to look up current or past work \(what was done or decided\), start with `read`: `read\(action: find\)` with 1–2 keywords, then `read\(action: recent\)` if nothing matches\. Inspect files and code afterward\. Check external facts \(pricing, third-party docs, live service status\) directly at their source\.\n/,
   );
   assert.match(
     skill,
-    /지금 하는 일이나 지난 일\(한 것·정한 것\)은 작업 세션 기록에서 read로 먼저 찾는다\. 물음의 낱말 한두 개로 read\(action: find\), 없으면 read\(action: recent\)\. 파일·코드는 그다음에 본다\. 바깥 사실\(가격·외부 문서·서비스 상태\)은 그 원천에서 바로 찾는다\./,
+    /To look up ongoing or past work \(what was done or decided\), start with `read` on session history: run `read\(action: find\)` with 1–2 keywords, and `read\(action: recent\)` if nothing matches\. Inspect files and code next\. For external facts \(pricing, third-party docs, live service status\), check the external source directly\./,
   );
   for (const step of [
-    '## 연결되지 않은 대화의 첫 말',
-    '이어 갈 일인지는 사용자가 정한다.',
-    '## 1. 문제를 파악한다',
-    '## 2. 기존 자료를 먼저 찾는다',
-    '## 3. 문제·목표·조건을 맞춘다',
-    '## 4. 진행 방식을 고른다',
-    '이 앱에서 부르는 도구',
+    '## First Message in an Unconnected Conversation',
+    'The user decides whether to persist it.',
+    '## 1. Understand the Problem',
+    '## 2. Check Existing Records First',
+    '## 3. Align Problem, Goal, and Constraints',
+    '## 4. Choose Execution Mode',
+    'Tools in this app',
   ])
     assert.ok(skill.includes(step), step);
   const core = fs.readFileSync(new URL('../instructions/HEAD_CORE.md', import.meta.url), 'utf8');
@@ -257,30 +257,30 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.doesNotMatch(core, /durable Run/);
   assert.doesNotMatch(core, /\[forked\]|graph-selected/);
   assert.doesNotMatch(skill, /기본 포크와 같지만|확인하고 저장한다/);
-  assert.match(skill, /\| 사이드 포크 \(데스크톱\) \| 사용자가 따로 이어서 대화하며 진행할 일 \|/);
-  assert.match(skill, /- 포크·에이전트의 결과는 받은 쪽이 확인한다\.\n/);
+  assert.match(skill, /\| Side Fork \(desktop\) \| Work the user will continue interactively in parallel \|/);
+  assert.match(skill, /Always verify returned work against the primary evidence or runtime proof\.\n/);
   for (const old of ['자리', '이름표', '작업 주제', '지금까지 요약', '체크포인트'])
     assert.doesNotMatch(INSTRUCTIONS, new RegExp(old));
   assert.match(
     INSTRUCTIONS,
-    /\n\n할 일\n- 무엇: 작업 세션에 남는 나중에 할 일입니다\. 작업 브랜치가 닫혀도 남습니다\.\n- 언제: [^\n]+todo add[^\n]+todo done/,
+    /\n\nTodo\n- What: deferred tasks stored on the work session that persist after branches close\.\n- When: [^\n]+todo add[^\n]+todo done/,
   );
   assert.match(
     INSTRUCTIONS,
-    /\n\n다른 대화\n- 무엇: 이 프로젝트에서 살아 있는 대화와[^\n]+\n- 언제: [^\n]+conversations[^\n]+목록의 보낼 곳을 이 앱의 보내기 도구에 그대로 줍니다\.$/,
+    /\n\nOther Conversations\n- What: live conversations in this project[^\n]+\n- When: [^\n]+conversations[^\n]+Pass the listed recipient address verbatim to this app's messaging tool\.$/,
   );
   const save = DEFINITIONS.find((t) => t.name === 'save').description;
   assert.match(
     INSTRUCTIONS,
-    /- 작업 파일: 작업 내용을 파일로 남길 때는 작업 세션 폴더\([^\n]+\)의 work\/YYYY-MM\/YYYY-MM-DD-<이름>\.md[^\n]+work\/<작업명>\/[^\n]+결과 파일 경로를 이 규칙대로 정해 줍니다\./,
+    /- Work files: place artifacts under `<work-session-folder>\/work\/YYYY-MM\/YYYY-MM-DD-<name>\.md`[^\n]+`work\/<topic>\/`[^\n]+Pass target paths following this rule to forks and agents\./,
   );
   // 0.9.7: what a record is for and its fields; what to keep is the saver's judgment.
-  assert.match(INSTRUCTIONS, /다음에 이 일을 이어 갈 대화가 이 기록을 읽고/);
-  assert.match(INSTRUCTIONS, /- 참조파일: [^\n]+save의 files[^\n]+`~\/`로 시작하는 전체 경로/);
+  assert.match(INSTRUCTIONS, /so a future conversation knows what was done and decided/);
+  assert.match(INSTRUCTIONS, /- Referenced files: [^\n]+`save`'s `files`[^\n]+full `~\/` paths/);
   for (const rule of [
-    '다음에 이 일을 이어 갈 대화가 이 기록을 읽습니다',
-    'files는 이 기록이 기대는 파일',
-    '`~/`로 시작하는 전체 경로',
+    'for future conversations',
+    'Pass dependent files in `files`',
+    'full `~/` paths',
   ])
     assert.ok(save.includes(rule), rule);
   for (const text of [save, INSTRUCTIONS])

@@ -1,44 +1,32 @@
-# 배포 전후 그래프 대조와 스냅샷 교체
+# Pre/Post-Deploy Graph Diff and Snapshot Swap
 
-제품 그래프가 있는 앱에서 배포 후보를 대조하고, 배포 뒤 원본 반영과 스냅샷 교체를 할 때 읽는다. 일상 순환의 배포 전 대조(6단계)와 배포·측정(7단계)에 해당한다.
+Read when auditing a release candidate in a graph-backed app and applying canonical updates + snapshot swap after deployment (steps 6–7 of the regular cycle).
 
-일상 개발에서는 기획·개발기획 단계에 이미 운영 기록의 `그래프 패치`(변경 정본)가 쌓여 있다(0단 단순 수정은 요구·작업 1줄 기록이 패치를 겸한다). 대조와 후보 스냅샷 검증은 **반드시 배포 전에** 대기 공간(`staging/<릴리스-후보>/`)에서 끝내고, 배포 뒤에는 정식 반영과 일괄 교체만 한다. 제품 그래프는 언제나 현재 배포 판 하나만 둔다. 각 제품의 배포 절차와 저장소 어댑터는 이 단계를 가리키고 물리 저장 명령만 잇는다. 그래프 갱신 방법을 바깥에 따로 다시 적지 않는다.
+In normal development, planning and dev planning already build the `graph patch` (canonical change spec) in operational logs (for Tier 0 simple edits, the one-line task record serves as the patch). Complete diffing and candidate snapshot validation **before deployment** inside `staging/<release-candidate>/`; after deploy, only promote canonical sources and swap the snapshot atomically. The product graph holds only one currently deployed snapshot at any time. Product deploy adapters link here and bind only physical storage commands.
 
-## 배포 전 — 대기 공간 대조와 후보 스냅샷 검증
+## Pre-Deploy — Staging Diff and Candidate Snapshot Validation
 
-QA 실행 증거를 마친 배포 후보 커밋을 대상으로, 실제 서비스와 같은 구성의 개발 서버(운영 DB 덤프를 채운 환경)에서 아래 순서로 한다.
+Run against the QA-verified release candidate commit on a production-equivalent dev server (loaded with a prod DB dump):
 
-1. **대기 공간 준비**: 이번 릴리스 후보용 대기 공간을 열고, 이번 배포에 묶이는 요구사항들의 `그래프 패치` 범위를 확정한다. 부분 배포면 이번 커밋에 들어간 패치 항목만 범위로 잡는다.
-2. **후보 코드 기계 재파싱과 변경 감지**: 후보 커밋으로 3층 실체 그래프와 코드 지도를 새로 뽑아 현재 운영 스냅샷과 기계로 비교한다. 바뀐 코드·기능, DB 스키마·쿼리 변경, 계측 이벤트 전송 변경, 모듈 경계 위반(`⚠`), 그리고 거꾸로 올라가 걸리는 상위 노드(화면요소·화면·정책·유저 활동·핵심 설계 묶음·지표 정의) 목록을 뽑는다.
-3. **패치·코드 편향 없는 독립 관측** *(과업 조건)*:
-   - **코드 변경 분석**: 2의 기계 변경 목록과 실제 코드 diff만 받은 새 맥락의 워커가 코드 기준으로 무엇이 어떻게 바뀌었는지 요약한다. 이 과업 동안 워커에게 이번 `그래프 패치`와 PRD를 넘기지 않는다. 패치에 끌려가지 않은 독립 요약이어야 대조가 의미 있다.
-   - **바뀐 화면·흐름 유저 입장 점검** *(화면·안내·유저 활동 영향 시)*: 2에서 화면·화면요소·유저 활동(화면 밖 알림·메일 접점 포함)이 걸린 경우, 코드·패치·PRD를 넘기지 않은 새 맥락(처음 온 유저 시선)이 개발 서버에서 바뀐 흐름을 직접 써 보며 보이는 문구·동작·안내, 실제 나간 요청·결과, 헷갈리거나 막힌 지점을 기록한다(순수 내부·백엔드 변경은 생략).
-4. **대조 판정표**: 총괄(HEAD)이 이번 릴리스의 `그래프 패치` 범위, 코드 변경 분석, 유저 입장 점검 결과를 맞대어 두 축으로 판정한다.
+1. **Prepare staging**: create the release staging workspace and lock the included `graph patch` scope (for partial deploys, include only patch items present in this commit).
+2. **Machine re-parse & diff**: regenerate the Layer 3 implementation graph and code map from the candidate commit and diff against the live snapshot — extracting changed code/features, DB schema/query diffs, emitted tracking event diffs, module boundary violations (`⚠`), and impacted upstream nodes (UI elements, screens, policies, user activities, core design packs, metric definitions).
+3. **Unbiased independent observations** *(task condition)*:
+   - **Code change analysis**: a fresh worker receiving only the machine diff and raw code diff summarizes what changed from code alone. Withhold the `graph patch` and PRD during this task so comparison stays unbiased.
+   - **User-perspective walkthrough** *(when screens, copy, or user activities change)*: a fresh context receiving no code, patch, or PRD tests the changed flows on the dev server as a first-time user, logging visible copy/behavior, actual network requests/outcomes, and confusing or blocked steps (skip for pure internal/backend changes).
+4. **Reconciliation matrix**: HEAD reconciles the release `graph patch`, code change analysis, and user walkthrough along two axes:
+   - **Patch <-> Code**: `Match` / `Patch only` (missing in code) / `Code only` (unapproved change, including unauthorized DB/event edits) / `Mismatch` (both exist but differ).
+   - **User view <-> Code/Policy** *(when UI/user activities change)*: mismatches between what a user sees/understands and actual code/policy (`Copy/Display mismatch` / `Blocked or workaround flow` / `Behavior mismatch`).
+   Do not deploy with unresolved mismatches: fix code/UI (return to implementation and re-diff from step 2) or update decision docs/patch (return to planning/dev planning; re-approve if human-decision scope changed).
+5. **Update staged canonical sources**: apply only approved changes in staging — Layer 1–2 docs (metrics, user activities, screen specs, policies, core design packs with updated `file:line` anchors & QA scenarios) and Layer 3 auxiliary sources (feature/DB/event glossaries verifying event -> Layer 1 metric links, module declarations, coding guidelines).
+6. **Re-capture changed screens only**: on the dev server with live data/responses, re-capture raw snapshots and numbered UI-element overlays only for changed screens into staging.
+7. **Validate candidate snapshot & request deploy approval**: overlay staging onto current canonical sources, build the candidate snapshot and code map, pass reference/boundary checks, and present the reconciliation matrix + validation results for human deploy approval.
 
-   - **패치 ↔ 코드 대조**:
+For doc/policy/glossary-only fixes without a code deploy, run the same staging update -> validation -> human approval flow and record a doc-baseline release. For products updated periodically rather than per deploy, run steps 2–8 against the diff since the previous baseline snapshot.
 
-   | 판정 | 뜻 |
-   |---|---|
-   | 일치 | 패치와 코드 변경이 같다 |
-   | 패치에만 있음 | 패치에 적혔지만 코드에 없다 |
-   | 코드에만 있음 | 패치 없이 코드가 바뀌었다(무단 DB·이벤트 변경 포함) |
-   | 내용 다름 | 둘 다 있지만 내용이 다르다 |
+## Post-Deploy — Canonical Promotion and Atomic Snapshot Swap
 
-   - **유저 시선 ↔ 코드·정책 대조** *(화면·유저 활동 영향 시)*: 유저가 화면에서 보고 이해한 동작·안내와 실제 코드·정책이 어긋나는 곳(`표시·안내 어긋남 / 흐름 막힘·우회 / 실제 동작과 다름`).
+8. **Verify deployed commit & promote**: confirm the live deployed commit matches step 7's approved candidate commit (stop and alert the user if not). Promote staged canonical sources and captures into canonical `product/`, verify via automated check that zero paths point into staging, and atomically swap the live snapshot.
+9. **Log release & clean staging**: record the release in operational logs (version, patch scope, commit range, reconciliation matrix, before/after doc & code baselines for rollback), update linked requirement/work-item statuses, and purge staging and the superseded snapshot via the product storage adapter.
+10. **Collect live measurements & judge hypotheses**: once sample/time thresholds are reached, pull live DB and analytics data, record the observation, and close the requirement hypothesis to feed the next backlog.
 
-   어긋남이 있으면 배포로 넘어가지 않는다. 사람·총괄이 판단해 **코드·화면을 고치거나**(구현으로 되돌린 뒤 2부터 다시 대조) **결정 문서·패치를 고친다**(기획·개발기획으로 되돌림, 사람 결정 범위면 다시 승인).
-5. **대기 공간 안 원본 수정**: 대조를 통과한 변경에 맞춰 대기 공간 안의 바뀔 원본만 고친다.
-   - 1·2층 문서·구조 파일: 영향받은 지표 정의, 유저 활동, 화면설계서(화면요소), 정책, 메인 복합 기능의 핵심 설계 묶음(상태표, 4열 개념 플로우의 `파일:줄` 앵커, QA 시나리오 등).
-   - 3층 보조 원본: 새로 생기거나 바뀐 기능·DB·계측 이벤트의 뜻 파일(계측 이벤트는 재는 1층 관찰 목적·지표 정의 ID를 반드시 확인), 모듈이 바뀌면 모듈 선언과 코딩 지침.
-6. **영향 화면만 재캡처**: 화면이 바뀐 경우에만 개발 서버에서 실제 데이터·실제 응답으로 원본 캡처와 화면요소 번호 매칭본을 다시 찍어 대기 공간에 둔다. 영향받지 않은 화면 그림은 복사하지 않는다.
-7. **후보 스냅샷 검증과 배포 승인**: 현재 정식 원본 위에 대기 공간 수정분을 얹어 후보 스냅샷과 코드 지도를 빌드하고 참조·경계 검사를 통과시킨다. 대조 판정표와 후보 검증 결과를 사람에게 보여 배포 승인을 받는다.
-
-코드 배포 없이 문서·정책·뜻 파일의 오류만 바로잡을 때도 대기 공간에서 원본 수정 → 후보 스냅샷 검증 → 사람 승인을 거치고, 아래 정식 반영과 함께 운영 기록에 문서 갱신 기준점 릴리스를 남긴다. 일상 배포마다 갱신하지 않고 주기적으로 판을 올리는 제품도 바뀐 코드 재파싱(2), 화면·유저 활동 영향 시 바뀐 흐름 유저 입장 점검(3), 유저 시선↔코드·정책 대조(4), 바뀐 원본 수정·재캡처(5~6), 스냅샷 검증·승인 교체(7~8)를 같은 원리로 적용하며, 사전 `그래프 패치`가 없으면 패치↔코드 축 대신 직전 판 대비 변경분과 유저 시선↔코드 축을 대조한다.
-
-## 배포 뒤 — 정식 반영과 스냅샷 일괄 교체
-
-8. **커밋 확인과 정식 반영**: 실제 운영에 나간 커밋이 7에서 승인받은 후보 커밋과 같은지 먼저 확인한다. 다르면 반영을 멈추고 사람에게 알린다. 같으면 대기 공간의 수정 원본(1·2층 문서 + 3층 보조 원본)과 새 캡처를 정식 원본 자리(`product/`)에 반영한다. 모든 노드·그림·보고서 경로가 대기 공간이 아닌 정식 자리만 가리키는지 기계 검사로 확인한 뒤, 현재 스냅샷을 새 스냅샷으로 한 번에 교체한다.
-9. **릴리스 기록과 대기 공간 정리**: 운영 기록에 릴리스(버전, 포함 패치 범위, 커밋 범위, 옮겨 온 대조 판정표, 롤백용 교체 전후 문서·코드 기준점)를 남기고 연결된 요구사항·작업 상태를 갱신한다. 그다음 대기 공간과 이전 스냅샷을 비운다. 물리 저장소에 쓰는 명령은 제품의 저장소 어댑터를 따른다.
-10. **실서비스 측정 회수와 가설 판정**: 판정 기한(모수·기간)이 차면 실서비스 DB와 계측 데이터를 회수해 관측으로 기록하고, 해당 요구사항의 가설을 판정해 다음 백로그로 잇는다.
-
-배포 뒤 장애로 롤백하면 운영 기록에 롤백 릴리스를 더하고, 직전 릴리스에 적어 둔 문서·코드 기준점으로 되돌려 제품 그래프 스냅샷을 곧바로 다시 맞춘다.
+If a post-deploy rollback occurs, log a rollback release and immediately revert canonical docs/graph snapshot to the previous release baseline.

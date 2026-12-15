@@ -1,34 +1,34 @@
-# 새 제품 초기 구축 (`0→1` 탐색 모드)
+# Greenfield Product Bootstrapping (`0->1` Exploratory Mode)
 
-코드가 없는 새 제품을 처음 세울 때 읽는다. 새 앱에서 첫 화면부터 바로 코딩하면 순환 의존과 DB 다중 쓰기가 초기에 굳어 버린다. 그래서 코드를 쓰기 전에 1~4로 뼈대를 잡고, 5로 일상 순환에 합류한다. 각 순서의 결과는 제품 원본 문서(1·2층 문서, 3층 보조 원본)로 남기고, 그 과정의 시행착오는 작업 세션 기록에 둔다.
+Read when starting a new product with zero existing code. Coding screens immediately locks in circular dependencies and multi-writer DB corruption early. Build the skeleton via steps 1–4 first, then join the regular cycle at step 5. Store canonical outputs in product source docs (Layers 1–2 and Layer 3 auxiliary sources) and keep exploration iterations in session logs.
 
-## 1. 핵심 활동 · 데이터 · 관찰 목적을 함께 추린다
+## 1. Align Core Activities, Data Entities, and Observation Goals Together
 
-- 제품코어 한 장(누구에게 어떤 가치를 주는가) 아래에서 다음 셋을 함께 추린다.
-  - 핵심 유저 활동 5~8개: 유저가 하나의 일로 인식하는 활동.
-  - 수명 긴 핵심 데이터 개체 5~8개: 오래 남고 여러 활동이 함께 쓰는 데이터.
-  - 초기 관찰 목적과 지표: 핵심 여정에서 무엇을 왜 봐야 하는지, 그것을 어떤 지표로 재고 어디서(DB 또는 계측 이벤트) 잴지. 도출 순서는 SKILL.md 3절을 따른다.
-- 셋을 따로 만들지 않는다. 활동이 데이터를 낳고, 여정이 관찰 목적을 낳으므로 한자리에서 맞춰 본다.
+- Under a one-page Product Core (who gets what value), define three items together:
+  - 5–8 core user activities (distinct tasks from the user's perspective).
+  - 5–8 long-lived core data entities shared across activities.
+  - Initial observation goals and metrics (what to watch on core journeys, how to calculate it, and whether it comes from DB or tracking events, per `product-planning` Section 3).
+- Do not draft these in isolation — activities produce data and journeys define observation goals.
 
-## 2. 핵심 테이블 하나는 모듈 하나만 쓰게 나눈다
+## 2. Assign One Owning Module per Core Table
 
-- DB 테이블(핵심 상태) 하나는 도메인 모듈 하나만 쓰도록 큰 모듈을 나눈다. 모듈마다 책임 한 줄, 소유 데이터, 공개 입구를 적는다.
-- 모듈 구분을 실제 폴더 구조와 1:1로 맞춘다. 이 선언이 3층 보조 원본의 모듈 선언이 된다.
+- Partition domain modules so each core DB table (core state) has exactly one writing module. Record each module's one-line responsibility, owned data, and public entry API.
+- Align module boundaries 1:1 with the actual directory layout. This becomes the Layer 3 module declaration.
 
-## 3. 경계 규칙과 검사를 코드보다 먼저 건다
+## 3. Establish Dependency Rules and Automated Boundary Checks Before Coding
 
-- 허용 호출 방향을 정한다: `입구 → 흐름 → 도메인 모듈 공개 입구 → 공용·외부`.
-- 공용 모듈 목록(외부 라이브러리 위에 이 제품의 방식을 얹은 범용 처리의 지정 자리)과 코딩 지침(조건 → 행동 형식)을 적는다.
-- 이 경계 중 기계로 막을 수 있는 것은 경계 린트로 만들어 첫 코드보다 먼저 설치한다.
+- Define allowed call direction: `Entry -> Flow/Orchestration -> Domain Module Public API -> Shared/External`.
+- Document the shared-module catalog (project-specific wrappers over external libraries) and coding guidelines (`condition -> action` rules).
+- Enforce machine-checkable boundary rules via lint checks before writing the first feature code.
 
-## 4. 가장 복잡한 핵심 흐름 3~5개를 미리 그려 본다
+## 4. Sketch the 3–5 Most Complex Core Flows Upfront
 
-- 가장 복잡한 핵심 활동 3~5개만 골라, 2의 모듈 뼈대 위에 고정 4열 개념 플로우(`화면/입구 · API 입구 · 협력 모듈 · DB/외부`, 개념 입출력, 실패·비동기 갈래)와 핵심 개체 상태 전이표(허용·금지 이동)를 그린다.
-- 그려 보다가 순환 의존이나 빠진 중간 상태가 보이면 코딩 전에 1~3을 고친다.
-- 이 그림이 그 기능의 첫 핵심 설계 묶음이 된다. 나머지 기능은 미리 그리지 않는다.
+- Pick only the 3–5 hardest core activities and draw a 4-column conceptual flow (`Screen/Entry | API Entry | Collaborating Modules | DB/External`, conceptual I/O, failure/async branches) plus core entity state transition tables (allowed/forbidden transitions) on top of the module skeleton.
+- If circular dependencies or missing intermediate states appear, fix steps 1–3 before coding.
+- These become the initial Core Design Packs; leave simpler features unsketched.
 
-## 5. 첫 출시 기준판을 승인받고 일상 순환에 합류한다
+## 5. Approve the Initial Release Baseline and Join the Regular Cycle
 
-- 첫 출시 전까지는 운영 순환(요구사항·그래프 패치·배포 전 대조) 없이, 개발 기준 브랜치에 맞춰 원본 문서와 코드를 직접 고치고 그래프를 다시 만들며 유지한다.
-- 첫 출시 커밋에서 사람 승인을 받아 그 판을 첫 기준 스냅샷으로 확정한다.
-- 그 뒤의 모든 변경은 일상 순환(요구사항 → PRD·그래프 패치 → 개발기획 → 계획 리뷰 → 구현·QA → 배포 전 대조 → 배포)을 탄다.
+- Before launch v1, update source docs, code, and graph directly against the dev branch without full ops ceremony (requirements, graph patches, pre-deploy diff).
+- Get human approval on the v1 launch commit as the first baseline snapshot.
+- Route all subsequent changes through the standard cycle: `Requirement -> PRD & Graph Patch -> Dev Plan -> Blind Plan Review -> Implementation & QA -> Pre-Deploy Diff -> Release`.

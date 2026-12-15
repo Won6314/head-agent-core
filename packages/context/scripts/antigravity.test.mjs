@@ -261,7 +261,7 @@ test('Antigravity hook: camelCase -> injectSteps, consent, registration; ordinar
   assert.equal(first.filter((s) => s.startsWith('# HEAD Core')).length, 0);
   assert.equal(first.filter((s) => s.includes('초기설정 해도 될까요?')).length, 1);
   assert.equal(first.filter((s) => s.includes('연결되지 않았습니다')).length, 1);
-  assert.equal(first.filter((s) => s.startsWith('일을 시작할 때는 먼저')).length, 1);
+  assert.equal(first.filter((s) => s.startsWith('Load the start-job skill')).length, 1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c1.json'))).cwd, dir);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c1.json')))).sort(), ['checkpoint', 'cwd', 'parent']);
   assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c1.json'))).parent, null);
@@ -477,7 +477,7 @@ test('Antigravity prevent misclassification', () => {
     try {
       const out = hook(dir, data, { hookEventName: 'SessionStart', ...input });
       assert.ok(!out.includes(SUBAGENT_NOTICE));
-      assert.equal(out.filter((s) => s.startsWith('일을 시작할 때는 먼저')).length, 1);
+      assert.equal(out.filter((s) => s.startsWith('Load the start-job skill')).length, 1);
       assert.equal(out.filter((s) => s.includes('연결되지 않았습니다')).length, 1);
       const id = input.conversationId || 'c1';
       assert.ok(readPresence(dir, id));

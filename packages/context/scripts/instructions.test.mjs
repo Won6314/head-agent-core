@@ -16,7 +16,7 @@ import {
 
 // The app tools each app's own instructions name; the shared text names none of them.
 const TOOLS = {
-  claude: [/SendMessage/, /subagent_type/, /Agent 도구/],
+  claude: [/SendMessage/, /subagent_type/, /Agent tool/],
   codex: [/spawn_agent/, /fork_turns/, /send_message_to_thread/, /\bsend\(/],
 };
 const none = (text, patterns, what) => {
@@ -50,7 +50,7 @@ test('shared instructions, the start-job skill and the shared notices name no ap
   none(SUBAGENT_NOTICE, all, 'subagent notice');
   none(FORK_WRITE_REFUSED, all, 'write refused');
   none(DEFINITIONS.map((d) => JSON.stringify(d)).join('\n'), all, 'shared tool descriptions');
-  assert.match(skill, /이 앱에서 부르는 도구/);
+  assert.match(skill, /Tools in this app/);
 });
 
 test("each app reads the shared part and its own part, never the other app's tools", () => {
@@ -59,7 +59,7 @@ test("each app reads the shared part and its own part, never the other app's too
   assert.equal(claude.instructions, instructionsFor('claude'));
   assert.ok(claude.instructions.startsWith(INSTRUCTIONS));
   assert.ok(claude.instructions.endsWith(APP_INSTRUCTIONS.claude));
-  assert.match(claude.instructions, /SendMessage\(to: 보낼 곳\)/);
+  assert.match(claude.instructions, /SendMessage\(to: <recipient>\)/);
   assert.match(claude.instructions, /subagent_type "fork"/);
   none(claude.instructions + claude.tools, TOOLS.codex, 'Claude');
   const codex = server('codex-mcp.mjs', { HEAD_CONTEXT_CODEX_DATA: dir });
@@ -70,7 +70,7 @@ test("each app reads the shared part and its own part, never the other app's too
     encoding: 'utf8',
   });
   assert.equal(JSON.parse(hook.stdout).hookSpecificOutput.additionalContext, instructionsFor('codex'));
-  assert.match(codex.instructions, /send\(threadId: 보낼 곳, prompt\)/);
+  assert.match(codex.instructions, /send\(threadId: <recipient>, prompt\)/);
   assert.match(codex.instructions, /fork_turns "all"/);
   none(codex.instructions + codex.tools, TOOLS.claude, 'Codex');
 });

@@ -1,124 +1,122 @@
 ---
 name: development
-description: 코드를 쓰거나 고치기 전에, 개발을 계획하거나 맡기기 전에, 개발 계획이나 배포 후보를 검수할 때 읽는다. 무엇을 만들고, 무엇을 미리 합의하고, 이유를 어디에 남기고, 무엇으로 완료를 확인하는지와, 위험·복잡도 0/1/2단에 따라 개발기획·계획 리뷰·구현을 어떻게 나누는지를 정한다.
+description: Read before writing or modifying code, before planning or delegating development, and when reviewing dev plans or release candidates. Defines what to build, what to agree upfront, where to record rationale, how to verify completion via runtime evidence, and how Tier 0/1/2 risk routing splits dev planning, blind plan review, and implementation.
 ---
 
-# 개발
+# Development
 
-필요한 것만 읽기 쉬운 구조로 만들고, 실제로 실행해 본 증거를 확인해 마무리한다. 아래 기준은 계획하는 쪽, 구현하는 쪽, 검수하는 쪽이 함께 쓴다. 저장소 구조·도구·명령 같은 프로젝트 관례는 프로젝트 문서를 따르고, 설계·구현·검증·검수는 이 스킬의 기준을 따른다. 구현이나 검수를 맡길 때는 맡는 에이전트도 이 스킬을 읽게 하고, 스킬을 읽을 수 없는 환경이면 필요한 절을 브리프에 넣어 준다.
+Build only what is needed in a readable structure, and verify completion with real runtime evidence. These standards apply to planners, implementers, and reviewers alike. Follow project docs for repo layout, tools, and commands; follow this skill for design, implementation, verification, and review. Have delegated agents read this skill (or inline the relevant sections in the brief if skills are unavailable).
 
-## 1. 필요한 것만 만든다
+## 1. Build Only What Is Needed
 
-**배경**
-코드를 추가하면 그만큼 읽고 관리하고 나중에 함께 고쳐야 할 부분이 늘어난다. 당장 쓰지 않는 옵션이나 확장 구조를 미리 만들어 두면 관리할 부담만 늘어난다. 기존 코드의 방식도 그때의 사정에 맞춰 짠 것일 수 있으므로, 기존 코드에 있다는 이유만으로 그대로 따라 하지 않는다.
+**Rationale**
+Every added line increases reading, maintenance, and future change cost. Speculative options or premature extensibility add drag. Existing code patterns may reflect past workarounds — do not copy them blindly.
 
-**지침**
-- 범위는 요청된 동작과, 변경 뒤에도 지켜야 할 기존 동작으로 정한다.
-- 관련된 기존 구현을 먼저 읽고, 이미 같은 일을 하는 코드가 있으면 그것을 쓴다.
-- 기존 관례가 요구와 이 스킬의 기준에 맞으면 따른다. 크게 어긋나면 그 차이를 계획하는 쪽에 알리고 정해진 대로 한다.
-- 무언가를 추가할 때는 그것이 없으면 무엇이 안 되는지 말할 수 있어야 한다. 관련 없는 개선은 이번 변경에 넣지 않고 따로 알린다.
+**Rules**
+- Scope is the requested behavior plus existing behavior that must remain intact.
+- Read related existing code first and reuse anything that already solves the need.
+- Follow existing conventions when they fit the requirement and these standards; escalate significant conflicts to the planner.
+- Every addition must answer "what breaks without this?" Report unrelated improvements separately instead of bundling them.
 
-**범위**: 모든 코드 변경에 쓴다. 정리·리팩터링을 요청받았으면 그 정리가 요청된 동작이다.
+**Scope**: All code changes (if refactoring was requested, that cleanup is the requested behavior).
 
-## 2. 업무 규칙과 검사는 한곳에서만 처리한다
+## 2. Keep Business Rules and Validation in One Authoritative Place
 
-**배경**
-같은 규칙이나 검사를 여러 곳에서 따로 구현하면, 시간이 지나며 서로 다르게 동작하고, 수정할 때 한 곳을 놓치기 쉽다. 여러 책임이 한 모듈에 섞여 있으면 하나를 고칠 때 나머지까지 이해해야 한다.
+**Rationale**
+Duplicating rules across modules causes silent divergence and missed updates. Mixing multiple responsibilities in one module forces readers to understand unrelated logic on every edit.
 
-**지침**
-- 업무 규칙과 입력·권한·상태 검사는 그 일을 책임지는 한 곳에서 처리한다. 앞 단계에서 이미 검증한 조건은 그 결과를 쓴다. 다만 신뢰 경계가 달라지거나(예: 클라이언트에서 서버로) 그사이 상태가 바뀌었으면 다시 검사한다.
-- 각 모듈은 입력·출력·상태 변화만 알면 쓸 수 있게 만든다. 전체 처리 순서는 흐름을 담당하는 코드에서 한눈에 보이게 한다.
-- 새 계층이나 추상화는 책임이나 의존 관계가 분명해질 때만 추가한다.
-- 오류가 나면 이미 정해진 오류 처리 경로로 넘긴다. 재시도나 대체 동작은 요구된 실패 처리에 필요할 때만 넣는다.
+**Rules**
+- Enforce each business rule and input/auth/state validation in one owning place; trust upstream checks unless crossing a trust boundary (e.g., client -> server) or state could have changed.
+- Design each module so callers only need its inputs, outputs, and state transitions; keep overall orchestration clear in the flow layer.
+- Add new layers or abstractions only when responsibilities or dependency boundaries clearly warrant them.
+- Route errors through existing error-handling paths; add retries or fallbacks only when required by failure handling specs.
 
-**범위**: 모듈·함수·업무 규칙·검사를 추가하거나 바꾸거나 옮길 때 쓴다. 업무 규칙을 건드리지 않고 한 모듈 안에서만 바뀌는 수정에는 쓰지 않는다.
+**Scope**: Adding, changing, or moving modules, functions, business rules, or validations.
 
-## 3. 같은 데이터는 한 곳에만 저장한다
+## 3. Store Each Piece of Data in One Place
 
-**배경**
-데이터는 한번 쌓이면 코드보다 오래 남고 고치기도 어렵다. 같은 데이터가 두 군데에 저장되거나 여러 코드가 제각각 수정하면, 언젠가 두 값이 달라지고 어느 쪽이 맞는지 알 수 없게 된다.
+**Rationale**
+Persisted data outlives code and is hard to migrate. Storing the same fact in two places or allowing multiple writers causes silent drift.
 
-**지침**
-- 새 테이블이나 칼럼을 만들기 전에, 같은 데이터가 이미 저장돼 있는지 확인한다. 이미 있으면 그것을 쓴다.
-- 새 테이블은 기존 테이블로 풀 수 없는 분명한 이유를 밝혀 사람 승인을 받은 뒤에 만든다.
-- 한 데이터의 값을 바꾸는 책임은 한 곳(모듈이나 서비스)에 둔다.
-- 다른 데이터로 계산할 수 있는 값(합계, 개수, 상태 요약 등)은 필요할 때 계산한다. 속도 때문에 따로 저장해야 하면, 그 이유와 원래 데이터가 바뀔 때 함께 갱신하는 위치를 기록한다. 이력처럼 그 시점의 값을 남기는 데이터는 원래 데이터가 바뀌어도 그대로 둔다.
-- 의미가 다른 데이터는 칼럼을 나눠 저장한다.
-- 데이터를 언제 삭제하는지(탈퇴, 만료 등)를 처음에 정한다.
+**Rules**
+- Before adding a table or column, verify whether the same data already exists and reuse it.
+- Create a new table only with explicit human approval and a clear reason why existing tables cannot hold it.
+- Keep mutation ownership of each dataset in one module/service.
+- Compute derived values (sums, counts, status summaries) on read; if cached/materialized for performance, document why and where writes stay in sync. Point-in-time historical snapshots stay immutable.
+- Separate semantically distinct data into distinct columns.
+- Define lifecycle/deletion rules (account deletion, expiration) upfront.
 
-**범위**: 테이블·칼럼·저장 파일·캐시를 추가하거나 바꿀 때 쓴다. 저장 구조를 건드리지 않는 변경에는 쓰지 않는다.
+**Scope**: Adding or changing tables, columns, storage files, or caches.
 
-## 4. 결정과 미룬 이유는 주석이 아니라 정본에 남긴다
+## 4. Record Decisions and Deferred Work in Canonical Docs, Not Code Comments
 
-**배경**
-에이전트는 코드 바로 옆의 주석을 가장 가까운 지시로 읽는다. "임시로 이렇게 둔다", "나중에 고친다" 같은 주석이 있으면 임시방편이 괜찮은 방식처럼 보여, 다음에 작업하는 쪽도 그대로 따라 하게 된다. 반면 외부 API의 호출 제한이나 라이브러리 버그 같은 외부 제약은 코드만 봐서는 알 수 없으므로 해당 코드 옆에 주석으로 남겨야 한다.
+**Rationale**
+Agents treat inline comments next to code as high-priority instructions. Comments like "temporary hack" or "fix later" normalize workarounds for future editors. By contrast, external constraints (third-party API rate limits, library bugs) cannot be inferred from code and belong in brief inline comments with links.
 
-**지침**
-- 우리가 내린 결정은 기획서·정책·결정 기록에, 미룬 일은 할 일 목록에 남긴다. 임시방편으로 처리한 곳은 근본 원인을 고치는 일을 할 일 목록에 따로 남긴다. 이런 문서가 없는 프로젝트에서는 커밋 메시지와 작업 기록에 남긴다.
-- 정본에는 관련 코드 위치를, 커밋 메시지에는 정본의 위치를 적어 서로 찾아갈 수 있게 한다.
-- 외부 제약은 해당 코드 옆에 주석으로 짧게 적고 출처(이슈·문서 주소)를 단다.
-- 우리 코드 안에서 지켜야 하는 기술 조건(예: 이 함수는 락을 잡은 뒤 부른다)은 먼저 타입·검사·이름으로 코드에 드러낸다. 그렇게 할 수 없을 때만 그 조건을 짧은 주석으로 적고, 이유나 미룬 사정은 적지 않는다.
-- 기존 주석을 믿기 전에 실제 동작 및 정본 문서와 맞는지 대조해 본다. 주석과 실제 동작이 다르면 실제 동작을 기준으로 삼는다. 실제 동작과 정본이 다르면 버그인지 정본이 바뀐 것인지 계획하는 쪽이 확인한다.
+**Rules**
+- Record decisions in specs/policies/decision logs, and deferred work or root-cause follow-ups in TODOs (or commit messages/session logs if no spec docs exist).
+- Cross-link canonical docs with code paths and commit messages with doc paths.
+- Document external constraints inline with a concise comment and source link (issue/doc URL).
+- Express internal technical invariants (e.g., "caller must hold lock") via types, assertions, or naming first; use a brief comment only when code cannot express it, without rationale or excuses.
+- Verify existing comments against live behavior and canonical docs before trusting them; live behavior beats stale comments, and conflicts between live behavior and canonical docs go back to the planner.
 
-**범위**: 코드를 쓰거나 고칠 때, 코드가 왜 그런지 찾을 때 쓴다. 언어·도구가 쓰는 주석(API 문서 주석, 타입 주석, 린트 지시, 라이선스 머리말)에는 쓰지 않는다.
+**Scope**: Writing, editing, or investigating code (excludes API docstrings, type annotations, lint pragmas, license headers).
 
-## 5. 되풀이되는 실수는 자동 검사나 구조로 막는다
+## 5. Prevent Recurring Mistakes Through Automated Checks or Structure
 
-**배경**
-문서로 적어 둔 지침은 놓치기 쉽고 지켰는지 일일이 확인하기도 어렵다. 린트·타입·테스트 같은 자동 검사나 실수하기 어려운 코드 구조로 만들어 두면 누가 코드를 짜든 같은 실수를 매번 막을 수 있다.
+**Rationale**
+Written guidelines are easily missed and costly to audit manually. Lints, types, tests, and safe structural boundaries prevent repeated classes of bugs automatically.
 
-**지침**
-- 같은 종류의 실수를 이미 고친 적이 있다는 것을 알게 되면(작업 기록, 검수 지적, 사용자의 말에서), 지침을 한 줄 더하기 전에 자동 검사나 구조로 막을 수 있는지 본다. 자동 검사로 막을 수 없는 판단·기획 기준이면 예외나 금지 줄을 덧붙이지 않고, 상위 기준을 그 경우까지 포괄하는 행동 문장으로 다시 쓴다.
-- 막을 수 있으면 지금 작업에 섞지 않고 별도 작업으로 등록한다. 구현하는 쪽이 발견했으면 계획하는 쪽에 알린다.
-- 검사의 오류 메시지에는 무엇이 문제이고 근본 원인을 어떻게 고치는지 적는다.
-- 새로 생기는 것부터 막고, 이미 있는 것은 그다음에 정리한다.
+**Rules**
+- When encountering a repeat mistake class (from logs, reviews, or user feedback), check whether an automated check or structural guard can block it before adding another instruction line. For judgment/planning criteria that automation cannot enforce, rewrite the broader behavioral rule instead of piling up exception/ban lines.
+- Track new automated guards as a separate task rather than mixing them into unrelated changes; implementers report opportunities to the planner.
+- Write check error messages to explain both what failed and how to fix the root cause.
+- Block new occurrences first, then clean up legacy instances.
 
-**범위**: 앱 코드에서 같은 종류의 실수가 되풀이될 때 쓴다. 한 번뿐인 실수나 상황마다 판단이 필요한 설계 선택에는 쓰지 않는다.
+**Scope**: Recurring mistake classes in app code (not one-off mistakes or situational design trade-offs).
 
-## 6. 실제 환경에서 써 보고 증거로 완료를 확인한다
+## 6. Verify Completion in a Real Environment with Runtime Evidence
 
-**배경**
-코드를 눈으로 읽거나 테스트가 통과했다는 보고만으로는 실제로 잘 동작하는지 확신할 수 없다. 실제 입력을 넣어 최종 결과가 쓰이는 곳까지 직접 실행해 봐야 동작을 확인할 수 있다. 화면·출력 같은 증거가 있으면 받는 쪽은 코드를 다시 읽지 않고 증거로 판단할 수 있다.
+**Rationale**
+Reading code or reporting unit test passes does not prove end-to-end behavior. Running real inputs through to the consumer with observable evidence lets reviewers judge without re-reading code.
 
-**지침**
-- 작업 전에 실행해 볼 경로와 확인할 항목, 테스트 범위를 정한다. 개발 방향을 쓰는 작업이면 거기에 함께 적고, 개발 방향 없이 하는 작은 수정이면 코드를 고치기 전에 작업 기록에 적는다.
-- 완료할 때 그 경로를 실제 환경(실제 서비스와 같은 구성의 개발 서버 등)에서 사용자가 쓰듯 실행한다.
-- 항목마다 통과·실패·확인 못함 중 하나와 증거(화면, 출력, 기록)를 남긴다. 확인하지 못한 항목은 이유와 함께 보고하고, 그대로 완료 처리할지는 결과를 받는 쪽이 정한다. 제품 동작이나 합의한 결과에 영향을 주는 문제면 사용자가 정한다.
-- 테스트는 바뀐 동작, 관련된 회귀, 중요한 불변 조건을 지키도록 고른다. 테스트 개수나 커버리지는 목표가 아니며, 이미 확인되는 동작이면 새 테스트를 더하지 않는 것도 정당한 결정이다.
-- 구현하는 쪽은 정해진 테스트 범위대로 하고, 부족하다고 보면 그 사실을 계획하는 쪽에 알린다.
-- 받는 쪽은 보고 문장이 아니라 증거를 직접 본다.
+**Rules**
+- Define verification paths, checkpoints, and test scope before coding (in the dev direction doc, or in session logs for small changes).
+- Run those paths in a realistic environment (e.g., dev server matching prod topology) as a real user would.
+- Record pass / fail / unverified per item with concrete evidence (screenshots, outputs, logs). Report unverified items with reasons; the recipient (or user if product behavior/scope is affected) decides whether to accept.
+- Pick tests that guard changed behavior, related regressions, and core invariants — test count/coverage is not a goal; adding zero new tests is valid if existing coverage proves the change.
+- Recipients verify the actual evidence, not summary claims.
 
-**범위**: 실행되는 코드를 바꾼 작업(동작을 지켜야 하는 리팩터링 포함)을 끝낼 때, 맡긴 개발을 받을 때 쓴다. 문서·주석만 바꾸는 일에는 쓰지 않는다.
+**Scope**: Any change to executable code (including behavior-preserving refactors). Not for doc/comment-only edits.
 
-## 7. 위험·복잡도 단계에 맞춰 개발기획을 세운다
+## 7. Match Dev Planning Depth to Risk and Structural Complexity
 
-**배경**
-모든 변경에 같은 무게의 절차를 걸면 작은 수정이 느려지고, 큰 변경에 가벼운 절차를 걸면 기획의 빈칸을 구현하는 쪽이 임의로 메운다. 그래서 급한지가 아니라 고장 났을 때의 피해와 구조 복잡도로 단계를 가르고, 단계마다 미리 정할 것의 깊이를 맞춘다. 데이터의 의미, 외부 계약, 권한, 과금, 외부 의존은 나중에 바꾸기 어렵고 제품 동작에 직접 영향을 주므로 어느 단계든 구현 전에 합의한다.
+**Rationale**
+Heavy process slows trivial fixes, while light process on risky changes leaves spec gaps that implementers silently guess. Classify by failure blast radius and structural complexity (not urgency). Data semantics, external contracts, permissions, billing, and external dependencies are always agreed before coding regardless of tier.
 
-**지침**
-- 착수 전에 단계를 정한다.
-  - **0단 단순**: DB·돈·권한·상태 전이와 무관한 파일 1~2곳 수정(문구·설정·단순 버그). 개발기획과 계획 리뷰 없이, 바뀔 대상과 실행해 볼 경로·확인 항목(6절)만 작업 기록에 먼저 적고 직접 고친다. 6절 실행 증거와 배포 전 대조(8절)는 거친다.
-  - **1단 일반**: 기존 구조 안의 일반 기능·화면·단건 API. 독립 개발기획 → 계획 리뷰 1회 → 개발기획을 이해하는 구현자가 구현한다. 상세 변경 계획은 약식으로 둔다.
-  - **2단 고위험**: DB 스키마 변경·돈/크레딧·권한·복잡한 상태 전이·여러 모듈이나 외부 연동. 독립 개발기획 → 계획 리뷰 1회 → 확정 명세만 구현하는 구현자가 구현한다(미결·충돌이면 코드 0줄에서 거부). 상세 변경 계획은 정식으로 모두 확정한다.
-- 진행 중에 더 높은 단계의 위험(DB 스키마 변경 등)이 드러나면 그 자리에서 단계를 올리고 빠진 절차를 밟는다.
-- 1·2단은 확정된 기획에서 바로 구현하지 않는다. 개발기획·계획 리뷰·구현 위임의 규격은 [references/change-planning.md](references/change-planning.md)를 읽고 따른다.
-- 개발 방향에는 미리 합의할 것만 정한다. 데이터 의미·외부 계약·주요 책임 경계·권한·과금·주요 외부 의존을 바꾸는 것은 구현 전에 이유를 밝혀 사용자와 합의하고(HEAD가 직접 구현할 때도 같다), 오류나 동시 실행 때 금액·데이터 무결성·권한에 문제가 생길 수 있으면 실행 순서와 한 묶음으로 처리할 범위를 적는다. 합의된 범위 안의 함수 분리·이름·내부 알고리즘은 구현하는 쪽에 맡긴다.
-- 구현 도중 새로 합의할 사항이나 상위 기획의 빈칸이 나오면 구현하는 쪽은 임의로 메우지 않고 멈춰 계획하는 쪽에 알린다. 계획하는 쪽은 개발 방향을, 사람 결정 범위면 기획(결정 문서)부터 고친 뒤 이어 가게 한다.
+**Rules**
+- Classify before starting:
+  - **Tier 0 (Simple)**: 1–2 files unrelated to DB, billing, permissions, or state transitions (copy, config, trivial bug). Skip dev plan and blind plan review; log targets and Section 6 verification paths in session history before editing, then still run Section 6 runtime evidence and Section 8 pre-deploy diff.
+  - **Tier 1 (Standard)**: regular feature, screen, or single API inside existing architecture. Independent dev planning -> 1 blind plan review -> `Developer` implements (lightweight detailed plan).
+  - **Tier 2 (High-risk)**: DB schema changes, billing/credits, permissions, complex state transitions, or cross-module/external integrations. Independent dev planning -> 1 blind plan review -> `Coder` implements exact spec only (rejects at 0 lines on any gap/conflict; full detailed plan required).
+- Escalate tier immediately if higher risk (e.g., DB schema change) surfaces mid-work.
+- For Tier 1–2, do not code straight from a PRD; follow [references/change-planning.md](references/change-planning.md).
+- In the dev direction, agree only on upstream decisions (data meaning, external contracts, ownership boundaries, auth, billing, major dependencies, and transaction/atomicity ordering for concurrency/failure). Leave internal function splitting, naming, and algorithms within agreed bounds to the implementer.
+- If an unagreed decision or spec gap arises during coding, stop and escalate instead of guessing.
 
-**범위**: 코드 변경을 시작하거나 맡기기 전에 쓴다.
+**Scope**: Before starting or delegating any code change.
 
-## 8. 독립 검수는 두 관문에 모은다
+## 8. Concentrate Independent Review into Two Gates
 
-**배경**
-단계마다 적대적 리뷰를 여러 번 돌리면 리뷰어가 가상 예외와 방어 코드를 요구해 코드와 비용만 불어난다. 구현이 됐는지는 리뷰보다 실제 실행 증거가 정확히 보여 준다. 또 계획·구현 때와 다른 기준으로 검수하면 꼭 고쳐야 할 문제와 개인 취향이 뒤섞인다.
+**Rationale**
+Repeated adversarial reviews at every step trigger hypothetical edge-case padding and bloated defensive code, whereas runtime evidence proves execution better.
 
-**지침**
-- 구현 완료는 6절의 실행 증거와 자동 검사(린트·타입·테스트·경계 검사)로 확인한다. 같은 결과에 독립 리뷰를 되풀이하지 않는다.
-- 앞선 대화를 모르는 독립 검수는 두 관문에 모은다.
-  1. **구현 직전 백지 계획 리뷰 1회** (1단 이상): 확정 결정 문서(PRD·개발 방향), 변경 정본(그래프 패치), 상세 변경 계획만 받은 검수자가 ① 상위 결정이나 실제 코드와의 어긋남 ② 동작이 깨지는 치명적 누락 ③ 불필요한 과설계(기존 테이블로 되는 새 테이블, 관찰 목적·지표와 이어지지 않는 계측 이벤트 포함) 셋만 판정한다. 가상 예외 시나리오나 방어 코드 추가는 요구하지 않는다. 가벼운 보완은 계획하는 쪽이 반영을 확인해 넘기고, 구조나 상위 결정이 바뀔 때만 고친 뒤 다시 리뷰한다.
-  2. **배포 전 변경 정본 ↔ 후보 코드 대조 1회** (0단 포함): 후보 코드에서 기계로 뽑은 변경(DB·계측 이벤트 변경 포함)과 변경 정본을 받지 않은 쪽이 코드만 보고 쓴 변경 요약을 이번 배포의 변경 정본 범위와 맞대어 일치를 확인한다. 화면·안내·유저 활동에 변화가 있는 배포라면 코드·변경 정본을 받지 않은 새 맥락이 개발 서버에서 바뀐 흐름을 유저 입장으로 써 본 결과도 함께 코드·정책과 대조해 어긋남을 확인한 뒤 사람 배포 승인을 받는다. 제품 그래프가 있는 앱의 대조 절차는 `product-graph` 스킬을 따른다.
-- 검수자는 자신이 생각하는 이상적인 설계가 아니라 위 1~7절을 기준으로 본다. 사실 확인이 필요하면 실제 코드·그래프·문서를 직접 열어 본다.
-- 작업 기록이나 이전 검수 결과에서 같은 지적을 찾으면, 자동 검사로 막을 일로 함께 적는다(5절).
-- 찾은 만큼만 적는다. 지적이 없는 검수도 정상 결과다.
+**Rules**
+- Confirm implementation via Section 6 runtime evidence and automated checks (lint, types, tests, boundary checks) — do not repeat independent reviews on the same output.
+- Concentrate fresh-context independent review into two gates:
+  1. **One blind plan review before implementation (Tier 1+)**: a fresh reviewer receives only confirmed decision docs (PRD, dev direction), graph patch, and detailed plan, and checks strictly three things: (a) drift from upstream decisions or live code, (b) critical omissions that break behavior, (c) unnecessary over-engineering (including unjustified new tables or unlinked tracking events). Reject hypothetical defensive padding. Minor tweaks are verified by the planner; re-review only if architecture or upstream decisions change.
+  2. **One pre-deploy diff check: change spec vs release candidate (including Tier 0)**: compare machine-extracted candidate code diffs (including DB/event diffs) and a blind code-only change summary against the release's canonical change spec. For changes affecting UI, copy, or user activities, also run a fresh-context user walkthrough on dev server (without code or spec) and reconcile discrepancies against code/policy before requesting human deploy approval. Follow `product-graph` for graph-backed apps.
+- Reviewers audit against Sections 1–7 (not personal preference) and verify facts directly in code/graph/docs.
+- Flag repeat findings for automated prevention (Section 5). Zero findings is a valid review outcome.
 
-**범위**: 개발 계획과 배포 후보를 검수할 때 쓴다. 기획서·화면 시안 검수에는 각자의 기준을 쓴다.
+**Scope**: Reviewing dev plans and release candidates (PRDs and UI prototypes use their own review criteria).

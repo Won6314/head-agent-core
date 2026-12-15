@@ -586,11 +586,11 @@ test('T12 the skill, the manager instructions and the board page carry no absolu
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
   assert.match(
     skill,
-    /^---\nname: tf-manager\ndescription: 관리 TF\(관리자 대화 하나가 구성원 대화들을 맡아 굴리는 TF\)를 만들거나/,
+    /^---\nname: tf-manager\ndescription: Read when creating a managed TF/,
   );
   assert.match(
     skill,
-    /\n- 구성원은 관리자가 묶거나\(add\) 띄워서\(spawn\) 되고, 스스로 `join --name <TF> --role <맡은 일>`로 들어갈 수도 있다\. 스스로 들어가면 출력된 주소로 관리자에게 알린다\.\n/,
+    /\n- Members join by being attached \(`add`\), launched \(`spawn`\), or self-joining via `join --name <TF> --role <role>`/,
   );
   const html = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   for (const needed of [
@@ -1087,23 +1087,23 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   const manager = T.hookText(dir, { host: 'claude', id: 'm1', budget: HOOK_BUDGET });
   assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
   for (const said of [
-    '## 사용자에게 올리기',
-    '- 거르기: 구성원이 올린 것 가운데 합의한 결과에 이르는 방법의 선택은 관리자가 정해 그 구성원에게 바로 답한다. 결과나 방향을 바꾸는 선택, 되돌리기 어려운 일, 밖으로 나가는 일',
-    '- 묶기: 같은 주제이거나 서로 엮인 것은 정할 것 하나로 묶는다.',
-    '`board --part checkpoint --member <맡은 일> --member <맡은 일> … [--title <짧은 이름, 20자 이하>]`',
-    '일부만 돌아왔을 때는 올리지 않는다.',
-    '`board --part raise --text <올리는 요지 한 줄>`',
-    '- 사용자가 한꺼번에 답하면 답을 구성원별로 나눠 전하고',
-    '- 필수 확인: 사용자가 어떤 일을 자기가 꼭 확인해야 한다고 직접 짚었을 때만 그 정할 것이나 구성원 줄에 필수 확인을 붙인다',
-    '--text <사용자가 말한 알릴 조건, 사용자 말 그대로>`',
-    '관리자가 중요해 보인다고 스스로 붙이지 않고, 조건을 지어 넣지도 않는다(기본값 없음).',
-    '`board --part due (--key <정할 것> | --role <맡은 일>) --text <무엇을 보고 그렇게 봤나>`',
+    '## Escalating to the User',
+    '- **Filter**: decide implementation/method choices yourself and answer the member directly. Escalate to board `ask` only choices that change outcome/direction, irreversible actions, or external actions',
+    '- **Bundle**: combine related or interdependent questions into one `ask` item',
+    '`board --part checkpoint --member <role> --member <role> ... [--title <short title, <=20 chars>]`',
+    'Accumulate partial returns and decisions on the board without pinging the user early.',
+    '`board --part raise --text <one-line summary>`',
+    '- When the user replies in a batch, split and relay answers to each member',
+    '- **Must-check (`필수 확인`)**: attach only when the user explicitly identifies something they must check themselves',
+    '--text <user\'s exact trigger condition>`',
+    'Never attach on your own judgment or invent default conditions.',
+    '`board --part due (--key <ask-key> | --role <role>) --text <observed evidence>`',
   ])
     assert.ok(manager.includes(said), said);
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(skill, /사용자 결정이 필요하면 멈추지 않고 관리자에게 올린 뒤 계속한다\. 올릴 때 넷을 적는다/);
+  assert.match(skill, /When a user decision is needed, do not block — escalate to the manager with four items/);
   assert.match(skill, /`marks \[--name <TF>\]`/);
-  assert.match(skill, /`told --name <TF> \(--key <정할 것> \| --role <맡은 일>\) \[--via <알린 곳>\]`/);
+  assert.match(skill, /`told --name <TF> \(--key <ask-key> \| --role <role>\) \[--via <channel>\]`/);
 });
 
 test('0.10.4 checkpoint and raise: what it gathers, back when a line turns 끝남·기다림 after it (or left), raised once; E35~E37, E42', () => {
@@ -1319,12 +1319,12 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
 test('0.10.5 the manager instructions and the skill: one broad line on choosing a model, no model named', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(body, /`spawn --role <맡은 일> --session <작업 세션> --prompt <첫 지시> \[--model <모델>\] \[--effort <추론 강도>\]`/);
+  assert.match(body, /`spawn --role <role> --session <work-session> --prompt <initial-brief> \[--model <model>\] \[--effort <effort>\]`/);
   assert.match(
     body,
-    /^- 모델과 추론 강도는 맡길 일의 무게에 맞게 골라 주고, 사용자가 모델을 말했으면 그대로 따르며, 판단이 서지 않으면 주지 않는다\(그 앱의 기본으로 뜬다\)\./m,
+    /^- Choose model and reasoning effort according to task weight; follow any user-specified model verbatim, or omit both when unsure so the app default is used\./m,
   );
-  assert.match(skill, /\[--model <모델>\] \[--effort <추론 강도>\]/);
+  assert.match(skill, /\[--model <model>\] \[--effort <effort>\]/);
   for (const text of [body, skill])
     assert.doesNotMatch(text, /\b(haiku|sonnet|opus|fable|gpt-[0-9]|gemini|o3)\b/i, 'no model name in the instructions');
 });

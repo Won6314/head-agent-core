@@ -117,7 +117,7 @@ test('old Node: on a set-up project the start hooks give the reason once, and th
   assert.match(said['codex-hook.mjs session'], REASON);
   assert.match(said['hook.mjs core 1 2'], /^# HEAD Core/);
   assert.match(said['codex-hook.mjs core'], /^# HEAD Core/);
-  assert.match(said['codex-hook.mjs instructions'], /작업 세션/);
+  assert.match(said['codex-hook.mjs instructions'], /Work Session/);
   const pre = run(
     'hook.mjs',
     [],

@@ -1,56 +1,54 @@
 ---
 name: product-graph
-description: 제품 그래프가 있는 앱에서 기획을 시작할 때, 그 앱의 내부(화면·기능·코드·데이터·정책·지표)를 조사할 때 읽는다. 프로젝트 지침이나 문서에 그래프 조회 안내가 있으면 그래프가 있는 앱이다. 배포 전후로 그래프를 대조·교체하거나, 문서가 없거나 낡은 기존 제품에 그래프를 처음 세울 때도 여기서 해당 절차로 간다. 제품 그래프가 무엇이고 왜 먼저 보는지, 그래프에서 원본으로 내려가는 법을 다룬다.
+description: Read when starting planning or investigating internals (screens, features, code, data, policies, metrics) of an app backed by a product graph. Covers why to start from the graph, how the 3-layer product graph and ops graph work, how to drill down to primary sources, and links to pre/post-deploy diff and initial graph restoration procedures.
 ---
 
-# 제품 그래프
+# Product Graph
 
-## 1. 제품 그래프는 왜 필요한가
+## 1. Why Use a Product Graph
 
-LLM은 코드 한 조각은 잘 읽지만, 제품 전체를 엮어 볼 맥락이 없고 유저가 무엇을 겪는지 모른다. 그래서 이미 있는 기능을 새로 만들고, 정해 둔 정책과 다르게 고치고, 한 곳을 바꿀 때 함께 바뀌어야 할 곳을 놓친다. 제품 그래프는 이런 문제를 막기 위해 쓴다.
+LLMs read isolated code well but lack holistic product context and user experience perspective — leading to duplicate features, policy violations, and missed cross-cutting impacts. The product graph prevents this by:
+- **Tracing user language to code**: following `user activity -> UI element -> feature -> code -> DB` to locate exact source files.
+- **Surfacing approved intent**: linking code to policies so you know whether current behavior is intentional or a bug.
+- **Mapping change impact**: traversing links to collect every affected screen, feature, policy, table, and metric.
+- **Preventing duplication**: showing the full feature landscape before designing anything new.
 
-- **사람의 말에서 관련 코드 위치를 찾는다**: "무료 유저가 넷째 메시지를 보내면 이상하다" 같은 말을 유저 활동 → 화면요소 → 기능 → 코드 → DB 순서로 따라가 실제 코드 위치를 찾는다.
-- **원래 정한 정책을 확인하게 해 준다**: 코드만 봐서는 지금 동작이 의도한 것인지 알 수 없지만, 그래프에서는 연결된 정책을 함께 확인할 수 있다.
-- **바꾸면 영향받는 곳을 보여 준다**: 연결을 따라가 함께 바뀔 화면·기능·정책·데이터·지표를 모은다.
-- **전체 구조를 먼저 보여 준다**: 어떤 기능이 어디에 있는지 한눈에 보여 주어, 이미 있는 기능을 중복해서 만들지 않게 한다.
+## 2. Three Resolution Layers & the Operational Graph
 
-## 2. 눈높이 3층과 시간축 운영 그래프
+The product graph is a snapshot map of the currently deployed release across three layers:
+- **Layer 1 (Overall Intent)**: `ProductCore`, `UserJourney`, `IA` (omitted for headless products), `MetricDefinitions` (`met.*`: observation goal -> metric formula -> measurement source).
+- **Layer 2 (Experience, Rules, Design)**: `UserActivity` (`ua.*`), `Screen`, `UIElement` (including off-screen touchpoints like notifications, emails, external checkout), `Policy` (`pol.*`), and `CoreDesignPack` (`cd.*`: 5 artifacts for major composite features & long-lived core entities — state transition table, 4-column concept flow, contracts/idempotency, QA scenarios, alerting criteria; scaled by feature size: skip frontend-only ops, auto-summary for simple APIs, on-demand for minor composites).
+- **Layer 3 (Implementation & Code)**: `Feature` (single execution unit: API, cron, webhook, frontend-only op, CLI), `Code` (module -> file -> symbol), `DB` (tables, columns), `Data` (env vars, feature flags, storage), `TrackingEvents` (actually emitted only), `ExternalIntegrations`, plus human-maintained Layer 3 auxiliary sources (module declarations, coding guidelines, shared module catalog, glossary mapping features/DB/events to meanings and metrics).
 
-제품 그래프는 지금 배포된 제품 판 하나를 세 눈높이로 찍은 스냅샷 지도다.
+Changes over time live in the **Operational Graph** (or project ops logs) across 8 nodes: `Observation/Signal -> Backlog -> Requirement (Hypothesis, Decision Doc, Graph Patch) -> WorkItem -> Release`. Observations read Layer 1 metric definitions, Requirement graph patches target specific product node IDs, and Releases swap in the new product graph snapshot.
 
-- **1층 · 전체 의도**: `제품코어`, `유저저니`, `IA`(화면 없는 제품은 생략), `지표 정의`(`met.*`: 관찰 목적 → 지표와 산출 기준 → 측정 수단 연결).
-- **2층 · 경험·규칙·설계**: `유저 활동`(`ua.*`), `화면`, `화면요소`(화면 안 요소뿐 아니라 알림·메일·외부 결제창 같은 화면 밖 접점 포함), `정책`(`pol.*`: 표시·처리 규칙), `핵심 설계 묶음`(`cd.*`: 메인 복합 기능과 수명 긴 핵심 개체에만 두는 상태 전이표·4열 개념 플로우·계약/멱등성·QA 시나리오·알람 기준 5종. 기능 규모 4구분에 따라 프론트 단독 조작은 생략, 단순 API는 기계 요약, 비핵심 복합 기능은 필요할 때만 만든다).
-- **3층 · 실체·코드**: `기능`(API·정시 작업·웹훅·프론트 단독 조작·CLI 같은 실행 단위 하나), `코드`(모듈 → 파일 → 심볼), `DB`(테이블·칼럼), `데이터`(환경변수·플래그·저장소), `계측 이벤트`(실제로 전송되는 것만), `외부 연결`. 여기에 사람이 쓰는 3층 보조 원본이 붙는다: 모듈 선언(이것과 코드를 맞대어 기계가 코드 지도를 만든다), 코딩 지침, 공용 모듈 목록, 뜻 파일(기능·DB·이벤트의 한 줄 뜻과 지표 연결).
+Two traversal paths:
+- **Experience -> Implementation**: `UserActivity -> UIElement (Policy, CoreDesignPack) <-> Feature -> Module/Code -> DB / Data / External`.
+- **Observation -> Measurement**: `ProductCore/CoreJourney -> ObservationGoal -> MetricDefinition (L1) -> DB / TrackingEvent (L3)` (DB for persisted facts; tracking events only for unpersisted journey steps).
 
-제품을 바꿔 가는 시간의 흐름은 제품 그래프가 아니라 운영 그래프(또는 프로젝트의 운영 기록)가 맡는다. 운영 그래프는 `관측·신호 → 백로그 → 요구사항(가설 · 결정 문서 · 그래프 패치) → 작업 → 릴리스`의 8노드로 돌고, 두 그래프는 이렇게 맞물린다: 관측은 제품 그래프의 지표 정의를 기준으로 읽고, 요구사항의 그래프 패치는 바뀔 제품 노드 ID를 가리키며, 릴리스 때 제품 그래프 스냅샷이 새 판으로 교체된다.
+## 3. Primary Sources Are Authoritative; the Graph Is an Index
 
-조회는 두 줄기를 따라간다.
-- **경험 → 구현**: `유저 활동 → 화면요소(정책 · 핵심 설계 묶음) ↔ 기능 → 모듈·코드 → DB / 데이터 / 외부 연결`.
-- **관찰 → 측정**: `제품코어·메인 유저저니 → 관찰 목적 → 지표 정의(1층) → DB / 계측 이벤트(3층)`. DB로 계산되는 지표는 DB에, DB에 남지 않는 여정 구간만 계측 이벤트에 이어진다.
+- Never edit the graph store manually; edit primary sources and rebuild via tooling.
+- Layers 1–2 derive from planning/design docs and policy files; Layer 3 derives from source code and Layer 3 auxiliary sources.
+- When the graph disagrees with primary sources, fix the source or rebuild the index rather than hand-patching the graph.
+- Follow the project's graph skill/procedure for query commands.
 
-## 3. 원본이 우선이고 그래프는 색인이다
+## 4. Start from the Graph, Verify in Primary Sources
 
-- 그래프 저장소를 손으로 직접 고치지 않는다. 그래프를 바꾸려면 원본을 고치고 도구로 다시 만든다.
-- 1·2층은 기획·설계 문서와 정책 파일이 원본이다. 3층은 실제 코드와 3층 보조 원본(모듈 선언·코딩 지침·뜻 파일)이 원본이다.
-- 그래프는 원본을 읽어 만든 색인이다. 그래프와 원본이 다르면 원본을 고쳐 다시 만들 일이지, 그래프를 맞춰 고칠 일이 아니다.
-- 조회 명령은 그 프로젝트의 그래프 안내를 따른다.
+**Rationale**
+Scanning files directly risks missing related policies or hidden callers. The graph gathers connected context in one query, but because it reflects the last snapshot and is incomplete, always verify live facts in the originals.
 
-## 4. 그래프로 시작하고 원본으로 확인한다
+**Rules**
+- Start planning or internal investigations by querying current flows, policies, code, data, and metrics in the graph.
+- Use the graph to narrow the source set, then read those primary sources directly (per `research`). If the graph lacks an item, search primary sources directly and note the graph gap.
+- If graph code/data entries differ from live code, trust live code (graph is stale).
+- If graph policy/spec differs from live code, do not guess whether it is a bug or spec drift — confirm with the user if it affects current decisions.
+- In logs and reports, distinguish what was verified in primary sources from what came only from the graph, and note any discrepancies.
 
-**배경**
-파일을 직접 훑어서 찾으면 미처 발견하지 못한 관련 코드나 정책이 있는지 알기 어렵다. 그래프는 한 번 조회로 관련된 것을 넓게 모으고, 이미 정한 정책과 영향받는 곳을 함께 보여 준다. 다만 그래프는 마지막으로 갱신한 시점의 지도이고, 제품의 모든 것을 담고 있지는 않다. 그래서 그래프로 어디를 볼지 정하고, 지금의 사실은 원본에서 확인한다.
+**Scope**: Planning, internal code/policy/metric investigation, and verifying intent in graph-backed apps (for apps without a graph, follow `research` directly).
 
-**지침**
-- 기획을 시작하거나 앱 내부를 조사할 때는 해당 부분의 현재 동작 흐름, 기존 정책, 관련 코드·데이터·지표를 그래프에서 먼저 확인한다.
-- 그래프로 읽을 원본(코드·문서·데이터)을 좁힌 뒤, 그 원본을 직접 읽어 확인한다. 읽고 근거를 다는 법은 조사 스킬을 따른다. 그래프에서 찾지 못한 부분은 원본을 직접 조사하고, 그래프에 없었다는 것을 함께 적는다.
-- 그래프의 코드·데이터 정보가 실제 원본과 다르면 그래프가 아직 갱신되지 않은 것이므로 원본을 기준으로 삼는다.
-- 그래프의 정책이나 기획 문서 내용이 실제 코드의 동작과 다르면 버그인지 기획이 바뀐 것인지 단정할 수 없다. 그 차이가 지금 내릴 판단에 영향을 주면 사용자에게 확인한다.
-- 기록하거나 보고할 때는 원본으로 확인한 부분과 그래프로만 본 부분을 나눠 적는다. 찾은 차이는 지금 일의 작업 기록에 적는다.
+## 5. Situation-Specific Procedures
 
-**범위**: 제품 그래프가 있는 앱의 기획, 내부 구조·코드·정책·지표 조사, 지금 동작이 의도한 것인지 판단할 때 쓴다. 그래프가 없는 앱은 조사 스킬대로 원본을 직접 조사한다.
-
-## 5. 상황에 따라 절차를 타고 간다
-
-- 배포 후보를 이번 릴리스의 그래프 패치와 대조하고, 배포 뒤 원본 반영과 스냅샷 교체를 할 때: [references/release-sync.md](references/release-sync.md).
-- 이미 운영 중인데 문서가 없거나 낡은 기존 제품에 첫 기준 그래프를 세울 때: [references/post-hoc-restore.md](references/post-hoc-restore.md).
-- 코드가 없는 새 제품을 처음 세울 때는 `product-planning` 스킬의 `0→1` 절차를 따른다.
+- Pre-deploy diff against the release graph patch & post-deploy source/snapshot sync: [references/release-sync.md](references/release-sync.md).
+- Bootstrapping an initial baseline graph for an existing live product with missing/stale docs: [references/post-hoc-restore.md](references/post-hoc-restore.md).
+- Building a greenfield (`0->1`) product from scratch: `product-planning` skill's `0->1` flow.

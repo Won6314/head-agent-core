@@ -174,8 +174,8 @@ test('Codex start hook: one process gives core, instructions, session, context, 
   assert.equal(whole, parts);
   const at = (re) => whole.search(re);
   assert.ok(whole.startsWith('# HEAD Core'));
-  assert.ok(at(/이 앱\(Codex\)에서 부르는 도구/) > 0);
-  assert.ok(at(/# 작업 세션: demo/) > at(/이 앱\(Codex\)에서 부르는 도구/));
+  assert.ok(at(/Tools in this app \(Codex\)/) > 0);
+  assert.ok(at(/# 작업 세션: demo/) > at(/Tools in this app \(Codex\)/));
   assert.ok(at(/이 작업 브랜치의 최근 기록: work/) > at(/# 작업 세션: demo/));
   assert.equal(whole.split('# HEAD Core\n').length, 2);
   assert.equal(whole.split('START DIRECTION').length, 2);

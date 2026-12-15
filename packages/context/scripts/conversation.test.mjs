@@ -237,8 +237,8 @@ test('the start hook: a fork or subagent start is skipped, a tool call gets the 
     assert.equal(sub.hookEventName, 'SubagentStart');
     assert.equal(sub.additionalContext, SUBAGENT_NOTICE);
   }
-  assert.doesNotMatch(SUBAGENT_NOTICE, /포크|기본/);
-  assert.match(SUBAGENT_NOTICE, /읽기만 됩니다/);
+  assert.doesNotMatch(SUBAGENT_NOTICE, /\bfork\b|\bdefault\b/i);
+  assert.match(SUBAGENT_NOTICE, /read-only/i);
   const hooks = JSON.parse(fs.readFileSync(path.resolve('hooks/hooks.json'), 'utf8')).hooks;
   assert.ok(hooks.SubagentStart);
   assert.deepEqual(fs.readdirSync(path.join(st.dir, '.head/state')), ['conversations']); // no activity, no subtasks
@@ -681,7 +681,7 @@ test('0.7.1: a conversation run by claude -p reads records but its writes are re
   };
   const refused = call('sdk-cli', 'save', { summary: 'x', history: 'y' });
   assert.equal(refused.isError, true);
-  assert.match(refused.content[0].text, /읽기만 됩니다/);
+  assert.match(refused.content[0].text, /read-only/i);
   assert.equal(call('sdk-cli', 'todo', { action: 'add', text: 't' }).isError, true);
   assert.equal(call('sdk-cli', 'list', {}).isError, undefined);
   assert.equal(call('sdk-cli', 'todo', { action: 'list' }).isError, undefined);
