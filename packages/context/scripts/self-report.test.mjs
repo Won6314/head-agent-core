@@ -11,16 +11,16 @@ import {
   startReport,
   endReport,
   reportOf,
-  pruneReports,
 } from '../core/self-report.mjs';
 import * as T from '../core/tf.mjs';
 import { processStart, processBirth } from '../core/platform.mjs';
 import { queue as queueCodex } from '../hosts/codex/threads.mjs';
 import { queue as queueAgy } from '../hosts/antigravity/threads.mjs';
 
-// The conversation's own report (core/self-report.mjs): the status line parser, the maintenance mark, the three apps'
-// start and end hooks as each app runs them (a stand-in owner process among the hook's ancestors), the reading that
-// puts the physical state over the file, and what the managed TF shows of it (명세 §5.1 U1~U27).
+// The conversation's own report (core/self-report.mjs): what its consumers and the flow lean on and a real app cannot
+// easily make again — the status line parser, the maintenance mark, the one writer's transitions (Claude hook input),
+// the reading that puts the physical state over the file, a hook failure that blocks nothing, and lastTurn (명세 §5.1,
+// §9.1). The rest is checked with the real apps: scripts/e2e/self-report/README.md.
 const root = process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir();
 const fresh = (name) => fs.mkdtempSync(path.join(root, `${name}-`));
 const project = () => {
@@ -152,7 +152,6 @@ const agyRows = (dir, rows) => {
   return file;
 };
 const userInput = (text) => ({ type: 'USER_INPUT', source: 'USER_EXPLICIT', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` });
-const planner = (content) => ({ type: 'PLANNER_RESPONSE', content });
 const agy = {
   start: (dir, id, said = 'hi', extra = {}, o) =>
     agyHook(dir, { conversationId: id, hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: said, ...extra }, o),
@@ -274,143 +273,6 @@ test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; maintenanc
   clean(claudeHook(dir, { hook_event_name: 'Stop', session_id: 'c3', last_assistant_message: FOOTED }));
   assert.equal(hasReport(dir, 'claude', 'c3'), false);
   claudeOwner(null);
-});
-
-test('U4 transitions, Codex: inbox → Stop; maintenance keeps last; a new id; a second start overwrites', () => {
-  const dir = project();
-  assert.equal(clean(codex.start(dir, 'x1')), '');
-  const started = readReport(dir, 'codex', 'x1');
-  assert.ok(Number.isInteger(started.active.ownerPid) && started.active.ownerPid !== process.pid);
-  assert.equal(typeof started.active.ownerStart, 'string');
-  assert.equal(started.active.maintenance, false);
-  assert.equal(started.last, null);
-  assert.equal(clean(codex.stop(dir, 'x1', FOOTED)), '');
-  const t1 = readReport(dir, 'codex', 'x1');
-  assert.deepEqual([t1.active, t1.last.outcome, t1.last.kind, t1.last.line], [null, 'ok', 'wait', '구성원 4명 중 2명 수합']);
-  clean(codex.start(dir, 'x1'));
-  clean(codex.stop(dir, 'x1', '꼬리표 없음'));
-  assert.deepEqual({ ...readReport(dir, 'codex', 'x1').last, at: 0 }, { at: 0, outcome: 'ok', kind: null, line: null });
-  clean(codex.start(dir, 'x1'));
-  clean(codex.stop(dir, 'x1', '[[status: ask | 무엇을 정할까]]'));
-  const before = readReport(dir, 'codex', 'x1').last;
-  age(reportPath(dir, 'codex', 'x1'), 600_000);
-  clean(codex.start(dir, 'x1', IDLE_CLEAR_INPUT));
-  assert.equal(readReport(dir, 'codex', 'x1').active.maintenance, true);
-  clean(codex.stop(dir, 'x1', FOOTED));
-  assert.deepEqual(readReport(dir, 'codex', 'x1'), { host: 'codex', id: 'x1', active: null, last: before });
-  assert.ok(mtime(reportPath(dir, 'codex', 'x1')) > Date.now() - 60_000);
-  clean(codex.start(dir, 'x1'));
-  const first = readReport(dir, 'codex', 'x1').active.startedAt;
-  clean(codex.start(dir, 'x1'));
-  assert.ok(readReport(dir, 'codex', 'x1').active.startedAt > first);
-  assert.deepEqual(readReport(dir, 'codex', 'x1').last, before);
-  const old = fs.readFileSync(reportPath(dir, 'codex', 'x1'), 'utf8');
-  clean(codex.start(dir, 'x2', CLEAR_INPUT));
-  clean(codex.stop(dir, 'x2', FOOTED));
-  assert.deepEqual(readReport(dir, 'codex', 'x2'), { host: 'codex', id: 'x2', active: null, last: null });
-  assert.equal(fs.readFileSync(reportPath(dir, 'codex', 'x1'), 'utf8'), old);
-});
-
-test('U4 transitions, Antigravity: PreInvocation (invocation 0) → Stop; maintenance keeps last; a new id; a second start overwrites', () => {
-  const dir = project();
-  const transcript = agyRows(dir, [userInput('hi'), planner('생각 중'), planner('답\n\n[[status: report | 끝냈음]]')]);
-  assert.equal(clean(agy.start(dir, 'g1', 'hi', { transcriptPath: transcript })), '');
-  const started = readReport(dir, 'antigravity', 'g1');
-  assert.ok(Number.isInteger(started.active.ownerPid));
-  assert.equal(typeof started.active.ownerStart, 'string');
-  assert.equal(started.active.maintenance, false);
-  assert.equal(clean(agy.stop(dir, 'g1', 'NO_TOOL_CALL', { transcriptPath: transcript })), '');
-  const t1 = readReport(dir, 'antigravity', 'g1');
-  assert.deepEqual([t1.active, t1.last.outcome, t1.last.kind, t1.last.line], [null, 'ok', 'report', '끝냈음']);
-  // T2, T3, T4
-  const bare = agyRows(dir, [userInput('hi'), planner('꼬리표 없는 답')]);
-  clean(agy.start(dir, 'g1'));
-  clean(agy.stop(dir, 'g1', 'NO_TOOL_CALL', { transcriptPath: bare }));
-  assert.deepEqual({ ...readReport(dir, 'antigravity', 'g1').last, at: 0 }, { at: 0, outcome: 'ok', kind: null, line: null });
-  for (const [reason, outcome] of [['ERROR', 'error'], ['USER_CANCELED', 'interrupted']]) {
-    clean(agy.start(dir, 'g1'));
-    clean(agy.stop(dir, 'g1', reason));
-    const f = readReport(dir, 'antigravity', 'g1');
-    assert.deepEqual([f.active, { ...f.last, at: 0 }], [null, { at: 0, outcome, kind: null, line: null }]);
-  }
-  // T6: /compact (agy runs hooks on it) keeps the last report
-  clean(agy.start(dir, 'g1', 'hi', { transcriptPath: transcript }));
-  clean(agy.stop(dir, 'g1', 'NO_TOOL_CALL', { transcriptPath: transcript }));
-  const before = readReport(dir, 'antigravity', 'g1').last;
-  age(reportPath(dir, 'antigravity', 'g1'), 600_000);
-  clean(agy.start(dir, 'g1', '/compact'));
-  assert.equal(readReport(dir, 'antigravity', 'g1').active.maintenance, true);
-  clean(agy.stop(dir, 'g1', 'TERMINAL_CUSTOM_HOOK', { lastUserInput: '/compact' }));
-  assert.deepEqual(readReport(dir, 'antigravity', 'g1'), { host: 'antigravity', id: 'g1', active: null, last: before });
-  assert.ok(mtime(reportPath(dir, 'antigravity', 'g1')) > Date.now() - 60_000);
-  // T12
-  clean(agy.start(dir, 'g1'));
-  const first = readReport(dir, 'antigravity', 'g1').active.startedAt;
-  clean(agy.start(dir, 'g1'));
-  assert.ok(readReport(dir, 'antigravity', 'g1').active.startedAt > first);
-  assert.deepEqual(readReport(dir, 'antigravity', 'g1').last, before);
-  // T8
-  const old = fs.readFileSync(reportPath(dir, 'antigravity', 'g1'), 'utf8');
-  clean(agy.start(dir, 'g2', CLEAR_INPUT));
-  clean(agy.stop(dir, 'g2', 'NO_TOOL_CALL', { lastUserInput: CLEAR_INPUT, transcriptPath: transcript }));
-  assert.deepEqual(readReport(dir, 'antigravity', 'g2'), { host: 'antigravity', id: 'g2', active: null, last: null });
-  assert.equal(fs.readFileSync(reportPath(dir, 'antigravity', 'g1'), 'utf8'), old);
-});
-
-test('U5 Antigravity Stop reasons: ok / interrupted / error / error / maintenance / error / maintenance', () => {
-  const dir = project();
-  const transcript = agyRows(dir, [userInput('hi'), planner('[[status: done | 끝]]')]);
-  const cases = [
-    [{ terminationReason: 'NO_TOOL_CALL' }, { outcome: 'ok', kind: 'done', line: '끝' }],
-    [{ terminationReason: 'USER_CANCELED' }, { outcome: 'interrupted', kind: null, line: null }],
-    [{ terminationReason: 'ERROR' }, { outcome: 'error', kind: null, line: null }],
-    [{ terminationReason: 'MAX_INVOCATIONS' }, { outcome: 'error', kind: null, line: null }],
-    [{ terminationReason: 'TERMINAL_CUSTOM_HOOK', lastUserInput: '/compact' }, 'kept'],
-    [{ terminationReason: 'TERMINAL_CUSTOM_HOOK' }, { outcome: 'error', kind: null, line: null }],
-    [{ terminationReason: 'NO_TOOL_CALL', lastUserInput: IDLE_COMPACT_INPUT }, 'kept'],
-    [{ terminationReason: 'INJECTED_RESPONSE' }, { outcome: 'error', kind: null, line: null }],
-    [{ terminationReason: 'constructor' }, { outcome: 'error', kind: null, line: null }],
-  ];
-  cases.forEach(([input, want], i) => {
-    const id = `s${i}`;
-    putReport(dir, 'antigravity', id, { last: WAIT });
-    const r = agyHook(dir, { conversationId: id, hookEventName: 'Stop', lastUserInput: 'hi', transcriptPath: transcript, ...input });
-    assert.equal(clean(r), '', 'Stop outputs nothing');
-    const f = readReport(dir, 'antigravity', id);
-    assert.equal(f.active, null);
-    if (want === 'kept') assert.deepEqual(f.last, WAIT, input.terminationReason);
-    else assert.deepEqual({ ...f.last, at: 0 }, { at: 0, ...want }, input.terminationReason);
-  });
-});
-
-test('U6 Antigravity Stop reads only this turn: an earlier status line is not taken when this turn has no answer text', () => {
-  const dir = project();
-  const transcript = agyRows(dir, [
-    userInput('앞 턴'),
-    planner('앞 답\n[[status: wait]]'),
-    userInput('이번 턴'),
-    { ...planner(''), tool_calls: [{ name: 'run_command' }] },
-    planner('   '),
-  ]);
-  putReport(dir, 'antigravity', 'g6', { last: WAIT });
-  clean(agy.stop(dir, 'g6', 'NO_TOOL_CALL', { transcriptPath: transcript }));
-  assert.deepEqual({ ...readReport(dir, 'antigravity', 'g6').last, at: 0 }, { at: 0, outcome: 'ok', kind: null, line: null });
-  // No USER_INPUT at all: the whole transcript.
-  clean(agy.stop(dir, 'g6', 'NO_TOOL_CALL', { transcriptPath: agyRows(dir, [planner('[[status: ask | 물음]]'), planner('')]) }));
-  assert.equal(readReport(dir, 'antigravity', 'g6').last.kind, 'ask');
-  // No transcript: no text.
-  clean(agy.stop(dir, 'g6', 'NO_TOOL_CALL', { transcriptPath: path.join(dir, 'none.jsonl') }));
-  assert.equal(readReport(dir, 'antigravity', 'g6').last.kind, null);
-});
-
-test('U7 Antigravity PreInvocation after the first (invocationNum 1, 2) or without it: no start', () => {
-  const dir = project();
-  clean(agy.start(dir, 'g7'));
-  const first = readReport(dir, 'antigravity', 'g7');
-  for (const n of [1, 2, undefined, '0']) {
-    clean(agy.start(dir, 'g7', 'hi', { invocationNum: n }));
-    assert.deepEqual(readReport(dir, 'antigravity', 'g7'), first, String(n));
-  }
 });
 
 test('U8 reportOf with no turn open: stale only when the file is more than 5 seconds older than idleSince', () => {
@@ -659,153 +521,6 @@ test('U18 a report that cannot be written: one line on stderr, exit 0, no output
   assert.equal(end.stdout, '');
 });
 
-test('U19 a task inside the conversation (Claude, Codex agent_id; Antigravity parent): no report', () => {
-  const dir = project();
-  claudeOwner('c1');
-  clean(claude.start(dir, 'c1', 'hi', { agent_id: 'a1' }));
-  clean(claude.stop(dir, 'c1', FOOTED, { agent_id: 'a1' }));
-  assert.equal(clean(claudeHook(dir, { hook_event_name: 'Interrupt', session_id: 'c1', agent_id: 'a1' }, 'turn-end')), '');
-  assert.equal(hasReport(dir, 'claude', 'c1'), false);
-  claudeOwner(null);
-  clean(codex.start(dir, 'x1', 'hi', { agent_id: 'a1' }));
-  clean(codex.stop(dir, 'x1', FOOTED, { agent_id: 'a1' }));
-  assert.equal(hasReport(dir, 'codex', 'x1'), false);
-  // A subagent agy registered with its parent, and one known by its parent's message.
-  const data = fresh('agydata');
-  fs.mkdirSync(path.join(data, 'conversations'));
-  fs.writeFileSync(path.join(data, 'conversations', 'sub1.json'), JSON.stringify({ cwd: dir, parent: 'p1' }));
-  clean(agy.start(dir, 'sub1', 'hi', {}, { data }));
-  clean(agy.stop(dir, 'sub1', 'NO_TOOL_CALL', {}, { data }));
-  assert.equal(hasReport(dir, 'antigravity', 'sub1'), false);
-  const sub = 'a2c4e6f8-0000-4000-8000-000000000001';
-  const artifacts = path.join(fresh('brain'), sub);
-  fs.mkdirSync(path.join(artifacts, '.system_generated', 'messages'), { recursive: true });
-  fs.writeFileSync(
-    path.join(artifacts, '.system_generated', 'messages', '1.json'),
-    JSON.stringify({ renderDetails: { messageTitle: 'Message from Parent Agent' }, sender: 'a2c4e6f8-0000-4000-8000-000000000002', timestamp: '1' }),
-  );
-  clean(agy.stop(dir, sub, 'NO_TOOL_CALL', { artifactDirectoryPath: artifacts }, { data }));
-  assert.equal(hasReport(dir, 'antigravity', sub), false);
-  assert.equal(fs.existsSync(path.join(dir, '.head/state/report')), false);
-});
-
-test('U20 a folder without .head: the report code makes none; Codex and Antigravity presence (as in 0.10.8) makes one first', () => {
-  const empty = () => fresh('bare');
-  // Claude: nothing at all.
-  const cl = empty();
-  claudeOwner('c1');
-  clean(claude.start(cl, 'c1'));
-  clean(claude.stop(cl, 'c1', FOOTED));
-  clean(claude.failure(cl, 'c1'));
-  clean(claude.interrupt(cl, 'c1'));
-  assert.deepEqual(fs.readdirSync(cl), []);
-  claudeOwner(null);
-  // Codex: no report at the first inbox (no .head when it was asked); its presence makes .head, the Stop of the same
-  // turn writes the last.
-  const cx = empty();
-  clean(codex.start(cx, 'x1'));
-  assert.equal(hasReport(cx, 'codex', 'x1'), false);
-  assert.ok(fs.existsSync(path.join(cx, '.head/state/presence/codex-x1.json')));
-  clean(codex.stop(cx, 'x1', FOOTED));
-  assert.deepEqual({ ...readReport(cx, 'codex', 'x1'), last: { ...readReport(cx, 'codex', 'x1').last, at: 0 } }, {
-    host: 'codex',
-    id: 'x1',
-    active: null,
-    last: { at: 0, outcome: 'ok', kind: 'wait', line: '구성원 4명 중 2명 수합' },
-  });
-  // A Codex Stop alone in an empty folder: nothing.
-  const cx2 = empty();
-  clean(codex.stop(cx2, 'x1', FOOTED));
-  assert.deepEqual(fs.readdirSync(cx2), []);
-  // Antigravity: the start comes after the presence write, so it writes; Stop too.
-  const ag = empty();
-  clean(agy.start(ag, 'g1'));
-  assert.ok(fs.existsSync(path.join(ag, '.head/state/presence/antigravity-g1.json')));
-  assert.equal(readReport(ag, 'antigravity', 'g1').active.maintenance, false);
-  clean(agy.stop(ag, 'g1', 'ERROR'));
-  assert.equal(readReport(ag, 'antigravity', 'g1').last.outcome, 'error');
-  const ag2 = empty();
-  clean(agy.stop(ag2, 'g1', 'NO_TOOL_CALL'));
-  assert.deepEqual(fs.readdirSync(ag2), []);
-  // The writers themselves never make .head.
-  const direct = empty();
-  const owner = { pid: process.pid, start: processStart(process.pid) };
-  for (const host of ['claude', 'codex', 'antigravity']) {
-    startReport(direct, { host, id: 'd1', text: 'hi', owner });
-    endReport(direct, { host, id: 'd1', outcome: 'ok', text: FOOTED });
-    endReport(direct, { host, id: 'd1', outcome: 'error' });
-  }
-  pruneReports(direct);
-  assert.deepEqual(fs.readdirSync(direct), []);
-  startReport('relative/path', { host: 'claude', id: 'd1', owner });
-  endReport(undefined, { host: 'claude', id: 'd1', outcome: 'ok' });
-  // An empty id is quiet too.
-  const dir = project();
-  startReport(dir, { host: 'claude', id: '', owner });
-  endReport(dir, { host: 'claude', id: undefined, outcome: 'ok' });
-  assert.deepEqual(fs.readdirSync(path.join(dir, '.head')), []);
-});
-
-test('U21 pruneReports: only a regular .json file unchanged for over 30 days; at each app start of a new or cleared conversation', () => {
-  const dir = project();
-  const folder = path.join(dir, '.head/state/report');
-  const DAY = 86_400_000;
-  const make = (name, days) => {
-    const file = path.join(folder, name);
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(file, '{}');
-    age(file, days * DAY);
-    return file;
-  };
-  const fill = () => {
-    make('claude-old.json', 31);
-    make('claude-recent.json', 29);
-    make('notes.txt', 31);
-    const target = make('target.data', 31);
-    fs.rmSync(path.join(folder, 'link.json'), { force: true });
-    fs.symlinkSync(target, path.join(folder, 'link.json'));
-    fs.mkdirSync(path.join(folder, 'dir.json'), { recursive: true });
-    age(path.join(folder, 'dir.json'), 31 * DAY);
-  };
-  const LEFT = ['claude-recent.json', 'dir.json', 'link.json', 'notes.txt', 'target.data'];
-  fill();
-  pruneReports(dir);
-  assert.deepEqual(fs.readdirSync(folder).sort(), LEFT);
-  pruneReports(project());
-  // Claude: the session part of a start or /clear prunes; a resume does not.
-  fill();
-  const session = (source) =>
-    clean(claudeHook(dir, { hook_event_name: 'SessionStart', session_id: 'c1', source, transcript_path: path.join(dir, 't.jsonl') }, 'session'));
-  session('resume');
-  assert.ok(fs.existsSync(path.join(folder, 'claude-old.json')));
-  session('startup');
-  assert.deepEqual(fs.readdirSync(folder).sort(), LEFT);
-  fill();
-  session('clear');
-  assert.deepEqual(fs.readdirSync(folder).sort(), LEFT);
-  // Codex: the start (session part) of a new conversation; not for a task inside one.
-  fill();
-  clean(codexHook(dir, 'start', { hook_event_name: 'SessionStart', session_id: 'x1', source: 'startup', agent_id: 'a1' }));
-  assert.ok(fs.existsSync(path.join(folder, 'claude-old.json')));
-  clean(codexHook(dir, 'start', { hook_event_name: 'SessionStart', session_id: 'x1', source: 'resume' }));
-  assert.ok(fs.existsSync(path.join(folder, 'claude-old.json')));
-  clean(codexHook(dir, 'start', { hook_event_name: 'SessionStart', session_id: 'x1', source: 'clear' }));
-  assert.deepEqual(fs.readdirSync(folder).sort(), LEFT);
-  // Antigravity: SessionStart of a conversation, not a subagent's.
-  fill();
-  const data = fresh('agydata');
-  fs.mkdirSync(path.join(data, 'conversations'));
-  clean(agy.start(dir, 'g1', 'hi', { invocationNum: 1 }, { data }));
-  assert.ok(fs.existsSync(path.join(folder, 'claude-old.json')), 'PreInvocation does not prune');
-  clean(agyHook(dir, { conversationId: 'g9', hookEventName: 'SessionStart' }, { data }));
-  assert.deepEqual(fs.readdirSync(folder).sort(), LEFT);
-  // A folder in the way: one line on stderr, the start goes on.
-  const blocked = project();
-  fs.mkdirSync(path.join(blocked, '.head/state'), { recursive: true });
-  fs.writeFileSync(path.join(blocked, '.head/state/report'), 'x');
-  assert.throws(() => pruneReports(blocked));
-});
-
 test('U22 importing core/self-report.mjs alone writes, reads and prints nothing', () => {
   const cwd = fresh('import');
   const home = fresh('home');
@@ -839,46 +554,6 @@ const turnLine = (dir, id, line) => {
   fs.writeFileSync(file, JSON.stringify(line) + '\n');
 };
 
-test('U23 radar: report/ask/done after the row changed show as /kind (ask warns); wait, older reports, err and running do not', () => {
-  const roles = [['가', 'c1'], ['나', 'c2'], ['다', 'c3'], ['라', 'c4'], ['마', 'c5'], ['바', 'c6'], ['사', 'c7'], ['아', 'c8']];
-  const { dir, tf, updated } = tfWith(roles);
-  T.withTf(dir, (ctx) => T.boardLine(ctx, ctx.get('tfr'), 'must', { role: '아', text: '직접 볼 것' }));
-  const after = (role) => updated(role) + 1000;
-  putReport(dir, 'claude', 'c1', said(after('가'), 'report', '끝냄'));
-  putReport(dir, 'claude', 'c2', said(after('나'), 'ask', '물음'));
-  putReport(dir, 'claude', 'c3', said(after('다'), 'done'));
-  putReport(dir, 'claude', 'c4', said(after('라'), 'wait', '기다림'));
-  putReport(dir, 'claude', 'c5', said(updated('마'), 'report'));
-  putReport(dir, 'claude', 'c6', said(after('바'), 'ask'));
-  turnLine(dir, 'c6', { ended: new Date(after('바') + 5000).toISOString(), result: 'failed' });
-  putReport(dir, 'claude', 'c7', { active: active(Date.now()), ...said(after('사'), 'report') });
-  putReport(dir, 'claude', 'c8', said(after('아'), 'ask'));
-  assert.equal(memLine(dir, tf()), '가=run/report 나=run/ask! 다=run/done 라=run 마=run 바=err! 사=run> 아=run/ask!must');
-});
-
-test('U24 seen: run ↔ run> alone gives no radar; a new /report does, * on that line only', () => {
-  const { dir } = tfWith([['가', 'c1'], ['나', 'c2']], { name: 'tfs' });
-  const turn = () => T.radarTurn(dir, { host: 'claude', id: 'm1' });
-  const given = [];
-  const count = () => {
-    const r = turn();
-    if (r) given.push(r);
-    return r;
-  };
-  assert.equal(count(), '[tf:tfs]\nask:\nmem: 가=run 나=run');
-  putReport(dir, 'claude', 'c1', { active: active(Date.now()) });
-  assert.equal(T.radarRows(dir, JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tfs/tf.json'), 'utf8'))).mem[0][1], '가=run>');
-  assert.equal(count(), '');
-  putReport(dir, 'claude', 'c1', {});
-  assert.equal(count(), '');
-  assert.equal(given.length, 1, 'no radar for the running mark alone');
-  putReport(dir, 'claude', 'c1', said(Date.now() + 1000, 'report', '다 했음'));
-  putReport(dir, 'claude', 'c2', { active: active(Date.now()) });
-  assert.equal(count(), '[tf:tfs]\nask:\nmem: *가=run/report 나=run>');
-  assert.equal(count(), '');
-  assert.equal(given.length, 2);
-});
-
 test('U25 lastTurn: the later of the command-line turn and the report; a derived last counts as the later', () => {
   const { dir, tf, updated } = tfWith([['가', 'c1']], { name: 'tfl' });
   const A = updated('가') + 1000;
@@ -899,49 +574,4 @@ test('U25 lastTurn: the later of the command-line turn and the report; a derived
   fs.rmSync(T.turnBase(dir, 'claude', 'c1') + '.jsonl');
   fs.rmSync(reportPath(dir, 'claude', 'c1'));
   assert.equal(T.lastTurn(dir, 'claude', 'c1'), null);
-});
-
-test('U26 status and board: the member line and the board row carry the report', () => {
-  const { dir, tf, updated } = tfWith([['가', 'c1'], ['나', 'c2'], ['다', 'c3']], { name: 'tfb' });
-  T.withTf(dir, (ctx) => T.boardLine(ctx, ctx.get('tfb'), 'must', { role: '가', text: '직접 볼 것' }));
-  const at = updated('가') + 1000;
-  putReport(dir, 'claude', 'c1', said(at, 'wait', '두 명 수합'));
-  putReport(dir, 'claude', 'c2', said(at, 'done'));
-  const status = T.statusText(dir, tf());
-  assert.match(status, new RegExp(`- 가 · 진행 · claude:c1 · 마지막 턴: ok ${new Date(at).toISOString()} · 자가보고: \\[wait\\] 두 명 수합 · 필수 확인: `));
-  assert.match(status, /- 나 · 진행 · claude:c2 · 마지막 턴: ok \S+ · 자가보고: \[done\]\n/);
-  assert.match(status, /- 다 · 진행 · claude:c3\n/);
-  const rows = T.boardData(dir, tf()).rows;
-  assert.deepEqual(rows.map((r) => r.report), [{ kind: 'wait', line: '두 명 수합', at }, { kind: 'done', line: null, at }, null]);
-  T.withTf(dir, (ctx) => ctx.render(ctx.get('tfb')));
-  assert.match(fs.readFileSync(path.join(dir, '.head/tf/tfb/board.js'), 'utf8'), /"report":\{"kind":"wait","line":"두 명 수합"/);
-  const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
-  assert.match(asset, /'자가보고: \[' \+ r\.report\.kind \+ '\]'/);
-  assert.match(asset, /\.next, \.report \{/);
-});
-
-test('U27 no owner found: no start written (an open turn already there is left as it is); the end hooks still write', () => {
-  const dir = project();
-  claudeOwner(null);
-  clean(claude.start(dir, 'c1'));
-  assert.equal(hasReport(dir, 'claude', 'c1'), false);
-  clean(claude.stop(dir, 'c1', FOOTED));
-  assert.deepEqual({ ...readReport(dir, 'claude', 'c1').last, at: 0 }, { at: 0, outcome: 'ok', kind: 'wait', line: '구성원 4명 중 2명 수합' });
-  const file = putReport(dir, 'claude', 'c2', { active: active(S), last: WAIT });
-  const before = fs.readFileSync(file, 'utf8');
-  clean(claude.start(dir, 'c2'));
-  assert.equal(fs.readFileSync(file, 'utf8'), before);
-  clean(claude.interrupt(dir, 'c2'));
-  assert.equal(readReport(dir, 'claude', 'c2').active, null);
-  assert.equal(readReport(dir, 'claude', 'c2').last.outcome, 'interrupted');
-  // Codex with no Codex among the ancestors, Antigravity with no agy.
-  clean(codex.start(dir, 'x1', 'hi', {}, { owner: false }));
-  assert.equal(hasReport(dir, 'codex', 'x1'), false);
-  clean(agy.start(dir, 'g1', 'hi', {}, { owner: false }));
-  assert.equal(hasReport(dir, 'antigravity', 'g1'), false);
-  clean(agy.stop(dir, 'g1', 'USER_CANCELED', {}, { owner: false }));
-  assert.equal(readReport(dir, 'antigravity', 'g1').last.outcome, 'interrupted');
-  startReport(dir, { host: 'claude', id: 'c3', owner: {} });
-  startReport(dir, { host: 'claude', id: 'c3' });
-  assert.equal(hasReport(dir, 'claude', 'c3'), false);
 });
