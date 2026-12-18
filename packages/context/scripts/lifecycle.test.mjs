@@ -232,6 +232,9 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   // Executions and changes default to a fork; product code follows development.
   assert.match(skill, /\| Default Fork \(subagent inheriting this conversation's context\) \| Any execution or change that uses decisions made in this thread, small or multi-step,/);
   assert.match(skill, /- Product code follows `development`: Tier 1\/2 go to fresh agents and QA never uses a fork;/);
+  // Tier 0 follows the single-change rule like other changes; one run of an existing tool stays direct.
+  assert.match(skill, /Tier 0 edits follow the same rule as other changes \(a single decided edit here, otherwise a default fork\)/);
+  assert.match(skill, /is execution, not reading, apart from the single run below\)/);
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
   assert.match(skill, /follow `research` for reading evidence\./);
   assert.match(INSTRUCTIONS, /- When: open one when starting work that will continue after aligning problem, goal, and constraints\./);
