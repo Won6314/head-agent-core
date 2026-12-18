@@ -1,4 +1,4 @@
-# head-context 0.10.8 — 작업 세션·작업 브랜치·저장
+# head-context 0.10.9 — 작업 세션·작업 브랜치·저장
 
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
@@ -58,7 +58,7 @@ Claude Code에서는 `mcp__plugin_head-context_session__<도구>`, Codex에서�
 
 데이터만 담는다. 무슨 뜻인지는 서버 안내문(`core/mcp.mjs` instructions)에 한 번만 있다.
 
-서버 안내문은 공용 부분과 앱별 부분으로 나뉜다. 공용 부분(`instructions`)과 `start-job` 스킬, 도구 설명은 앱의 도구 이름을 쓰지 않고 "이 앱의 보내기 도구", "하위 에이전트를 이 대화의 컨텍스트를 이어받게 부르기(기본 포크)", "하위 에이전트를 새 컨텍스트로 부르기(에이전트)"처럼 쓴다. 앱별 부분(`APP_INSTRUCTIONS`의 "이 앱에서 부르는 도구")이 그 앱에서 실제로 부르는 도구를 적는다: Claude Code는 SendMessage(to)·Agent 도구 subagent_type "fork"·다른 subagent_type(브리프는 prompt), Codex는 이 플러그인의 send(threadId, prompt)·spawn_agent fork_turns "all"·"none"(브리프는 message). 각 앱은 공용 부분 뒤에 자기 앱 부분만 받는다(`instructionsFor`; Claude Code는 서버 안내문, Codex는 시작 훅). load는 두 부분을 이어서 돌려준다.
+서버 안내문은 공용 부분과 앱별 부분으로 나뉜다. 공용 부분(`instructions`)과 `start-job` 스킬, 도구 설명은 앱의 도구 이름을 쓰지 않고 "이 앱의 보내기 도구", "하위 에이전트를 이 대화의 컨텍스트를 이어받게 부르기(기본 포크)", "하위 에이전트를 새 컨텍스트로 부르기(에이전트)"처럼 쓴다. 앱별 부분(`APP_INSTRUCTIONS`의 "Tools in this app")이 그 앱에서 실제로 부르는 도구를 적는다: Claude Code는 SendMessage(to)·Agent 도구 subagent_type "fork"·다른 subagent_type(브리프는 prompt), Codex는 이 플러그인의 send(threadId, prompt)·spawn_agent fork_turns "all"·"none"(브리프는 message). 각 앱은 공용 부분 뒤에 자기 앱 부분만 받는다(`instructionsFor`; Claude Code는 서버 안내문, Codex는 시작 훅). load는 두 부분을 이어서 돌려준다.
 
 ```
 # 작업 세션: <이름>                    ← 작업 세션 부분: 반드시 들어온다
@@ -340,6 +340,17 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 관리자·구성원 사이 보내기는 대화 간 메시지 그대로다. 받는 쪽이 끝난 터미널 대화면 받기 갈래가 한 턴 이어 돌린다.
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
+
+## 0.10.9에서 바뀐 것
+
+- 모델이 읽는 지침을 영문으로 옮겼다: 스킬 셋(`start-job`·`research`·`tf-manager`), 서버 안내문(`core/mcp.mjs`의 `INSTRUCTIONS`·`APP_INSTRUCTIONS`), 도구·인자 설명, 하위 에이전트 안내 두 문구(`SUBAGENT_NOTICE`·`FORK_WRITE_REFUSED`). 규칙·조건·예외·이유는 한국어 본문과 같고 언어만 바뀌었다(한국어 원문과 문장 단위로 두 번 대조했다). 한국어 본문을 읽은 모델이 억지 순우리말 낱말을 따라 쓰는 일을 줄이려는 것이다.
+  - 그대로인 것: 도구 이름·인자·열거값, 도구가 돌려주는 글(작업 맥락, 현황, 오류 문구), 기록 파일의 꼴. 영문 지침은 스크립트가 쓰는 한국어 값(`진행|막힘|기다림|끝남`, `정할 것`, `필수 확인`, '작업 세션 폴더' 줄)을 그대로 인용한다. `start-job`이 사용자에게 건네는 제안 문장도 한국어 그대로다.
+  - 관리자 지침(`instructions/TF_MANAGER.md`)은 한국어 그대로다. 영문으로 옮기면 본문이 4,414자에서 약 8,200자가 되어, 시작 훅 9,000자 안에서 현황에 남는 자리가 약 4,400자에서 약 600자로 줄기 때문이다. 관리자 지침과 현황을 따로 넣게 된 뒤에 옮긴다.
+  - 서버 안내문이 길어졌다: 공용 부분 1,668자 → 4,047자(아래 목차 문구 포함), 앱별 부분 Claude 241 → 414자·Codex 337 → 552자·Antigravity 274 → 479자, 도구 설명 합계 3,824자 → 8,241자. 모든 대화의 시작 컨텍스트가 그만큼 커진다.
+- 탑다운 목차: 여러 부분으로 된 결과물이나 오래 가는 일에서는 살아 있는 목차(문서 하나의 뼈대 또는 `work/…/README.md` 색인)를 먼저 세우고 고친 뒤 세부를 채우며, 이어 갈 때와 압축 뒤에는 그 목차부터 읽는다(`HEAD_CORE.md`, `start-job`, `research`, 서버 안내문의 Read·Save·Living outline 줄).
+- 포크 기본: `start-job` 4절이 실행과 변경(스크립트·운영 명령·파일과 문서 고치기·데이터 작업)을 기본 포크로 보내고, 이 대화에는 사용자와의 대화·판단의 근거 읽기·기록·맡기고 확인하기를 둔다. 내용이 이미 정해진 변경 하나나 있는 도구 한 번 돌리기는 직접 한다. 포크 지시 끝에 붙이는 반환 형식(Result / Output / Could change the decision / Evidence)과 멈추고 돌려주는 규칙을 더했다.
+- 0.10.8(관리 TF 레이더)을 포함한다.
+- Claude: 열린 대화는 다시 시작해야 영문 안내문과 도구 설명을 받는다(스킬은 다음에 불러올 때부터). Codex: Codex 판 0.10.9. 업데이트 뒤 훅을 한 번 다시 신뢰한다. Antigravity: 설치본을 갱신한다(훅 설정은 그대로).
 
 ## 0.10.8에서 바뀐 것
 
