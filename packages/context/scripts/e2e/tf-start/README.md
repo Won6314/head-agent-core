@@ -37,7 +37,7 @@ for f in "$OUT"/*.transcript.jsonl; do node "$PKG/scripts/e2e/tf-start/count.mjs
 | 턴 5 | `ok5` | 레이더 0 |
 | 턴 6 | (바깥: `가 나` → 끝남) `ok6` | 레이더 1: `mem: *가_나=done` |
 
-- 시작 안내에 현황 본문이 없음: SessionStart 첨부에 `BODY-MARK-7319`·`## 정할 것`이 없다.
+- 시작 안내에 현황 본문이 없음: 처음 대화의 SessionStart 첨부에 `BODY-MARK-7319`·`## 정할 것`이 없다. /clear 뒤 대화에서는 `recent` 칸(직전 주고받기 원문)에 턴 4의 답이 인용한 본문이 보일 수 있다 — `tf`·`tf-radar` 출력에는 없다.
 - 관리자가 아닌 대화(구성원·TF 밖·하위 에이전트 `agent_id`·포크·`.head` 없는 폴더)의 `hook.mjs tf-radar`는 stdout 0·stderr 0이다. 훅 프로세스에 SessionStart 입력을 직접 넣어 본다:
 
   ```sh
@@ -47,4 +47,4 @@ for f in "$OUT"/*.transcript.jsonl; do node "$PKG/scripts/e2e/tf-start/count.mjs
 
 ## 지난 결과
 
-- 2026-12-18 (Claude Code 2.1.352, haiku): 위 표 전부 기대대로. 시작·/clear 모두 `tf` 8,634자(잘림 없음)·`tf-radar` 29/30자, 첫 턴 레이더 0, 바깥 변경 뒤 `*` 레이더 1회, 관리자가 `status --key q1`로 본문을 열었다. 비관리자 다섯 경우 stdout 0·stderr 0.
+- 2026-12-18 (Claude Code 2.1.352, haiku, 두 번 — 9461bfa와 그 다음 커밋): 위 표 전부 기대대로. 시작·/clear 모두 `tf` 8,634자(잘림 없음)·`tf-radar` 29/30자, 첫 턴 레이더 0, 바깥 변경 뒤 `*` 레이더 1회, 관리자가 `status --key q1`로 본문을 열었다. 비관리자 다섯 경우 stdout 0·stderr 0.

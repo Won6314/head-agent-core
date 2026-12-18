@@ -931,17 +931,20 @@ function writeSeen(project, tf, host, id, rows) {
   });
 }
 // The manager has just seen the TF (its start radar, board, status, promote): the next turn gets no radar unless
-// something changes. Gives the radar it saw, unmarked ('' when it could not be read). A failure only means the
-// radar comes once more: told on stderr, never in the way.
-export function seeTf(project, tf, { host, id }) {
-  let rows = null;
+// something changes. A failure only means the radar comes once more: told on stderr, never in the way.
+export function seeTf(project, tf, { host, id }, rows = null) {
   try {
-    rows = radarRows(project, tf);
-    writeSeen(project, tf, host, id, rows);
+    writeSeen(project, tf, host, id, rows || radarRows(project, tf));
   } catch (error) {
     console.error(`head-context: 레이더 본 것을 남기지 못했습니다: ${error.message}`);
   }
-  return rows ? radarText(rows) : '';
+}
+// The radar a manager gets with its instructions (the start hook, promote): unmarked, and now seen. A radar that
+// cannot be read fails the caller (a start hook part tells it in one line); one not marked seen comes once more.
+export function startRadar(project, tf, who) {
+  const rows = radarRows(project, tf);
+  seeTf(project, tf, who, rows);
+  return radarText(rows);
 }
 // The turn's radar for one conversation: '' unless it manages an open TF whose radar changed since it last saw it;
 // then the radar with the changed lines marked (all of it unmarked when it saw none), and it is now seen.
@@ -957,7 +960,7 @@ export function radarTurn(project, { host, id }) {
   return radarText(rows, seen);
 }
 // The manager's text: who it is and the manager instructions (instructions/TF_MANAGER.md), whole. The radar
-// (seeTf) goes with it, never the status: promote prints both; the start hook puts both in again after a
+// (startRadar) goes with it, never the status: promote prints both; the start hook puts both in again after a
 // compact, /clear or restart.
 export function managerText(project, tf, { pluginRoot = PLUGIN } = {}) {
   const head = `# 관리 TF 관리자\n이 대화는 관리 TF '${tf.title}'(${tf.name})의 관리자다. 현황판: \`${boardFile(project, tf.name)}\` 관리 스크립트: \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}\``;
@@ -1018,8 +1021,8 @@ export function hookParts(project, { host, id, previous = [], slot, pluginRoot =
     if (who?.role === 'manager')
       return [
         ...(text ? [managerText(project, tf, { pluginRoot })] : []),
-        ...(radar ? [seeTf(project, tf, { host, id })] : []),
-      ].filter(Boolean);
+        ...(radar ? [startRadar(project, tf, { host, id })] : []),
+      ];
     if (who?.role === 'member') return text ? [memberText(project, tf, who.member, { pluginRoot })] : [];
   }
   return [];
