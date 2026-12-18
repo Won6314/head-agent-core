@@ -1364,17 +1364,18 @@ function radarTf() {
   return { dir, release: () => locks.forEach((l) => l.release()) };
 }
 
-test('radar: one token per ask and member line — states, > running, err!, a start running or stopped, !must, :dep, spaces as _', () => {
+test('radar: one token per ask and member line — states, > running, err!, a start running or stopped, !must (no mark for an ask that waits on work: status --key shows it), spaces as _', () => {
   const { dir, release } = radarTf();
   try {
     assert.equal(
       T.radarText(T.radarRows(dir, read(dir, 'tfr'))),
       [
         '[tf:tfr]',
-        'ask: 16-검색:dep 17-기억 28-앨범:dep!must',
+        'ask: 16-검색 17-기억 28-앨범!must',
         'mem: 무료_압박_실험=wait 결제=run> 잘림=block!must 태그=done 실패=err! 뜨는_중=run> 멈춤=run!',
       ].join('\n'),
     );
+    assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--key', '16-검색'])), /^\[16-검색\] 검색 \(추천: A\) \(기다리는 일: 결제\)\n$/);
   } finally {
     release();
   }

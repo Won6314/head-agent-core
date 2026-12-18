@@ -833,7 +833,7 @@ function fittedStatus(project, tf, budget, pluginRoot) {
 // The radar (관리 TF 레이더): the TF as three lines of names and one-word states, put in front of a manager's turn
 // when it changed since the manager last saw it (instructions/TF_MANAGER.md says how to read it):
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
-//   ask: <key>[:dep][!must] …
+//   ask: <key>[!must] …
 //   mem: <role>=<state>[>][!][must] …
 // What the manager last saw is kept per TF in .head/state/tf-seen/<TF>.json, with the manager conversation that
 // saw it: {manager: 'host:id', text, head, asks: {key: token}, mem: {role: token}, at}. Only the manager's own
@@ -845,8 +845,7 @@ const radarHead = (tf) => {
   const c = checkpointState(tf);
   return `tf:${tf.name}${!c ? '' : c.raised_at ? ' cp:done' : ` cp:${c.back}/${c.roles.length}`}`;
 };
-// The one place that says whether an ask waits on other work (:dep).
-const askToken = (a) => `${a.key}${a.waiting ? ':dep' : ''}${a.must ? '!must' : ''}`;
+const askToken = (a) => `${a.key}${a.must ? '!must' : ''}`;
 // The one place that reads how a member's conversation runs (its command-line turn lock and last turn).
 function memberToken(project, m) {
   const turning = running(project, m);
