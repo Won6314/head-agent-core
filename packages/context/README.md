@@ -1,4 +1,4 @@
-# head-context 0.10.10 — 작업 세션·작업 브랜치·저장
+# head-context 0.10.11 — 작업 세션·작업 브랜치·저장
 
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
@@ -351,6 +351,29 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 관리자·구성원 사이 보내기는 대화 간 메시지 그대로다. 받는 쪽이 끝난 터미널 대화면 받기 갈래가 한 턴 이어 돌린다.
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
+
+## 0.10.11에서 바뀐 것
+
+- Antigravity 깨우기 정리:
+  - ACP 대화에 core가 깨우기 신호를 보내지 않는다(ACP 로그의 LS 포트로 보내던 신호와 그 로그 읽기를 지웠다). 그 대화를 쥔 ACP client가 깨운다. client가 이 플러그인의 `markWoken(project, id)`(`hosts/antigravity/threads.mjs`)를 부르면 presence에 `woken_by: {pid, start}`가 남고, 보내기는 owner가 `agy acp`이고 그 pid·시작 식별값이 살아 있을 때만 `started`, 아니면 `queued`로 답한다. 훅의 presence 쓰기는 `woken_by`를 지킨다. 터미널 대화 깨우기(0.9.18)는 그대로다(agy 1.6.0에서 동작 확인).
+  - `/compact` 압축 호출(입력이 `/compact`이고 대화 기록의 마지막 사용자 입력 뒤에 CHECKPOINT가 아직 없음)에서는 inbox를 가져가지 않는다. 메시지는 압축 뒤 다음 호출에 들어간다. 압축이 메시지를 삼키던 빈틈이 닫혔다.
+  - `/clear`로 대신한 대화의 inbox: 새 대화의 SessionStart가 플러그인 등록 파일에 `replaces`(시작 파일 `previous` 또는 같은 agy 프로세스의 `/clear` 줄)를 남기고, 새 대화가 가져갈 때 대신한 대화 사슬의 폴더도 함께 도착 순으로 가져간다. 등록 파일의 `replaces`는 값이 있을 때만 둔다.
+  - 규격 절 이름이 「모바일챗이 읽는 presence·inbox 규격」에서 「ACP client가 읽고 쓰는 presence·inbox 규격」으로 바뀌었다. `woken_by`, 실제 inbox 파일 이름(6자리 순번 포함), 임시 파일 이름 규칙, `from: "agent-task"` 쓰는 쪽, 압축 호출·`/clear` 규칙, 알림 턴 고정 문구·agent-task 머리 줄을 적었다.
+  - 사람 말이 아닌 입력(알림 턴 고정 문구 `다른 대화에서 메시지가 도착했습니다.`, agent-task 머리 줄 `[quick task 결과]`·`[포크 결과]`·`[작업 알림]`, 복원 전용 자동 입력)은 `instructionLine`이 거른다. 세 앱 모두 presence `said`(「최근 지시」)를 덮지 않고, Antigravity 최근 대화 복원에는 `다른 대화 메시지 알림`·`agent-task 결과` 머리로 들어간다. 문구는 `core/protocol.mjs` `PEER_WAKE_TEXT`·`AGENT_TASK_HEADS`가 정본이다.
+  - `maintenanceInput`이 `core/instruction.mjs`로 옮겨졌다(`core/self-report.mjs`가 그대로 다시 export하므로 소비처는 바뀌지 않는다).
+- fork 안내 정리:
+  - `start-job` 4절(앱 공통): 몇 개 명령으로 끝나고 결과가 짧은 실행(작은 수정, 스크립트 한 번 돌리기 포함)은 이 대화에서 직접 한다. Tier 0 수정도 같은 규칙이다. 기본 포크 행은 무엇인지(이 대화의 컨텍스트를 이어받아 브리프 없이 이 대화의 결정을 쓰는 하위 에이전트, 정해지지 않은 결정에서 멈추고 돌려줌)만 적고, 실행에 언제 포크를 쓰는지는 앱 안내(「Tools in this app」)에 둔다. 반환 형식은 결과 한 줄에, 판단을 바꿀 수 있는 것이 있을 때만 둘째 줄을 더한다(`Evidence` 줄은 없어졌다).
+  - 포크를 권하는 기준은 Claude Code 앱 안내에만 있다: 여기서 하면 중간 출력이 많이 들어오는 실행(최종 결과만 중요한 긴 고치고-다시-돌리기, 판단에 쓰지 않을 많은 단계, 스크립트로 줄일 수 없는 큰 원본 출력)을 포크하고, 포크 호출마다 이 대화 컨텍스트 전체를 다시 읽으므로 수만 토큰을 밖에 둘 때만 남는다.
+  - Antigravity 앱 안내에는 포크 방법만 있다: `swarm`(action `"add"`, fork `"coordinator"`, 반환 형식을 담은 명령은 `brief`), 같은 턴 안에서 답을 기다림(`schedule` → `read_board`), swarm 포크에는 MCP 서버가 없어 MCP가 필요한 일은 이 대화에 두거나 에이전트에 맡김. Codex 앱 안내는 그대로다.
+- 알려진 한계:
+  - 깨우기 표시를 남기는 client가 없으면 ACP 대화로 보낸 메시지는 늘 `queued`로 답한다(client가 깨우므로 전달은 같다). 모바일챗 엔진이 `markWoken`을 부르기 전까지 그렇고, 엔진이 새로 연 대화는 첫 턴이 끝나야 `woken_by`가 생긴다.
+  - 시작 파일 없이 `session/new`로 연 대화를 `/clear`하면 앞 대화를 알 길이 없어 옛 inbox를 잇지 않는다(client가 `previous`를 담은 시작 파일을 쓰면 이어진다).
+  - 압축 뒤 터미널 깨우기로 열린 턴은 다른 `/compact` 판정(압축 지시 다시 넣기, 자기 상태 보고의 maintenance 세기)에서 여전히 압축 호출로 보인다. 가져가기만 바르게 고쳤다.
+  - Codex에서 `/clear` 뒤 옛 대화 inbox를 잇는 것은 아직 없다.
+  - 처음 입력부터 사람 말이 아닌 대화(예: 첫 턴이 알림 턴)는 `said`가 없다(목록 「(아직 지시 없음)」).
+  - 터미널 깨우기·작업공간 플러그인으로 한 진짜 agy 확인(`scripts/e2e/agy-wake/`)은 agy 1.6.0 Linux에서 관찰한 동작에 기댄다.
+- 0.10.10(자기 상태 보고·관리자 시작 안내)을 포함한다.
+- 적용: Claude는 새 대화부터 바뀐 서버 안내문(포크 줄)을 받고, `start-job`은 다음에 불러올 때부터 바뀐다. Codex: Codex 판 0.10.11(Antigravity 깨우기 파일이 Codex 설치 폴더에도 들어 있다). 업데이트 뒤 훅을 한 번 다시 신뢰한다. Antigravity: 설치본을 갱신하면 훅 쪽(압축 호출, `replaces`, `said` 거름)은 다음 호출부터, 보내기(`started` 판정)는 각 대화의 도구 서버가 다시 뜰 때부터 적용된다. 섞여 있는 동안 깨지는 조합은 없다.
 
 ## 0.10.10에서 바뀐 것
 
