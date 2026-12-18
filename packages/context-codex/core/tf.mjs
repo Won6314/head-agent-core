@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { locations, atomicJSON, atomicText, readState, validName, noSymlink, line } from './storage.mjs';
 import { locked, heldBy } from './lock.mjs';
 import { sessions } from './sessions.mjs';
+import { reportOf } from './self-report.mjs';
 
 // The managed TF (관리 TF): one manager conversation that runs member conversations, with a
 // board the user reads beside it. Its records live in the project, .head/tf/<name>/:
@@ -674,29 +675,64 @@ export function markLine(must, since) {
   ].join(' · ');
 }
 
-// The state of a command-line turn of one conversation (core/app-turn.mjs): whether one runs now
-// (its turn lock has a living owner, whatever the app) and the last turn's result line.
+// The state of one conversation's turn: whether one runs now (its own report says so, core/self-report.mjs, or a
+// command-line turn's lock has a living owner, core/app-turn.mjs, whatever the app) and how the last turn ended.
 export const turnBase = (project, host, id) => turnFile(project, `${host}-${id}`);
 export function running(project, member) {
   try {
-    if (member.id) return heldBy(turnBase(project, member.host, member.id));
+    if (member.id)
+      return (
+        reportOf(project, { host: member.host, id: member.id })?.running === true ||
+        heldBy(turnBase(project, member.host, member.id))
+      );
     if (member.slot) return heldBy(turnFile(project, `new-${member.slot}`));
   } catch {
     /* no state folder yet */
   }
   return false;
 }
+const isoOf = (ms) => {
+  try {
+    return ms ? new Date(ms).toISOString() : null;
+  } catch {
+    return null;
+  }
+};
+// The later of the command-line turn's result line ({since, ended, result: ok|failed|denied, ...}) and the
+// conversation's report ({result: ok|failed|interrupted, ended, derived?}). A report's last worked out from the
+// physical state (derived) tells how it is now: it counts as the later.
 export function lastTurn(project, host, id) {
   if (!id) return null;
+  let file = null;
   try {
     const lines = fs
       .readFileSync(turnBase(project, host, id) + '.jsonl', 'utf8')
       .trim()
       .split('\n');
-    return JSON.parse(lines.at(-1));
+    file = JSON.parse(lines.at(-1));
   } catch {
-    return null;
+    file = null;
   }
+  const last = reportOf(project, { host, id })?.last;
+  const rep = last
+    ? {
+        result: last.outcome === 'error' ? 'failed' : last.outcome,
+        ended: isoOf(last.at),
+        ...(last.derived ? { derived: last.derived } : {}),
+      }
+    : null;
+  if (!rep) return file ?? null;
+  if (file == null || last.derived) return rep;
+  const ended = Date.parse(file.ended);
+  return !Number.isFinite(ended) || last.at >= ended ? rep : file;
+}
+// The conversation's own report of its last turn ({kind, line, at}): only when it is not running and its last turn
+// ended with a status line.
+export function lastReport(project, host, id) {
+  const r = reportOf(project, { host, id });
+  return r && !r.running && r.last?.outcome === 'ok' && r.last.kind
+    ? { kind: r.last.kind, line: r.last.line ?? null, at: r.last.at }
+    : null;
 }
 const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 
@@ -723,6 +759,7 @@ export function boardData(project, tf) {
       session: m.session || null,
       pending: !m.id,
       running: running(project, m),
+      report: lastReport(project, m.host, m.id) || null,
       updated_at: m.updated_at || null,
       status_at: m.status_at || null,
       ...(m.must ? { must: m.must } : {}),
@@ -760,22 +797,23 @@ export function renderBoard(project, tf) {
   atomicText(path.join(dir, 'board.js'), `tfBoard(${JSON.stringify(boardData(project, tf))});\n`);
 }
 
-// ②-7 status: the TF as text. `fold` leaves out an ask's text and a member's detail (status --key/--role opens
-// them); fittedStatus shortens it to fit the start hook's cap.
-const askLine = (a, { fold = false } = {}) =>
-  `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text && !fold ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${a.must ? ` · ${markLine(a.must, a.since || a.at)}` : ''}`;
-function memberLine(project, m, { fold = false } = {}) {
+// ②-7 status: the TF as text (status; status --key/--role opens one ask or member line whole).
+const askLine = (a) =>
+  `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${a.must ? ` · ${markLine(a.must, a.since || a.at)}` : ''}`;
+function memberLine(project, m) {
   const last = lastTurn(project, m.host, m.id);
+  const report = lastReport(project, m.host, m.id);
   return [
-    `${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail && !fold ? ` · 상세: ${m.detail}` : ''}`,
+    `${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail ? ` · 상세: ${m.detail}` : ''}`,
     m.id ? `${m.host}:${m.id}` : `${m.host}: 띄우는 중`,
     ...(modelLine(m) ? [modelLine(m)] : []),
     ...(running(project, m) ? ['도는 중'] : []),
     ...(last ? [`마지막 턴: ${last.result}${last.ended ? ` ${last.ended}` : ''}`] : []),
+    ...(report ? [`자가보고: [${report.kind}]${report.line ? ` ${report.line}` : ''}`] : []),
     ...(m.must ? [markLine(m.must, m.status === '기다림' && m.status_at ? m.status_at : m.must.at)] : []),
   ].join(' · ');
 }
-function statusLines(project, tf, { fold = false } = {}) {
+function statusLines(project, tf) {
   const head = [
     `# 관리 TF '${tf.title}' (${tf.name}) — ${isOpen(tf) ? '열림' : `닫힘${tf.closed_at ? ` ${tf.closed_at}` : ''}`}`,
     `목표: ${tf.goal || '(없음)'}`,
@@ -786,13 +824,13 @@ function statusLines(project, tf, { fold = false } = {}) {
     head.push(
       `체크포인트${c.title ? ` '${c.title}'` : ''}: 돌아옴 ${c.back}/${c.roles.length}${c.roles.length ? ` (${c.roles.map((r) => `${r.role} ${r.left ? '빠짐' : r.back ? '돌아옴' : '아직'}`).join(', ')})` : ''} · ${c.raised_at ? `올림 ${c.raised_at}${c.early ? ` (먼저: ${c.early})` : ''}` : '모으는 중(다 돌아오면 raise)'}`,
     );
-  const asks = (tf.asks || []).map((a) => `- ${askLine(a, { fold })}`);
-  const members = current(tf).map((m) => `- ${memberLine(project, m, { fold })}`);
+  const asks = (tf.asks || []).map((a) => `- ${askLine(a)}`);
+  const members = current(tf).map((m) => `- ${memberLine(project, m)}`);
   const recent = (tf.recent || []).map((r) => `- [${r.kind}] ${r.text}`);
   const left = (tf.members || []).filter((m) => m.removed_at).length;
   return { head, asks, members, recent, left };
 }
-function joinStatus({ head, asks, members, recent, left }, more = '') {
+function joinStatus({ head, asks, members, recent, left }) {
   return [
     ...head,
     `## 정할 것 (${asks.length})`,
@@ -802,7 +840,6 @@ function joinStatus({ head, asks, members, recent, left }, more = '') {
     `## 최근`,
     ...recent,
     `풀린 구성원: ${left}`,
-    ...(more ? [more] : []),
   ].join('\n');
 }
 export const statusText = (project, tf) => joinStatus(statusLines(project, tf));
@@ -811,33 +848,17 @@ export function statusItem(project, tf, o) {
   const { item } = marked(tf, o);
   return given(o.key) ? askLine(item) : memberLine(project, item);
 }
-// Fit the status into `budget` characters: first every ask's text and member's detail is folded (one line says
-// how to open them); only when that is still too long, recent lines go (oldest first), then member lines from the
-// end, then asks, and the cut status says where the whole is.
-function fittedStatus(project, tf, budget, pluginRoot) {
-  const whole = joinStatus(statusLines(project, tf));
-  if (whole.length <= budget) return whole;
-  const script = `node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}`;
-  const folded = `정할 것 본문·구성원 상세는 접음: \`${script} status --key <key>\` / \`--role <맡은 일>\``;
-  const parts = statusLines(project, tf, { fold: true });
-  const fits = joinStatus(parts, folded);
-  if (fits.length <= budget) return fits;
-  const more = `${folded}\n전체: \`${script} status\``;
-  const cut = { ...parts, asks: [...parts.asks], members: [...parts.members], recent: [...parts.recent] };
-  for (const list of ['recent', 'members', 'asks'])
-    while (cut[list].length && joinStatus(cut, more).length > budget) cut[list].pop();
-  const text = joinStatus(cut, more);
-  return text.length > budget ? text.slice(0, Math.max(0, budget - more.length - 2)) + '\n' + more : text;
-}
-
 // The radar (관리 TF 레이더): the TF as three lines of names and one-word states, put in front of a manager's turn
-// when it changed since the manager last saw it (instructions/TF_MANAGER.md says how to read it):
+// when it changed since the manager last saw it, and once beside its instructions at a start, compact or /clear
+// (instructions/TF_MANAGER.md says how to read it):
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
 //   ask: <key>[!must] …
-//   mem: <role>=<state>[>][!][must] …
+//   mem: <role>=<state>[/<kind>][>][!][must] …
+// /<kind>: the member's own report of its last turn (report, ask, done) written after its row last changed;
+// > (its turn running now) comes and goes by itself: the seen comparison leaves it out.
 // What the manager last saw is kept per TF in .head/state/tf-seen/<TF>.json, with the manager conversation that
 // saw it: {manager: 'host:id', text, head, asks: {key: token}, mem: {role: token}, at}. Only the manager's own
-// outputs write it (the start hook's manager text, the turn's radar, board, the whole status, promote).
+// outputs write it (the start hook's radar, the turn's radar, board, the whole status, promote).
 const RADAR_STATE = { 진행: 'run', 기다림: 'wait', 막힘: 'block', 끝남: 'done' };
 const WARN = new Set(['block', 'err']);
 const TURN_FAILED = new Set(['failed', 'denied']);
@@ -846,13 +867,21 @@ const radarHead = (tf) => {
   return `tf:${tf.name}${!c ? '' : c.raised_at ? ' cp:done' : ` cp:${c.back}/${c.roles.length}`}`;
 };
 const askToken = (a) => `${a.key}${a.must ? '!must' : ''}`;
+const PROJECTED = new Set(['report', 'ask', 'done']);
+// A running mark alone is no change (names and ask keys never hold '>': RADAR_MARKS, KEY).
+const transient = (s) => String(s ?? '').replace(/>/g, '');
 // The one place that reads how a member's conversation runs (its command-line turn lock and last turn).
 function memberToken(project, m) {
   const turning = running(project, m);
   const word = m.id && TURN_FAILED.has(lastTurn(project, m.host, m.id)?.result) ? 'err' : RADAR_STATE[m.status] || m.status;
+  // Its own report, when written after its row last changed (an ask warns).
+  const since = Date.parse(m.updated_at);
+  const r = word !== 'err' && m.id ? lastReport(project, m.host, m.id) : null;
+  const shown = r && PROJECTED.has(r.kind) && r.at > (Number.isFinite(since) ? since : 0) ? r : null;
+  const kindPart = shown ? `/${shown.kind}` : '';
   // A member still being started with no start lock: its start stopped.
-  const warn = WARN.has(word) || (!m.id && !turning);
-  return `${radarRole(m.role)}=${word}${turning ? '>' : ''}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}`;
+  const warn = WARN.has(word) || (!m.id && !turning) || shown?.kind === 'ask';
+  return `${radarRole(m.role)}=${word}${kindPart}${turning ? '>' : ''}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}`;
 }
 export function radarRows(project, tf) {
   return {
@@ -864,7 +893,8 @@ export function radarRows(project, tf) {
 // The radar as text; with `seen` (what the manager last saw), a changed line is marked * and so is the head when
 // the checkpoint changed or a line is gone.
 export function radarText(rows, seen = null) {
-  const mark = (was, list) => list.map(([id, token]) => (seen && was?.[id] !== token ? `*${token}` : token));
+  const mark = (was, list) =>
+    list.map(([id, token]) => (seen && transient(was?.[id]) !== transient(token) ? `*${token}` : token));
   const gone = (was, list) => Object.keys(was || {}).some((id) => !list.some(([k]) => k === id));
   const head =
     seen && (seen.head !== rows.head || gone(seen.asks, rows.asks) || gone(seen.mem, rows.mem)) ? `*${rows.head}` : rows.head;
@@ -900,14 +930,21 @@ function writeSeen(project, tf, host, id, rows) {
     at: nowIso(),
   });
 }
-// The manager has just seen the TF whole (its start text, board, status, promote): the next turn gets no radar
-// unless something changes. A failure only means the radar comes once more: told on stderr, never in the way.
-export function seeTf(project, tf, { host, id }) {
+// The manager has just seen the TF (its start radar, board, status, promote): the next turn gets no radar unless
+// something changes. A failure only means the radar comes once more: told on stderr, never in the way.
+export function seeTf(project, tf, { host, id }, rows = null) {
   try {
-    writeSeen(project, tf, host, id, radarRows(project, tf));
+    writeSeen(project, tf, host, id, rows || radarRows(project, tf));
   } catch (error) {
     console.error(`head-context: 레이더 본 것을 남기지 못했습니다: ${error.message}`);
   }
+}
+// The radar a manager gets with its instructions (the start hook, promote): unmarked, and now seen. A radar that
+// cannot be read fails the caller (a start hook part tells it in one line); one not marked seen comes once more.
+export function startRadar(project, tf, who) {
+  const rows = radarRows(project, tf);
+  seeTf(project, tf, who, rows);
+  return radarText(rows);
 }
 // The turn's radar for one conversation: '' unless it manages an open TF whose radar changed since it last saw it;
 // then the radar with the changed lines marked (all of it unmarked when it saw none), and it is now seen.
@@ -918,17 +955,16 @@ export function radarTurn(project, { host, id }) {
   if (!tf) return '';
   const rows = radarRows(project, tf);
   const seen = seenOf(project, tf, host, id);
-  if (seen?.text === radarText(rows)) return '';
+  if (seen && transient(seen.text) === transient(radarText(rows))) return '';
   writeSeen(project, tf, host, id, rows);
   return radarText(rows, seen);
 }
-// The manager's text: who it is, the manager instructions (instructions/TF_MANAGER.md) and the
-// status. promote prints it; the start hook puts it in again after a compact, /clear or restart.
-export function managerText(project, tf, { budget = Infinity, pluginRoot = PLUGIN } = {}) {
+// The manager's text: who it is and the manager instructions (instructions/TF_MANAGER.md), whole. The radar
+// (startRadar) goes with it, never the status: promote prints both; the start hook puts both in again after a
+// compact, /clear or restart.
+export function managerText(project, tf, { pluginRoot = PLUGIN } = {}) {
   const head = `# 관리 TF 관리자\n이 대화는 관리 TF '${tf.title}'(${tf.name})의 관리자다. 현황판: \`${boardFile(project, tf.name)}\` 관리 스크립트: \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}\``;
-  const body = fs.readFileSync(MANAGER_FILE, 'utf8').trim();
-  const fixed = `${head}\n\n${body}\n\n`;
-  return fixed + fittedStatus(project, tf, Math.max(0, budget - fixed.length), pluginRoot);
+  return `${head}\n\n${fs.readFileSync(MANAGER_FILE, 'utf8').trim()}`;
 }
 // Where the manager works, as its connection says: '<work session>/<work branch>' (main: '<session>/메인').
 function managerPlace(project, tf) {
@@ -955,13 +991,16 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
 }
 export const releasedText = (tf) => `관리 TF '${tf.title}'에서 풀렸습니다. 이제 관리자에게 보고하지 않아도 됩니다.`;
 
-// ②-8 the start hook's tf part. previous: the conversations this one replaced (ids, or a function
-// giving them, asked only when this conversation is not in an open TF already). slot: the
-// HEAD_CONTEXT_TF_SLOT a spawned conversation starts with (<TF name>/<slot>).
-export function hookText(project, { host, id, previous = [], slot, pluginRoot = PLUGIN, budget = Infinity }) {
-  if (!id || !ID.test(id)) return '';
+// ②-8 the start hook's tf part, as its parts: a manager's [instructions, radar] (the radar unmarked, and now
+// seen), a member's [notice], [] outside an open TF. previous: the conversations this one replaced (ids, or a
+// function giving them, asked only when this conversation is not in an open TF already). slot: the
+// HEAD_CONTEXT_TF_SLOT a spawned conversation starts with (<TF name>/<slot>). text: false leaves out the
+// instructions and the notice, radar: false the radar (then nothing is marked seen): a host that puts them in
+// as two outputs asks for each.
+export function hookParts(project, { host, id, previous = [], slot, pluginRoot = PLUGIN, text = true, radar = true }) {
+  if (!id || !ID.test(id)) return [];
   const open = allTfs(project).filter(isOpen);
-  if (!open.length) return '';
+  if (!open.length) return [];
   const known = open.some((tf) => roleOf(tf, host, id));
   const before = known ? [] : (typeof previous === 'function' ? previous() : previous || []).filter(Boolean);
   const [slotTf, slotId] = typeof slot === 'string' && slot.includes('/') ? slot.split('/') : [null, null];
@@ -979,15 +1018,17 @@ export function hookText(project, { host, id, previous = [], slot, pluginRoot = 
     });
   for (const tf of tfs) {
     const who = roleOf(tf, host, id);
-    if (who?.role === 'manager') {
-      const text = managerText(project, tf, { budget, pluginRoot });
-      seeTf(project, tf, { host, id });
-      return text;
-    }
-    if (who?.role === 'member') return memberText(project, tf, who.member, { pluginRoot });
+    if (who?.role === 'manager')
+      return [
+        ...(text ? [managerText(project, tf, { pluginRoot })] : []),
+        ...(radar ? [startRadar(project, tf, { host, id })] : []),
+      ];
+    if (who?.role === 'member') return text ? [memberText(project, tf, who.member, { pluginRoot })] : [];
   }
-  return '';
+  return [];
 }
+// The same as one text (a host that puts the tf part in as one output): the parts a blank line apart.
+export const hookText = (project, o) => hookParts(project, o).join('\n\n');
 // What a spawned conversation starts with: its work session and its TF place, which its first start hook fills.
 export const memberEnv = (name, slot, session) => ({ HEAD_CONTEXT_SESSION: session, HEAD_CONTEXT_TF_SLOT: `${name}/${slot}` });
 // The same as a start file (core/start.mjs): what a starter that learns the conversation's id only once it

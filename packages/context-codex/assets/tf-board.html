@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="head-tf-board" content="0.10.5">
+<meta name="head-tf-board" content="0.10.10">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>관리 TF 현황판</title>
 <style>
@@ -29,7 +29,7 @@
   .badge { font-size: 12px; border-radius: 10px; padding: 1px 8px; flex: none; }
   .wait { color: var(--wait); background: var(--wait-bg); } .run { color: var(--run); background: var(--run-bg); }
   .stop { color: var(--stop); background: var(--stop-bg); } .done { color: var(--done); background: var(--done-bg); }
-  .next { flex: 1; color: var(--mute); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .next, .report { flex: 1; color: var(--mute); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .spin { color: var(--wait); font-size: 12px; flex: none; }
   .go { color: var(--mute); flex: none; }
   .open { color: var(--mute); font-size: 13px; padding: 0 0 10px 8px; border-bottom: 1px solid var(--line); }
@@ -213,6 +213,8 @@
       box.appendChild(d);
     });
   }
+  // The member's own report of its last turn (its status line).
+  function reportText(r) { return '자가보고: [' + r.report.kind + ']' + (r.report.line ? ' ' + r.report.line : ''); }
   function drawRows() {
     var box = el('rows');
     box.textContent = '';
@@ -226,6 +228,7 @@
       line.appendChild(text('span', r.role, 'name'));
       line.appendChild(text('span', r.status, 'badge ' + (BADGE[r.status] || 'done')));
       line.appendChild(text('span', r.pending ? '띄우는 중' : r.next, 'next'));
+      if (r.report) line.appendChild(text('span', reportText(r), 'report'));
       if (modelOf(r)) line.appendChild(text('span', r.model || modelOf(r), 'model'));
       if (r.must) mustTag(line, r.must, r.status === '기다림' && r.status_at ? r.status_at : r.must.at);
       if (r.running) line.appendChild(text('span', '도는 중', 'spin'));
@@ -238,6 +241,7 @@
       if (where(r)) open.appendChild(text('div', where(r)));
       if (modelOf(r)) open.appendChild(text('div', (r.model ? '모델 ' : '') + modelOf(r)));
       if (r.detail) open.appendChild(text('div', r.detail));
+      if (r.report) open.appendChild(text('div', reportText(r)));
       if (r.must) open.appendChild(text('div', mustMore(r.must), 'warn'));
       if (r.pending) { open.appendChild(text('div', '띄우는 중 — 첫 턴이 끝나면 들어갈 수 있습니다')); box.appendChild(open); return; }
       if (r.running && (r.host === 'claude' || r.host === 'antigravity'))
