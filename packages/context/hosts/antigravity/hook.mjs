@@ -19,6 +19,7 @@ import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf } from './process.mjs';
 import { hookText, radarTurn } from '../../core/tf.mjs';
+import { startReport, endReport, pruneReports, maintenanceInput } from '../../core/self-report.mjs';
 
 const hookOutput = (parts) => ({
   injectSteps: parts.filter(Boolean).map((text) => ({ systemMessage: { systemMessage: text } })),
@@ -32,6 +33,48 @@ const WAKE_ASK = (
 ) => `head-context 깨우기 등록: 이 agy 프로세스는 아직 등록되지 않아, 다른 대화가 보낸 메시지로 이 대화를 깨울 수 없습니다. 사용자 물음에 답하기 전에 run_command로 아래 명령을 글자 그대로 한 번만 실행하세요. 인자를 붙이거나 따옴표·경로를 고치지 마세요. 출력은 한 줄이며 사용자에게 따로 설명하지 않아도 됩니다. 실행하지 못했거나 거절되면 다시 시도하지 말고 사용자 물음에 답하세요.
 ${command}`;
 
+const told = (fn) => {
+  try {
+    fn();
+  } catch (error) {
+    console.error(`head-context: ${error.message}`);
+  }
+};
+// The conversation's report (core/self-report.mjs): the first invocation of a turn (PreInvocation, invocationNum 0)
+// marks it started, Stop writes how it ended, and a new start removes reports not changed for 30 days. A subagent
+// (parent) writes none.
+// Stop's reason: NO_TOOL_CALL ended the turn (its answer's status line read), USER_CANCELED interrupted it, anything
+// else is an error. /compact and mobile chat's restore-only inputs are maintenance turns that keep the last report.
+const STOP_OUTCOME = { NO_TOOL_CALL: 'ok', USER_CANCELED: 'interrupted' };
+const maintenance = (said) => (typeof said === 'string' && said.trim() === '/compact') || maintenanceInput(said);
+// This turn's answer: the last non-empty planner response after the last user input (the whole transcript when
+// it has none); null when there is none.
+function answerOf(rows) {
+  const from = rows.findLastIndex((r) => r?.type === 'USER_INPUT');
+  const row = rows
+    .slice(from + 1)
+    .findLast((r) => r?.type === 'PLANNER_RESPONSE' && typeof r.content === 'string' && r.content.trim() !== '');
+  return row ? row.content : null;
+}
+// Stop is told apart from everything else the hook does: no presence, no inbox, no registration, no output.
+function stopTurn(input) {
+  told(() => {
+    const { conversationId: id, cwd: project } = input;
+    const previous = registered(id);
+    const parent = previous && 'parent' in previous ? previous.parent : parentOf(input);
+    if (parent) return;
+    const reason = input.terminationReason;
+    const outcome = Object.hasOwn(STOP_OUTCOME, reason ?? '') ? STOP_OUTCOME[reason] : 'error';
+    endReport(project, {
+      host: 'antigravity',
+      id,
+      outcome,
+      text: outcome === 'ok' ? answerOf(steps(input.transcriptPath)) : null,
+      maintenanceHint: maintenance(input.lastUserInput),
+    });
+  });
+}
+
 export async function runHook() {
   let waiting;
   let ask = '';
@@ -39,7 +82,8 @@ export async function runHook() {
   try {
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     const { conversationId: id, cwd: project, transcriptPath: transcript, hookEventName: event } = input;
-    if (!['SessionStart', 'PreInvocation'].includes(event)) return;
+    if (!['SessionStart', 'PreInvocation', 'Stop'].includes(event)) return;
+    if (event === 'Stop') return stopTurn(input);
     const previous = registered(id);
     const start = event === 'SessionStart';
     const parent = !start && previous && 'parent' in previous ? previous.parent : parentOf(input);
@@ -58,6 +102,7 @@ export async function runHook() {
         transcript_path: transcript,
         said: input.lastUserInput,
       });
+      if (start) told(() => pruneReports(project));
       if (start || restore) {
         refreshCore(project);
         parts.push(...coreParts(project));
@@ -153,6 +198,15 @@ export async function runHook() {
       }
     }
     if (event === 'PreInvocation') {
+      if (!parent && input.invocationNum === 0)
+        told(() =>
+          startReport(project, {
+            host: 'antigravity',
+            id,
+            text: input.lastUserInput,
+            owner: { pid: presence?.pid, start: presence?.start },
+          }),
+        );
       // The one-line summary only for a conversation that works in a work session; any other, or a
       // failure to tell, keeps the host's summary (and the inbox and wake below still go on).
       if (!parent && input.lastUserInput?.trim() === '/compact' && !runtimeProblem()) {

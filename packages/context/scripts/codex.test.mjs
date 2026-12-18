@@ -358,7 +358,11 @@ test('one package carries both hosts: Codex manifest, hooks and a relative tool 
   assert.deepEqual(server.args, ['scripts/codex-mcp.mjs']);
   assert.equal(server.cwd, '.');
   const hooks = JSON.parse(fs.readFileSync(m.hooks, 'utf8')).hooks;
-  assert.deepEqual(Object.keys(hooks), ['SessionStart', 'UserPromptSubmit', 'SubagentStart']);
+  assert.deepEqual(Object.keys(hooks), ['SessionStart', 'UserPromptSubmit', 'SubagentStart', 'Stop']);
+  assert.deepEqual(
+    hooks.Stop[0].hooks.map((h) => h.command.split(' ').at(-1)),
+    ['stop'],
+  );
   assert.deepEqual(
     hooks.SubagentStart[0].hooks.map((h) => h.command.split(' ').at(-1)),
     ['subagent'],

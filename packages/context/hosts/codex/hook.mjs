@@ -9,12 +9,13 @@ import { guide, refreshCore, coreParts } from '../../core/project.mjs';
 import { register, registered } from './register.mjs';
 import { engineOf } from './mode.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
-import { runtimeProblem } from '../../core/platform.mjs';
+import { runtimeProblem, processStart } from '../../core/platform.mjs';
 import { writePresence, readPresence, engineFrom, take } from './threads.mjs';
 import { asMessage } from '../../core/inbox.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hookText, radarTurn } from '../../core/tf.mjs';
+import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
 
 // Codex hooks. Codex says which start it is (source: startup, resume, clear, compact, fork);
 // hooks/codex-hooks.json turns its output cap off.
@@ -38,7 +39,12 @@ import { hookText, radarTurn } from '../../core/tf.mjs';
 //   inbox        — messages other conversations left for this one while it could not be
 //     woken (its engine is not the shared one), given with the prompt; after them, for a managed TF's
 //     manager, the TF's radar when it changed since it last saw it (core/tf.mjs radarTurn). A radar that
-//     fails is one line on stderr; the messages still go in.
+//     fails is one line on stderr; the messages still go in. Before all that it marks the turn started in the
+//     conversation's report (core/self-report.mjs startReport; its owner: the Codex engine among the ancestors).
+// Stop:
+//   stop         — how the turn ended, with the answer's status line, to that report (endReport); no output.
+// The session part of a new start or /clear removes reports not changed for 30 days (pruneReports). A task
+// inside the conversation (agent_id) writes none. Each fails on its own: one line on stderr.
 // SubagentStart:
 //   subagent     — a thread the conversation spawned (spawn_agent, fork or fresh) is a task
 //     inside it: one notice. Codex runs no SessionStart there, and its other hooks carry the
@@ -58,6 +64,13 @@ const out = (text, event = 'SessionStart', tail = '') => {
 // (what hooks/codex-hooks.json runs); each name alone runs that part (tests, the graph run).
 const START_PARTS = ['core', 'instructions', 'session', 'context', 'recovery', 'tf'];
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const told = (fn) => {
+  try {
+    fn();
+  } catch (error) {
+    console.error(`head-context: ${error.message}`);
+  }
+};
 const failed = (name, error) => `head-context: 이 훅(${name})이 작업 맥락을 넣지 못했습니다: ${error.message}`;
 // What the parts of one start share: the input, and the work session store with the start file
 // read once (made when a part first needs it; a failure there fails only the parts that need it).
@@ -130,6 +143,7 @@ function startPart(name, s) {
   }
   const { store, request, startProblem, where } = s.shared();
   if (name === 'session') {
+    if ((source === 'startup' || source === 'clear') && !input.agent_id) told(() => pruneReports(project));
     register({ thread_id: id, cwd: project, transcript_path: input.transcript_path });
     try {
       writePresence(project, {
@@ -187,6 +201,15 @@ try {
     id = input.session_id;
   if (input.hook_event_name === 'SubagentStart' && part === 'subagent') out(SUBAGENT_NOTICE, 'SubagentStart');
   else if (input.hook_event_name === 'UserPromptSubmit' && part === 'inbox' && id && project && !input.agent_id) {
+    told(() => {
+      const engine = engineOf();
+      startReport(project, {
+        host: 'codex',
+        id,
+        text: input.prompt,
+        owner: engine.pid ? { pid: engine.pid, start: processStart(engine.pid) } : {},
+      });
+    });
     // Written again on every prompt. A conversation whose start hook wrote none (hooks
     // trusted after it started, the engine not told at the start) or whose presence is
     // broken gets one here, the way the start hook writes it, and so reaches the list.
@@ -222,6 +245,8 @@ try {
     const given = [...waiting.messages.map(asMessage), ...lost, radar, ...takeNotices()].filter(Boolean).join('\n\n');
     if (given) fs.writeSync(1, `${hookOutput('UserPromptSubmit', { additionalContext: given })}\n`);
     waiting.done();
+  } else if (input.hook_event_name === 'Stop' && part === 'stop' && id && project && !input.agent_id) {
+    told(() => endReport(project, { host: 'codex', id, outcome: 'ok', text: input.last_assistant_message }));
   } else if (input.hook_event_name === 'SessionStart' && (part === 'start' || START_PARTS.includes(part))) {
     const s = startState(input);
     if (part === 'start') {

@@ -863,7 +863,7 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
     data = path.join(dir, '.head/tf/tfb/board.js');
   const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   const plugin = JSON.parse(fs.readFileSync(path.resolve('plugin.json'), 'utf8')).version;
-  assert.equal(T.boardVersion(asset), '0.10.5');
+  assert.equal(T.boardVersion(asset), '0.10.8');
   assert.equal(T.newerBoard(T.boardVersion(asset), plugin), false, 'the page is not newer than the plugin');
   assert.equal(fs.readFileSync(page, 'utf8'), asset);
   // An older core (no mark) drew its page: the next drawing puts this one back.
@@ -1314,7 +1314,7 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
   );
   // The page shows it on the member line (and the version it carries is this core's).
   const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
-  assert.equal(T.boardVersion(asset), '0.10.5');
+  assert.equal(T.boardVersion(asset), '0.10.8');
   assert.match(asset, /function modelOf\(row\)/);
 });
 
@@ -1426,11 +1426,12 @@ test('radar seen: the turn gets the radar once per change, * on changed lines an
   assert.equal(turn(), '');
   const lock = hold(T.turnBase(dir, 'claude', 'c2'));
   try {
-    assert.equal(turn(), '[tf:tfs]\nask: q1\nmem: 가_나=wait *다=run>');
+    // A running mark alone is no change (0.10.8 self-report: the seen comparison leaves '>' out).
+    assert.equal(turn(), '');
   } finally {
     lock.release();
   }
-  assert.equal(turn(), '[tf:tfs]\nask: q1\nmem: 가_나=wait *다=run');
+  assert.equal(turn(), '');
   // A line gone (an ask answered, a member let go): the head carries the *.
   T.withTf(dir, (ctx) => T.boardLine(ctx, ctx.get('tfs'), 'answer', { key: 'q1', text: 'A로' }));
   assert.equal(turn(), '*[tf:tfs]\nask:\nmem: 가_나=wait 다=run');

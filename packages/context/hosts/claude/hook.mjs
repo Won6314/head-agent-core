@@ -6,7 +6,7 @@ import { HOOK_BUDGET, UNCONNECTED } from '../../core/recovery.mjs';
 import { locations, takeNotices } from '../../core/storage.mjs';
 import { ancestry, copiedFrom } from './recovery.mjs';
 import { isCopy } from '../../core/instruction.mjs';
-import { hostInfo } from './process.mjs';
+import { hostInfo, ownerOf } from './process.mjs';
 import { recentPart } from './recent.mjs';
 import { claudeSaves } from './saves.mjs';
 import { compactInstruction } from './compact.mjs';
@@ -16,6 +16,7 @@ import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
 import { hookText, radarTurn } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
+import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
 // for a task running inside it (fork, subagent) its agent id (writes are refused there).
@@ -42,7 +43,12 @@ import { readStart } from '../../core/start.mjs';
 //     (HEAD_CONTEXT_TF_SLOT, or the tf_slot of its start file).
 // UserPromptSubmit (`radar`) runs on every prompt of every conversation: a managed TF's manager gets the TF's
 // radar when it changed since it last saw it (core/tf.mjs radarTurn); anything else gets nothing. A failure is
-// one line on stderr and the prompt goes on (exit code 0, no output).
+// one line on stderr and the prompt goes on (exit code 0, no output). Before the radar it marks the turn started in
+// the conversation's report (core/self-report.mjs startReport; its owner: the registry row's process).
+// Stop, StopFailure and Interrupt (`turn-end`) write how the turn ended to that report (endReport: ok with the
+// answer's status line, error, interrupted); they output nothing. The session part of a new start or /clear
+// removes reports not changed for 30 days (pruneReports). A task inside the conversation (agent_id) writes none.
+// Each of these fails on its own: one line on stderr, the rest of the hook goes on.
 // Every tool of this server but setup (a project's, not a conversation's).
 const TOOL = /^mcp__plugin_head-context_session__(?!setup$)/;
 // Whether a conversation's records already carry the core this hook gives (its first part's line).
@@ -61,6 +67,14 @@ const out = (event, text, tail = '') => {
 };
 let event = null;
 const fit = (text, budget, shorter) => (text.length > budget ? shorter() : text);
+const TURN_END = { Stop: 'ok', StopFailure: 'error', Interrupt: 'interrupted' };
+const told = (fn) => {
+  try {
+    fn();
+  } catch (error) {
+    console.error(`head-context: ${error.message}`);
+  }
+};
 try {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
   const project = process.env.CLAUDE_PROJECT_DIR || input.cwd;
@@ -73,7 +87,28 @@ try {
     origins: store.connection(input.session_id) ? [] : ancestry(project, input),
   });
   if (event === 'UserPromptSubmit') {
-    if (part === 'radar' && !input.agent_id) out('UserPromptSubmit', radarTurn(project, { host: 'claude', id: input.session_id }));
+    if (part === 'radar' && !input.agent_id) {
+      told(() => {
+        const row = ownerOf(input.session_id);
+        startReport(project, {
+          host: 'claude',
+          id: input.session_id,
+          text: input.prompt,
+          owner: row ? { pid: row.pid, start: row.procStart } : {},
+        });
+      });
+      out('UserPromptSubmit', radarTurn(project, { host: 'claude', id: input.session_id }));
+    }
+  } else if (Object.hasOwn(TURN_END, event ?? '')) {
+    if (part === 'turn-end' && !input.agent_id)
+      told(() =>
+        endReport(project, {
+          host: 'claude',
+          id: input.session_id,
+          outcome: TURN_END[event],
+          ...(event === 'Stop' ? { text: input.last_assistant_message } : {}),
+        }),
+      );
   } else if (event === 'PreToolUse' && TOOL.test(input.tool_name || '')) {
     const { agent_id: _ignored, ...rest } = input.tool_input || {};
     const updatedInput = {
@@ -101,6 +136,7 @@ try {
     store = sessions(project, { host: 'claude', hostInfo });
     const quiet = source === 'resume' || source === 'fork'; // the conversation already holds its context
     if (part === 'session') {
+      if (source === 'startup' || source === 'clear') told(() => pruneReports(project));
       const info = {
         transcript_path: input.transcript_path,
         ...(input.session_title ? { title: input.session_title } : {}),

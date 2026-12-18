@@ -32,6 +32,16 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/codex-hook.mjs\" stop"
+          }
+        ]
+      }
     ]
   }
 }

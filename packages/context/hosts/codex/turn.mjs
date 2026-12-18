@@ -1,7 +1,8 @@
+import fs from 'node:fs';
 import { socketThere } from '../../core/platform.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
 import { readTail } from '../../core/storage.mjs';
-import { isCodexProcess } from './threads.mjs';
+import { isCodexProcess, readPresence } from './threads.mjs';
 
 // Codex for the command-line turn (core/app-turn.mjs). A conversation run from a terminal is one
 // whose presence names the shared engine or a window running its own (presence mode, mode.mjs);
@@ -11,6 +12,41 @@ export const isTerminal = (presence) => presence?.mode === 'shared' || presence?
 export const ended = (presence) =>
   (presence?.mode === 'shared' && !socketThere(presence.socket)) ||
   (presence?.mode === 'embedded' && !(pidAlive(Number(presence.pid)) && isCodexProcess(presence.pid)));
+// A turn open in the conversation's report (core/self-report.mjs) that has ended, from its rollout: the first
+// task_complete ('ok') or turn_aborted ('interrupted') event after the turn started, else null. The first, not the
+// last: a compaction task that follows an interrupted turn completes after it. Read from the last 1 MiB; when that
+// starts after the turn did (a turn that wrote more), from the whole file.
+const ROLLOUT_TAIL = 1024 * 1024;
+function firstEnd(lines, startedAt) {
+  let earliest = null;
+  for (const l of lines) {
+    let row;
+    try {
+      row = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    const at = Date.parse(row?.timestamp);
+    if (earliest === null && Number.isFinite(at)) earliest = at;
+    if (row?.type !== 'event_msg' || !(at > startedAt)) continue;
+    if (row.payload?.type === 'turn_aborted') return { closed: 'interrupted', earliest };
+    if (row.payload?.type === 'task_complete') return { closed: 'ok', earliest };
+  }
+  return { closed: null, earliest };
+}
+export function turnClosed(project, id, active) {
+  const file = readPresence(project, id)?.transcript_path;
+  if (!file) return null;
+  const whole = fs.statSync(file).size <= ROLLOUT_TAIL;
+  const tail = readTail(file, ROLLOUT_TAIL);
+  if (tail === null) return null;
+  const lines = tail.split('\n');
+  if (!whole) lines.shift(); // its first line may be cut
+  const found = firstEnd(lines, active.startedAt);
+  if (!whole && found.earliest !== null && found.earliest > active.startedAt)
+    return firstEnd(fs.readFileSync(file, 'utf8').split('\n'), active.startedAt).closed;
+  return found.closed;
+}
 // The last turn_context of the conversation's records: 'full' when its sandbox was full access.
 export function lastPermission(transcript) {
   const text = transcript ? readTail(transcript, 16 * 1024 * 1024) : null;

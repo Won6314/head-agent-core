@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { locations, atomicJSON, atomicText, readState, validName, noSymlink, line } from './storage.mjs';
 import { locked, heldBy } from './lock.mjs';
 import { sessions } from './sessions.mjs';
+import { reportOf } from './self-report.mjs';
 
 // The managed TF (관리 TF): one manager conversation that runs member conversations, with a
 // board the user reads beside it. Its records live in the project, .head/tf/<name>/:
@@ -674,29 +675,64 @@ export function markLine(must, since) {
   ].join(' · ');
 }
 
-// The state of a command-line turn of one conversation (core/app-turn.mjs): whether one runs now
-// (its turn lock has a living owner, whatever the app) and the last turn's result line.
+// The state of one conversation's turn: whether one runs now (its own report says so, core/self-report.mjs, or a
+// command-line turn's lock has a living owner, core/app-turn.mjs, whatever the app) and how the last turn ended.
 export const turnBase = (project, host, id) => turnFile(project, `${host}-${id}`);
 export function running(project, member) {
   try {
-    if (member.id) return heldBy(turnBase(project, member.host, member.id));
+    if (member.id)
+      return (
+        reportOf(project, { host: member.host, id: member.id })?.running === true ||
+        heldBy(turnBase(project, member.host, member.id))
+      );
     if (member.slot) return heldBy(turnFile(project, `new-${member.slot}`));
   } catch {
     /* no state folder yet */
   }
   return false;
 }
+const isoOf = (ms) => {
+  try {
+    return ms ? new Date(ms).toISOString() : null;
+  } catch {
+    return null;
+  }
+};
+// The later of the command-line turn's result line ({since, ended, result: ok|failed|denied, ...}) and the
+// conversation's report ({result: ok|failed|interrupted, ended, derived?}). A report's last worked out from the
+// physical state (derived) tells how it is now: it counts as the later.
 export function lastTurn(project, host, id) {
   if (!id) return null;
+  let file = null;
   try {
     const lines = fs
       .readFileSync(turnBase(project, host, id) + '.jsonl', 'utf8')
       .trim()
       .split('\n');
-    return JSON.parse(lines.at(-1));
+    file = JSON.parse(lines.at(-1));
   } catch {
-    return null;
+    file = null;
   }
+  const last = reportOf(project, { host, id })?.last;
+  const rep = last
+    ? {
+        result: last.outcome === 'error' ? 'failed' : last.outcome,
+        ended: isoOf(last.at),
+        ...(last.derived ? { derived: last.derived } : {}),
+      }
+    : null;
+  if (!rep) return file ?? null;
+  if (file == null || last.derived) return rep;
+  const ended = Date.parse(file.ended);
+  return !Number.isFinite(ended) || last.at >= ended ? rep : file;
+}
+// The conversation's own report of its last turn ({kind, line, at}): only when it is not running and its last turn
+// ended with a status line.
+export function lastReport(project, host, id) {
+  const r = reportOf(project, { host, id });
+  return r && !r.running && r.last?.outcome === 'ok' && r.last.kind
+    ? { kind: r.last.kind, line: r.last.line ?? null, at: r.last.at }
+    : null;
 }
 const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 
@@ -723,6 +759,7 @@ export function boardData(project, tf) {
       session: m.session || null,
       pending: !m.id,
       running: running(project, m),
+      report: lastReport(project, m.host, m.id) || null,
       updated_at: m.updated_at || null,
       status_at: m.status_at || null,
       ...(m.must ? { must: m.must } : {}),
@@ -766,12 +803,14 @@ const askLine = (a, { fold = false } = {}) =>
   `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text && !fold ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${a.must ? ` · ${markLine(a.must, a.since || a.at)}` : ''}`;
 function memberLine(project, m, { fold = false } = {}) {
   const last = lastTurn(project, m.host, m.id);
+  const report = lastReport(project, m.host, m.id);
   return [
     `${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail && !fold ? ` · 상세: ${m.detail}` : ''}`,
     m.id ? `${m.host}:${m.id}` : `${m.host}: 띄우는 중`,
     ...(modelLine(m) ? [modelLine(m)] : []),
     ...(running(project, m) ? ['도는 중'] : []),
     ...(last ? [`마지막 턴: ${last.result}${last.ended ? ` ${last.ended}` : ''}`] : []),
+    ...(report ? [`자가보고: [${report.kind}]${report.line ? ` ${report.line}` : ''}`] : []),
     ...(m.must ? [markLine(m.must, m.status === '기다림' && m.status_at ? m.status_at : m.must.at)] : []),
   ].join(' · ');
 }
@@ -834,7 +873,9 @@ function fittedStatus(project, tf, budget, pluginRoot) {
 // when it changed since the manager last saw it (instructions/TF_MANAGER.md says how to read it):
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
 //   ask: <key>[!must] …
-//   mem: <role>=<state>[>][!][must] …
+//   mem: <role>=<state>[/<kind>][>][!][must] …
+// /<kind>: the member's own report of its last turn (report, ask, done) written after its row last changed;
+// > (its turn running now) comes and goes by itself: the seen comparison leaves it out.
 // What the manager last saw is kept per TF in .head/state/tf-seen/<TF>.json, with the manager conversation that
 // saw it: {manager: 'host:id', text, head, asks: {key: token}, mem: {role: token}, at}. Only the manager's own
 // outputs write it (the start hook's manager text, the turn's radar, board, the whole status, promote).
@@ -846,13 +887,21 @@ const radarHead = (tf) => {
   return `tf:${tf.name}${!c ? '' : c.raised_at ? ' cp:done' : ` cp:${c.back}/${c.roles.length}`}`;
 };
 const askToken = (a) => `${a.key}${a.must ? '!must' : ''}`;
+const PROJECTED = new Set(['report', 'ask', 'done']);
+// A running mark alone is no change (names and ask keys never hold '>': RADAR_MARKS, KEY).
+const transient = (s) => String(s ?? '').replace(/>/g, '');
 // The one place that reads how a member's conversation runs (its command-line turn lock and last turn).
 function memberToken(project, m) {
   const turning = running(project, m);
   const word = m.id && TURN_FAILED.has(lastTurn(project, m.host, m.id)?.result) ? 'err' : RADAR_STATE[m.status] || m.status;
+  // Its own report, when written after its row last changed (an ask warns).
+  const since = Date.parse(m.updated_at);
+  const r = word !== 'err' && m.id ? lastReport(project, m.host, m.id) : null;
+  const shown = r && PROJECTED.has(r.kind) && r.at > (Number.isFinite(since) ? since : 0) ? r : null;
+  const kindPart = shown ? `/${shown.kind}` : '';
   // A member still being started with no start lock: its start stopped.
-  const warn = WARN.has(word) || (!m.id && !turning);
-  return `${radarRole(m.role)}=${word}${turning ? '>' : ''}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}`;
+  const warn = WARN.has(word) || (!m.id && !turning) || shown?.kind === 'ask';
+  return `${radarRole(m.role)}=${word}${kindPart}${turning ? '>' : ''}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}`;
 }
 export function radarRows(project, tf) {
   return {
@@ -864,7 +913,8 @@ export function radarRows(project, tf) {
 // The radar as text; with `seen` (what the manager last saw), a changed line is marked * and so is the head when
 // the checkpoint changed or a line is gone.
 export function radarText(rows, seen = null) {
-  const mark = (was, list) => list.map(([id, token]) => (seen && was?.[id] !== token ? `*${token}` : token));
+  const mark = (was, list) =>
+    list.map(([id, token]) => (seen && transient(was?.[id]) !== transient(token) ? `*${token}` : token));
   const gone = (was, list) => Object.keys(was || {}).some((id) => !list.some(([k]) => k === id));
   const head =
     seen && (seen.head !== rows.head || gone(seen.asks, rows.asks) || gone(seen.mem, rows.mem)) ? `*${rows.head}` : rows.head;
@@ -918,7 +968,7 @@ export function radarTurn(project, { host, id }) {
   if (!tf) return '';
   const rows = radarRows(project, tf);
   const seen = seenOf(project, tf, host, id);
-  if (seen?.text === radarText(rows)) return '';
+  if (seen && transient(seen.text) === transient(radarText(rows))) return '';
   writeSeen(project, tf, host, id, rows);
   return radarText(rows, seen);
 }

@@ -18,5 +18,10 @@
         ]
       }
     ]
+  },
+  "head-context-stop": {
+    "Stop": [
+      { "type": "command", "command": "node scripts/antigravity-hook.mjs", "timeout": 10 }
+    ]
   }
 }

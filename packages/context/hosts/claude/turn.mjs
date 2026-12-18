@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { locations, recordFile, readLoose, readTail } from '../../core/storage.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
-import { registry, transcriptsOf, entrypointOf, desktopIndex } from './process.mjs';
+import { registry, transcriptsOf, entrypointOf, desktopIndex, ownerOf } from './process.mjs';
 
 // Claude Code for the command-line turn (core/app-turn.mjs): which conversations are run from a
 // terminal, who holds one now, and the `claude -p` command lines and their answer.
@@ -30,6 +30,12 @@ export function isPerson(project, id) {
 // the pids of the turns we started.
 export const heldNow = (id, except = []) =>
   registry().some((r) => r.sessionId === id && pidAlive(r.pid) && !except.includes(r.pid));
+// A turn open in the conversation's report (core/self-report.mjs) that has ended: Claude Code marks its registry
+// row idle when a turn ends. 'ok' when the row went idle after the turn started, else null.
+export function turnClosed(project, id, active) {
+  const row = ownerOf(id);
+  return row && row.status === 'idle' && Number(row.statusUpdatedAt) > active.startedAt ? 'ok' : null;
+}
 // The permission mode of the conversation's last turn, from its records (each user line keeps one).
 export function lastPermission(transcript) {
   const text = transcript ? readTail(transcript, 16 * 1024 * 1024) : null;
