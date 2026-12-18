@@ -226,15 +226,18 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   // a work branch opens once the problem, goal and conditions are agreed.
   assert.match(skill, /- When it is unclear whether to build or review directly or to delegate, delegate\./);
   // Results come back packaged in a fixed return format; a fork stops and returns at an unagreed choice.
-  assert.match(skill, /- End every fork command with this return format, and require it from fresh agents too:/);
-  assert.match(skill, /Could change the decision: <constraints found \/ deviations from what was agreed \/ assumptions made \/ items not verified \/ exceptions> — or "none"/);
+  assert.match(skill, /- End every fork command with this return format, and require it from fresh agents too\. Add the second line only when there is something in it:/);
+  assert.match(skill, /Result: <one line> · Output: <path or where the evidence is>\n  Could change the decision: <constraints found \/ deviations from what was agreed \/ assumptions made \/ items not verified \/ exceptions>\n  ```/);
+  assert.doesNotMatch(skill, /Evidence: <file:line/);
   assert.match(skill, /- Tell every fork to stop and return at any step that needs a decision not made in this thread/);
-  // Executions and changes default to a fork; product code follows development.
-  assert.match(skill, /\| Default Fork \(subagent inheriting this conversation's context\) \| Any execution or change that uses decisions made in this thread, small or multi-step,/);
+  // Fork boundary B2 (measured 12-18): fork what would pull a lot of intermediate output in; compact executions stay direct.
+  assert.match(skill, /\| Default Fork \(subagent inheriting this conversation's context\) \| Executions that use decisions made in this thread and would pull a lot of intermediate output into this conversation: long fix-and-rerun loops/);
+  assert.match(skill, /Executions that finish in a few commands with a compact result, including small edits and running a script, are done here too: every fork call re-reads this conversation's whole context/);
   assert.match(skill, /- Product code follows `development`: Tier 1\/2 go to fresh agents and QA never uses a fork;/);
-  // Tier 0 follows the single-change rule like other changes; one run of an existing tool stays direct.
-  assert.match(skill, /Tier 0 edits follow the same rule as other changes \(a single decided edit here, otherwise a default fork\)/);
-  assert.match(skill, /is execution, not reading, apart from the single run below\)/);
+  // Tier 0 follows the same rule as other executions; other executions follow the table.
+  assert.match(skill, /Tier 0 edits follow the same rule as other executions \(here when compact, otherwise a default fork\)/);
+  assert.match(skill, /Other executions follow the table above\./);
+  assert.doesNotMatch(skill, /apart from the single run below|A single change whose exact content/);
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
   assert.match(skill, /Reading the facts a judgment will use follows the `research` skill\./);
   assert.match(INSTRUCTIONS, /- When: when starting work whose problem, goal, and constraints have been aligned, open one if it is work to be continued\./);
@@ -269,8 +272,8 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.doesNotMatch(core, /\[forked\]|graph-selected/);
   assert.doesNotMatch(skill, /기본 포크와 같지만|확인하고 저장한다|same as (?:a|the) default fork|checks? (?:it )?and saves?/i);
   assert.match(skill, /\| Side Fork \(desktop\) \| Work the user will carry on by continuing a separate conversation \|/);
-  // Checking returned work = reading the evidence it cites; mismatch goes back to that fork; product code keeps development's gates.
-  assert.match(skill, /Check returned work by reading the evidence it cites\. If the evidence is missing or does not match, ask that fork again\. For product code, the `development` runtime-evidence and pre-deploy gates still apply\.\n/);
+  // Checking returned work = reading the evidence it points to; mismatch goes back to that fork; product code keeps development's gates.
+  assert.match(skill, /Check returned work by reading the evidence it points to\. If the evidence is missing or does not match, ask that fork again\. For product code, the `development` runtime-evidence and pre-deploy gates still apply\.\n/);
   for (const old of ['자리', '이름표', '작업 주제', '지금까지 요약', '체크포인트', '\\bseat\\b', 'name ?tag', 'work topic', 'summary so far', 'checkpoint'])
     assert.doesNotMatch(INSTRUCTIONS, new RegExp(old, 'i'));
   assert.match(
