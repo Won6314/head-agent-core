@@ -227,7 +227,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.match(skill, /- When it is unclear whether to build or review directly or to delegate, delegate\./);
   // Results come back packaged in a fixed return format; a fork stops and returns at an unagreed choice.
   assert.match(skill, /- End every fork command with this return format, and require it from fresh agents too:/);
-  assert.match(skill, /Could change the decision: <deviations from what was agreed \/ assumptions made \/ items not verified \/ exceptions> — or "none"/);
+  assert.match(skill, /Could change the decision: <constraints found \/ deviations from what was agreed \/ assumptions made \/ items not verified \/ exceptions> — or "none"/);
   assert.match(skill, /- Tell every fork to stop and return at any step that needs a decision not made in this thread/);
   // Executions and changes default to a fork; product code follows development.
   assert.match(skill, /\| Default Fork \(subagent inheriting this conversation's context\) \| Any execution or change that uses decisions made in this thread, small or multi-step,/);

@@ -64,7 +64,7 @@ So choose by "what knowledge does this work need" and "will this conversation us
 - End every fork command with this return format, and require it from fresh agents too:
   ```
   Result: <one line> · Output: <path>
-  Could change the decision: <deviations from what was agreed / assumptions made / items not verified / exceptions> — or "none"
+  Could change the decision: <constraints found / deviations from what was agreed / assumptions made / items not verified / exceptions> — or "none"
   Evidence: <file:line, commands run, logs>
   ```
   Check returned work by reading the evidence it cites. If the evidence is missing or does not match, ask that fork again. For product code, the `development` runtime-evidence and pre-deploy gates still apply.
