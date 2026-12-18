@@ -3,7 +3,8 @@ import { HOOK_BUDGET } from './recovery.mjs';
 
 export const EXCHANGES = 5;
 const cut = (text, n) => (text.length > n ? `${text.slice(0, n)} …(생략)` : text);
-// The recent exchanges as one hook output. Over the budget the oldest exchanges go first;
+// The recent exchanges as one hook output ({at, user, model, label?}: label names an input that is no
+// person's, '사용자' otherwise). Over the budget the oldest exchanges go first;
 // the record file is named for them. One exchange alone over the budget is shortened.
 export function renderRecent(all, source, { timeZone, budget = HOOK_BUDGET } = {}) {
   if (!all.length) return '';
@@ -14,7 +15,7 @@ export function renderRecent(all, source, { timeZone, budget = HOOK_BUDGET } = {
     list.forEach((x, i) =>
       lines.push(
         '',
-        `## ${i + 1} · 사용자 ${time(x.at)}`,
+        `## ${i + 1} · ${x.label ?? '사용자'} ${time(x.at)}`,
         x.user,
         '',
         `## ${i + 1} · 답`,

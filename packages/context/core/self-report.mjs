@@ -3,6 +3,7 @@ import path from 'node:path';
 import { locations, recordFile, atomicJSON, noSymlink } from './storage.mjs';
 import { pidAlive } from './liveness.mjs';
 import { processStart, processBirth } from './platform.mjs';
+import { maintenanceInput } from './instruction.mjs';
 import { turnClosed as claudeClosed } from '../hosts/claude/turn.mjs';
 import { turnClosed as codexClosed } from '../hosts/codex/turn.mjs';
 import { turnClosed as agyClosed } from '../hosts/antigravity/turn.mjs';
@@ -25,9 +26,6 @@ const LINE_MAX = 60;
 // The last turn counts as one no hook saw when the conversation went idle this long after the file changed.
 const STALE_MS = 5000;
 const KEEP_MS = 30 * 86_400_000;
-// Mobile chat's automatic inputs that only restore (its compact-input.js owns these two marks).
-const AUTO_INPUT = '(자동 입력 · ';
-const RESTORE_ONLY = '복원만 해라';
 const CLOSED = { claude: claudeClosed, codex: codexClosed, antigravity: agyClosed };
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -97,12 +95,8 @@ export function parseStatusFooter(text) {
   }
 }
 
-// An input that only restores the conversation after mobile chat compacted or cleared it: a maintenance turn.
-export const maintenanceInput = (text) => {
-  if (typeof text !== 'string') return false;
-  const t = text.trim();
-  return t.startsWith(AUTO_INPUT) && t.includes(RESTORE_ONLY);
-};
+// An input that only restores the conversation after mobile chat compacted or cleared it (core/instruction.mjs).
+export { maintenanceInput };
 
 // The start hook: the turn running now. owner: the app process that runs the conversation ({pid, start});
 // without its pid nothing is written (a turn left open with no owner to check would never end).

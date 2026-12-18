@@ -14,7 +14,8 @@ import { compactInstruction } from '../hosts/claude/compact.mjs';
 import { SUBAGENT_NOTICE } from '../core/mcp.mjs';
 import { checkpointOf, steps, recentPart } from '../hosts/antigravity/transcript.mjs';
 import { callerOf } from '../hosts/antigravity/register.mjs';
-import { queue, readPresence, writePresence, antigravityLive } from '../hosts/antigravity/threads.mjs';
+import { queue, readPresence, writePresence, antigravityLive, markWoken } from '../hosts/antigravity/threads.mjs';
+import { instructionLine } from '../core/instruction.mjs';
 import { take as takeCodex } from '../hosts/codex/threads.mjs';
 import { register as registerClaudeSend } from '../hooks/conversations.mjs';
 import { locations } from '../core/storage.mjs';
@@ -39,7 +40,8 @@ const brain = (id, messages) => {
   messages.forEach((m, n) => fs.writeFileSync(path.join(folder, `${n}.json`), JSON.stringify(m)));
   return dir;
 };
-test('Antigravity send: owner ACP HTTP only, signal has no payload; failure/non-ACP/dead owners stay queued', async () => {
+// An ACP client (mobile chat's engine) wakes the conversations it holds; core never signals them (0.10.11).
+test('Antigravity send to an ACP conversation: never a signal; started only while the client that marked woken_by lives', async () => {
   const dir = fresh();
   const presence = path.join(locations(dir).state, 'presence');
   const logs = path.join(os.homedir(), '.gemini/antigravity-cli/log');
@@ -47,58 +49,52 @@ test('Antigravity send: owner ACP HTTP only, signal has no payload; failure/non-
   fs.mkdirSync(logs, { recursive: true });
   const requests = [];
   const owner = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'acp']);
-  await once(owner, 'spawn');
-  let status = 200;
+  const client = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+  await Promise.all([once(owner, 'spawn'), once(client, 'spawn')]);
   const server = http.createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    requests.push({ url: req.url, body: JSON.parse(body) });
-    res.writeHead(status).end('{}');
+    for await (const chunk of req) {}
+    requests.push(req.url);
+    res.writeHead(200).end('{}');
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const log = path.join(logs, `acp-server-20261120_120000-${owner.pid}.log`);
-  const put = (identity) => fs.writeFileSync(path.join(presence, 'antigravity-target.json'), JSON.stringify(identity));
-  const send = () => antigravityPeer.send('antigravity:target', 'SECRET_PAYLOAD', { project: dir, from: 'claude:sender' });
+  const file = path.join(presence, 'antigravity-target.json');
+  const identity = { pid: owner.pid, start: processBirth(owner.pid) };
+  const put = (value) => fs.writeFileSync(file, JSON.stringify(value));
+  const send = () => antigravityPeer.send('antigravity:target', 'MESSAGE', { project: dir, from: 'claude:sender' });
   const inbox = path.join(locations(dir).state, 'inbox/antigravity-target');
   try {
-    put({ pid: owner.pid, start: processBirth(owner.pid) });
-    // An unrelated ACP log must never substitute for this owner's missing log.
-    fs.writeFileSync(path.join(logs, 'acp-server-20261120_120000-99999999.log'), `Language server listening on random port at ${server.address().port} for HTTP\n`);
+    // What the 0.10.10 ACP signal and the terminal signal read: neither makes an ACP owner signalled.
+    fs.writeFileSync(path.join(logs, `acp-server-20261218_120000-${owner.pid}.log`), `Language server listening on random port at ${server.address().port} for HTTP\n`);
+    writeKey(identity, { address: `localhost:${server.address().port}`, token: TEST_TOKEN });
+    put(identity);
     assert.equal(await send(), 'queued');
-    assert.equal(requests.length, 0);
-    fs.writeFileSync(log, `Language server listening on random port at 1 for HTTPS (gRPC)\n`);
-    assert.equal(await send(), 'queued');
-    assert.equal(requests.length, 0);
-    fs.appendFileSync(log, `Language server listening on random port at ${server.address().port} for HTTP\n`);
+    // No presence: nothing is written, not even a half one.
+    assert.equal(markWoken(dir, 'absent', { pid: client.pid }), false);
+    assert.equal(fs.existsSync(path.join(presence, 'antigravity-absent.json')), false);
+    assert.equal(markWoken(dir, 'target', { pid: client.pid }), true);
+    const marked = readPresence(dir, 'target');
+    assert.deepEqual(marked.woken_by, { pid: client.pid, start: processBirth(client.pid) });
+    assert.equal(marked.pid, owner.pid);
     assert.equal(await send(), 'started');
-    assert.deepEqual(requests[0], {
-      url: '/exa.language_server_pb.LanguageServerService/SendAgentMessage',
-      body: { recipient: 'target', content: '다른 대화에서 메시지가 도착했습니다.', senderId: 'head-context' },
-    });
-    assert.equal(fs.readdirSync(inbox).filter((f) => f.endsWith('.json')).length, 3);
-    status = 401;
+    // The hook's presence write keeps the mark.
+    writePresence(dir, { conversation_id: 'target', said: 'hello' });
+    assert.deepEqual(readPresence(dir, 'target').woken_by, marked.woken_by);
+    put({ ...identity, woken_by: { pid: client.pid, start: 'reused' } });
     assert.equal(await send(), 'queued');
-    put({ pid: owner.pid, start: 'reused' });
+    put({ ...identity, woken_by: { pid: client.pid } });
+    assert.equal(await send(), 'started');
+    client.kill();
+    await once(client, 'exit');
+    put({ ...identity, woken_by: marked.woken_by });
     assert.equal(await send(), 'queued');
-    put({});
-    assert.equal(await send(), 'queued');
-    assert.equal(requests.length, 2);
-    assert.equal(fs.readdirSync(inbox).filter((f) => f.endsWith('.json')).length, 6);
-    // Even an old ACP log for this live non-ACP pid must not signal it.
-    const oldLog = path.join(logs, `acp-server-20261120_120000-${process.pid}.log`);
-    fs.copyFileSync(log, oldLog);
-    put({ pid: process.pid });
-    assert.equal(await send(), 'queued');
-    assert.equal(requests.length, 2);
-    fs.unlinkSync(oldLog);
-    put({ pid: owner.pid });
-    await new Promise((resolve) => server.close(resolve));
-    assert.equal(await send(), 'queued');
+    assert.equal(requests.length, 0);
+    assert.equal(fs.readdirSync(inbox).filter((f) => f.endsWith('.json')).length, 5);
   } finally {
-    server.close();
     owner.kill();
-    fs.rmSync(log, { force: true });
+    client.kill();
+    await new Promise((resolve) => server.close(resolve));
+    clearKeys();
   }
 });
 const hook = (dir, data, input = {}, env = {}, error = false) => {
@@ -776,35 +772,6 @@ test('Terminal wake', async () => {
     clearKeys();
   }
 });
-test('ACP path unchanged', async () => {
-  const dir = fresh(), presence = path.join(locations(dir).state, 'presence');
-  fs.mkdirSync(presence, { recursive: true });
-  const owner = holder(lockFile('acp-target'), ['acp']);
-  await once(owner.stdout, 'data');
-  const requests = [];
-  const server = http.createServer(async (req, res) => {
-    for await (const chunk of req) {}
-    requests.push(req.headers);
-    res.writeHead(200).end('{}');
-  });
-  server.listen(0, '127.0.0.1'); await once(server, 'listening');
-  const identity = { pid: owner.pid, start: processBirth(owner.pid) };
-  const logs = path.join(os.homedir(), '.gemini/antigravity-cli/log');
-  fs.mkdirSync(logs, { recursive: true });
-  const log = path.join(logs, `acp-server-20261123_120000-${owner.pid}.log`);
-  try {
-    fs.writeFileSync(path.join(presence, 'antigravity-target.json'), JSON.stringify(identity));
-    writeKey(identity, { address: `localhost:${server.address().port}`, token: TEST_TOKEN });
-    fs.writeFileSync(log, `Language server listening on random port at ${server.address().port} for HTTP\n`);
-    assert.equal(await antigravityPeer.send('antigravity:target', 'MESSAGE', { project: dir, from: 'claude:sender' }), 'started');
-    assert.equal(requests.length, 1);
-    assert.ok(!('x-codeium-csrf-token' in requests[0]));
-  } finally {
-    owner.kill();
-    await new Promise((resolve) => server.close(resolve));
-    fs.rmSync(log, { force: true }); clearKeys();
-  }
-});
 // The language server takes any port the OS gives; fetch() would refuse the WHATWG bad ports.
 test('wake reaches a language server on a fetch-blocked port', async (t) => {
   const requests = [];
@@ -824,30 +791,22 @@ test('wake reaches a language server on a fetch-blocked port', async (t) => {
   await assert.rejects(fetch(`http://127.0.0.1:${port}/`), 'fetch still refuses this port');
   const dir = fresh(), presence = path.join(locations(dir).state, 'presence');
   fs.mkdirSync(presence, { recursive: true });
-  const logs = path.join(os.homedir(), '.gemini/antigravity-cli/log');
-  fs.mkdirSync(logs, { recursive: true });
-  const acp = holder(lockFile('acp-target'), ['acp']);
-  await once(acp.stdout, 'data');
   const terminal = holder(lockFile('target'), []);
   await once(terminal.stdout, 'data');
-  const log = path.join(logs, `acp-server-20261214_120000-${acp.pid}.log`);
   const put = (child) => fs.writeFileSync(path.join(presence, 'antigravity-target.json'),
     JSON.stringify({ pid: child.pid, start: processBirth(child.pid) }));
   const send = () => antigravityPeer.send('antigravity:target', 'MESSAGE', { project: dir, from: 'claude:sender' });
   try {
     clearKeys();
-    fs.writeFileSync(log, `Language server listening on random port at ${port} for HTTP\n`);
-    put(acp);
-    assert.equal(await send(), 'started');
     put(terminal);
     writeKey({ pid: terminal.pid, start: processBirth(terminal.pid) }, { address: `localhost:${port}`, token: TEST_TOKEN });
     assert.equal(await send(), 'started');
-    assert.equal(requests.length, 2);
-    assert.equal(requests[1]['x-codeium-csrf-token'], TEST_TOKEN);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]['x-codeium-csrf-token'], TEST_TOKEN);
   } finally {
-    acp.kill(); terminal.kill();
+    terminal.kill();
     await new Promise((resolve) => server.close(resolve));
-    fs.rmSync(log, { force: true }); clearKeys();
+    clearKeys();
   }
 });
 test('Old Node', () => {
@@ -865,4 +824,77 @@ test('Old Node', () => {
   cleanResult(approved);
   assert.equal(JSON.parse(approved.stdout).decision, 'auto_approve');
   clearKeys();
+});
+// The compacting invocation leaves the inbox as it is; the next one takes it, even a terminal wake's turn that keeps
+// /compact as the last input (0.10.11).
+test('Antigravity inbox: the compacting invocation takes nothing; the invocation after the CHECKPOINT takes it', () => {
+  const dir = fresh(),
+    data = fresh(),
+    file = path.join(dir, 'transcript.jsonl');
+  const row = (type, content, source = 'SYSTEM') => ({ type, content, source, status: 'DONE', created_at: '2026-12-18T10:00:00Z' });
+  const rows = [
+    row('USER_INPUT', '<USER_REQUEST>\nhello\n</USER_REQUEST>', 'USER_EXPLICIT'),
+    row('PLANNER_RESPONSE', 'hi', 'MODEL'),
+    row('USER_INPUT', '<USER_REQUEST>\n/compact\n</USER_REQUEST>', 'USER_EXPLICIT'),
+  ];
+  const write = () => fs.writeFileSync(file, rows.map((r, i) => JSON.stringify({ step_index: i, ...r })).join('\n') + '\n');
+  write();
+  hook(dir, data, { hookEventName: 'SessionStart', transcriptPath: file });
+  queue(dir, 'c1', { from: 'claude:other', text: 'WAITS_FOR_COMPACTION' });
+  const inbox = path.join(locations(dir).state, 'inbox/antigravity-c1');
+  const waiting = () => fs.readdirSync(inbox).filter((f) => f.endsWith('.json') || f.startsWith('.taking-'));
+  assert.doesNotMatch(hook(dir, data, { transcriptPath: file, lastUserInput: '/compact' }).join('\n'), /WAITS_FOR_COMPACTION/);
+  assert.equal(waiting().length, 1);
+  assert.ok(waiting()[0].endsWith('.json'));
+  // No transcript to read: /compact still counts as compacting (the message waits, it is not lost).
+  assert.doesNotMatch(hook(dir, data, { lastUserInput: '/compact' }).join('\n'), /WAITS_FOR_COMPACTION/);
+  assert.equal(waiting().length, 1);
+  rows.push(row('CHECKPOINT', '# Resuming from a compaction'));
+  write();
+  assert.match(hook(dir, data, { transcriptPath: file, lastUserInput: '/compact', invocationNum: 0 }).join('\n'), /WAITS_FOR_COMPACTION/);
+  assert.deepEqual(waiting(), []);
+});
+// The conversations a /clear left hand their inboxes to the one that replaced them, along the chain (0.10.11).
+test('Antigravity inbox: a conversation takes the inboxes of the conversations it replaced, in arrival order, once', () => {
+  const dir = fresh(),
+    data = fresh();
+  const startFile = (id, previous) => {
+    const folder = path.join(locations(dir).state, 'start');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, `antigravity-${id}.json`), JSON.stringify({ previous }));
+  };
+  hook(dir, data, { conversationId: 'c1', hookEventName: 'SessionStart' });
+  startFile('c2', 'c1');
+  hook(dir, data, { conversationId: 'c2', hookEventName: 'SessionStart' });
+  startFile('c3', 'c2');
+  hook(dir, data, { conversationId: 'c3', hookEventName: 'SessionStart' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c3.json'))).replaces, 'c2');
+  // A later invocation keeps the record's replaces.
+  hook(dir, data, { conversationId: 'c3', invocationNum: 1 });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c3.json'))).replaces, 'c2');
+  const put = (id, text, at) => {
+    const folder = path.join(locations(dir).state, `inbox/antigravity-${id}`);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, `${at.replace(/[:.]/g, '-')}-000000-${text}.json`), JSON.stringify({ from: 'claude:other', text, at }));
+  };
+  put('c1', 'FIRST', '2026-12-18T10:00:00.000Z');
+  put('c3', 'SECOND', '2026-12-18T10:00:01.000Z');
+  put('c2', 'THIRD', '2026-12-18T10:00:02.000Z');
+  const got = hook(dir, data, { conversationId: 'c3' }).join('\n');
+  assert.match(got, /FIRST[\s\S]*SECOND[\s\S]*THIRD/);
+  for (const id of ['c1', 'c2', 'c3'])
+    assert.deepEqual(fs.readdirSync(path.join(locations(dir).state, `inbox/antigravity-${id}`)), [], id);
+  assert.doesNotMatch(hook(dir, data, { conversationId: 'c3' }).join('\n'), /FIRST|SECOND|THIRD/);
+});
+// What an ACP client or mobile chat puts in by itself is no person's instruction (0.10.11).
+test("Antigravity said: the wake line, an agent-task result and a restore-only input keep the person's last line", () => {
+  const dir = fresh();
+  const RESTORE = '(자동 입력 · 컴팩트 직후) 복원만 해라. 작업 맥락과 최근 대화를 읽고 멈춘다.';
+  for (const text of ['다른 대화에서 메시지가 도착했습니다.', '[quick task 결과]\n완료', '[포크 결과]\n끝', '  [작업 알림]\n알림', RESTORE])
+    assert.equal(instructionLine(text), null, text);
+  assert.equal(instructionLine('[quick task 결과] 이것을 봐줘'), '[quick task 결과] 이것을 봐줘');
+  writePresence(dir, { conversation_id: 'c1', said: '이 문서를 고쳐줘' });
+  for (const said of ['다른 대화에서 메시지가 도착했습니다.', '[quick task 결과]\n완료', RESTORE, '/compact'])
+    assert.equal(writePresence(dir, { conversation_id: 'c1', said }).said, '이 문서를 고쳐줘', said);
+  assert.equal(readPresence(dir, 'c1').said, '이 문서를 고쳐줘');
 });

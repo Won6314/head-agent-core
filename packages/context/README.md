@@ -167,8 +167,8 @@ agy plugin install https://github.com/Won6314/head-agent-core/tree/main/packages
 - PreInvocation은 작업 세션에 연결된 대화의 `/compact`에 공용 `compactInstruction()`을 넣고(연결 판단이 실패하면 넣지 않는다), 기록의 새 CHECKPOINT가 있으면 코어·작업 세션·작업 맥락·복원 블록·최근 주고받기 5번 원문을 한 번 되살린다. 연결되지 않은 대화는 agy의 요약이 그대로 남고, 새 CHECKPOINT 뒤에는 코어와 연결 안 됨 한 줄만 넣는다(0.9.24). 새 프로세스 `session/load`는 새 CHECKPOINT가 없으면 아무것도 다시 넣지 않는다.
 - 매 도구 호출의 `_meta`의 `antigravity.google/conversation_id`가 대화 ID(ACP sessionId)다. `root_conversation_id`가 다르면 부른 대화의 프로젝트를 쓰고 기록 쓰기는 거절한다.
 - `invoke_subagent`로 뜬 서브에이전트는 대화 안 작업으로 다룬다. 훅 입력 `artifactDirectoryPath`의 `.system_generated/messages/`에 다른 대화가 보낸 `Message from Parent Agent` 메시지가 있으면 서브에이전트다. 서브에이전트에는 시작과 새 CHECKPOINT 뒤에 Claude·Codex 하위 에이전트와 같은 읽기만 안내 하나만 넣는다. 코어 지침, 서버 안내문, 작업 맥락, 최근 원문, `/compact` 지시는 넣지 않고, 작업 세션에 붙이거나 시작 파일을 건드리지 않으며, presence를 쓰지 않는다. 편지함은 사람 대화와 같게 넣는다. 이 판정은 공개되지 않은 agy 내부 파일에 기대므로, 찾지 못하면 사람 대화로 다룬다.
-- 주소는 **`antigravity:<ACP sessionId>`**, 앱 표시는 **`antigravity`**다. Antigravity 보내기의 delivery는 `started`(살아 있는 ACP 대화나 깨우기 등록을 마친 터미널 대화를 바로 깨움), `queued`(다음 입력 때 받음)다. `started`는 깨우기 신호가 수락됐다는 뜻이지 메시지 처리가 끝났다는 확인은 아니다. 일하는 중이면 다음 단계에서 받는다. 등록 안 된 터미널 대화·화면에서 떠난 대화·데스크톱 앱·살아 있지 않은 대화·깨우기 실패는 `queued`다.
-- 먼저 inbox에 넣고, 그 대화를 쥔 살아 있는 agy 프로세스에만(ACP는 로그의 LS 포트로, 터미널은 깨우기 열쇠 기록으로) 깨우기 신호를 보낸다. 다른 프로세스로 대신 보내지 않고, 신호가 실패해도 inbox 저장은 성공으로 남는다(`queued`). 이 신호는 공개되지 않은 agy 내부 통로에 기댄다.
+- 주소는 **`antigravity:<ACP sessionId>`**, 앱 표시는 **`antigravity`**다. Antigravity 보내기의 delivery는 `started`(그 대화를 쥔 ACP client가 깨우기를 맡았거나, 깨우기 등록을 마친 터미널 대화를 바로 깨움), `queued`(다음 입력 때 받음)다. `started`는 깨우기가 맡겨졌거나 신호가 수락됐다는 뜻이지 메시지 처리가 끝났다는 확인은 아니다. 일하는 중이면 다음 단계에서 받는다. 깨우는 client가 없는 ACP 대화·등록 안 된 터미널 대화·화면에서 떠난 대화·데스크톱 앱·살아 있지 않은 대화·깨우기 실패는 `queued`다.
+- 먼저 inbox에 넣는다. 터미널 대화는 그 대화를 쥔 살아 있는 agy 프로세스에만 깨우기 열쇠 기록으로 깨우기 신호를 보낸다. 다른 프로세스로 대신 보내지 않고, 신호가 실패해도 inbox 저장은 성공으로 남는다(`queued`). 이 신호는 공개되지 않은 agy 내부 통로에 기댄다. ACP client(`agy acp`)가 쥔 대화에는 core가 신호를 보내지 않고 그 client가 깨운다(0.10.11, 아래 규격의 `woken_by`).
 - **터미널 깨우기 등록(0.9.18)**: 터미널에서 띄운 `agy`는 프로세스마다 무작위 CSRF 토큰을 요구하고, 그 값은 모델이 돌리는 셸 명령에만 주어진다. 그래서 사람 대화의 PreInvocation 훅은 그 agy 프로세스에 한 번, 답하기 전에 `node "<플러그인>/scripts/antigravity-wake-register.mjs"`를 돌리라고 넣는다(ACP·print 모드·`--remote-agent`·서브에이전트·`/compact` 턴 제외). 이 명령은 `~/.gemini/antigravity-cli/plugin_data/head-context/wake/<pid>-<시작 시각 해시>.json`(0600)에 LS 주소와 토큰을 남기고 한 줄만 낸다. 같은 판의 PreToolUse 훅(`run_command`만)은 이 명령과 글자까지 같은 호출에만 `auto_approve`, 그 밖에는 `allow`(기본 정책에 맡김)를 돌려준다. 세 훅 명령은 `node scripts/…` 상대 경로다(0.9.21). agy 1.5.24는 훅을 플러그인 폴더에서 실행하고(Linux·Windows 확인), Windows에서는 셸 없이 실행하며 명령 글의 `${PLUGIN_ROOT}`를 풀지 않는다(실측). 1.5.13(Linux)은 훅을 `sh -c`로 띄웠고, 1.5.24 이전 판에서 상대 경로 훅은 확인하지 않았다. 이 훅이 실패하면(node·진입을 못 찾음·시간 초과) agy는 그 셸 명령을 거절한다(1.5.15·1.5.24 Linux 측정). 사용자 확인·차단 규칙, `--sandbox`, 관리자 정책이 있으면 허락 창이 뜰 수 있고, 거절하면 그 턴이 멈춘다. 같은 프로세스에는 다시 요청하지 않는다. 등록이 든 첫 턴은 몇 초 늦어질 수 있다. 보내기는 그 대화를 쥔 프로세스가 agy 내부 잠금 파일 `~/.gemini/antigravity-cli/presence/<ID>.lock`을 열어 둔 때(= 지금 화면의 대화)만 신호를 보낸다(Linux `/proc/<pid>/fd`, Mac `lsof`, Windows 내장 Restart Manager 조회). Windows agy는 등록 명령을 샌드박스에서 돌려 agy의 이름·시작 시각을 읽지 못하므로, 등록 명령은 부모 사슬(최대 8단계, 고리마다 시작 시각을 읽을 수 있으면 함께)을 따라가 PreInvocation 훅이 남긴 요청 표식이 있는 가장 가까운 조상을 agy로 본다. 시작 시각을 읽은 고리는 표식의 시작 시각이 같을 때만 센다. Linux(1.5.15)와 Windows(1.5.24, PowerShell 5.1)에서 확인했고 Mac은 확인하지 않았다. agy를 기본이 아닌 앱 데이터 폴더로 띄우면 터미널 깨우기는 `queued`가 된다. 이 길도 공개되지 않은 agy 내부 통로에 기댄다.
 
 ### 클라이언트가 쓰는 대화별 시작 작업 세션 파일
@@ -193,9 +193,9 @@ agy plugin install https://github.com/Won6314/head-agent-core/tree/main/packages
 
 ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<project>/.head/state/presence/antigravity-<ACP sessionId>.json`을 지운다(이미 없으면 성공으로 취급한다). 한 agy 프로세스에 여러 대화가 있으므로 프로세스 생존만으로 개별 대화의 close를 알 수 없다. 다른 대화의 presence나 작업 세션·연결 기록은 지우지 않는다. 같은 대화를 `session/load`로 다시 열고 턴을 보내면 PreInvocation 훅이 현재 agy 프로세스의 presence를 다시 쓴다.
 
-### 모바일챗이 읽는 presence·inbox 규격
+### ACP client가 읽고 쓰는 presence·inbox 규격
 
-프로젝트 쪽에 두어 다른 앱도 별도 agy 환경변수 없이 읽고 쓴다. 경로는 실제 프로젝트 경계 아래다.
+프로젝트 쪽에 두어 다른 앱도 별도 agy 환경변수 없이 읽고 쓴다. 경로는 실제 프로젝트 경계(`.head`가 있는 폴더) 아래다. 모바일챗 엔진처럼 `agy acp`로 대화를 쥔 client는 이 규격에 맞춘다.
 
 `<project>/.head/state/presence/antigravity-<ACP sessionId>.json`:
 
@@ -212,9 +212,11 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
 }
 ```
 
-사람이 연 대화는 SessionStart 및 매 PreInvocation에 원자적으로 갱신한다. 서브에이전트의 presence는 쓰지 않고, 이미 있으면 플러그인이 지운다. `pid`는 셸 부모를 넘어 찾은 실제 agy 프로세스 번호다. `start`는 Linux `/proc/<pid>/stat`의 starttime, 다른 Unix는 `ps lstart`, Windows는 프로세스 StartTime의 UTC ticks이며, 구하지 못하면 생략하고 pid만 쓴다. agy 부모를 찾지 못하면 pid도 쓰지 않는다. 살아 있음은 pid가 살아 있고, start가 있으면 현재 시작 식별값과 같은 것이다. pid 없는 옛 presence는 살아 있지 않으며 파일은 그대로 둔다. 7일 기준은 없다. `at`는 마지막 활동·정렬에만 쓴다. `transcript_path`, `said`는 해당 값이 있을 때만 있으며 `/compact`는 `said`를 덮지 않는다. `title`이 있으면 목록에 쓴다.
+사람이 연 대화는 SessionStart 및 매 PreInvocation에 원자적으로 갱신한다. 서브에이전트의 presence는 쓰지 않고, 이미 있으면 플러그인이 지운다. `pid`는 셸 부모를 넘어 찾은 실제 agy 프로세스 번호다. `start`는 Linux `/proc/<pid>/stat`의 starttime, 다른 Unix는 `ps lstart`, Windows는 프로세스 StartTime의 UTC ticks이며, 구하지 못하면 생략하고 pid만 쓴다. agy 부모를 찾지 못하면 pid도 쓰지 않는다. 살아 있음은 pid가 살아 있고, start가 있으면 현재 시작 식별값과 같은 것이다. pid 없는 옛 presence는 살아 있지 않으며 파일은 그대로 둔다. 7일 기준은 없다. `at`는 마지막 활동·정렬에만 쓴다. `transcript_path`, `said`는 해당 값이 있을 때만 있으며, 사람 말이 아닌 입력(슬래시 명령, 아래 알림 고정 문구·agent-task 머리 줄, 모바일챗의 복원 전용 자동 입력 등 `core/instruction.mjs` `instructionLine`이 거르는 것)은 앞 `said`를 덮지 않는다(0.10.11). `title`이 있으면 목록에 쓴다.
 
-`<project>/.head/state/inbox/antigravity-<ACP sessionId>/<ISO시각의 콜론·점을 하이픈으로 바꾼 값>-<UUID>.json`:
+- `woken_by`(선택, 0.10.11): `{"pid": <정수>, "start": "<시작 식별값>"}`. 이 대화를 쥔 ACP client가 쉬는 동안 깨우기를 맡는다는 표시다. client는 이 칸을 직접 쓰지 않고 이 플러그인의 `hosts/antigravity/threads.mjs` `markWoken(project, id)`를 부른다(부른 프로세스 자신이 기록된다. presence가 없으면 쓰지 않고 `false`를 돌려준다). 그 대화의 inbox를 지켜보며 깨울 준비가 된 때만 부르고, 대화를 놓을 때는 지금처럼 presence를 지운다. 훅의 presence 쓰기는 이 칸을 지킨다. 보내기는 owner가 `agy acp`이고 이 pid가 살아 있으며 시작 식별값이 같을 때만 `started`로 답한다. 아니면 `queued`다. core는 ACP 대화에 신호를 보내지 않는다.
+
+`<project>/.head/state/inbox/antigravity-<ACP sessionId>/<ISO시각의 콜론·점을 하이픈으로 바꾼 값>-<같은 밀리초 안 6자리 순번>-<UUID>.json`:
 
 ```json
 {
@@ -225,7 +227,14 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
 }
 ```
 
-`from`은 `claude:`, `codex:`, `antigravity:` 주소다. 매 PreInvocation에서 오래된 것부터 시스템 메시지로 넣고 지운다(턴 도중 들어온 깨우기도 다음 invocation에서 처리). 원문은 이 inbox 경로로만 전달한다. `.taking-<pid>-<UUID>/`로 rename하여 가져갈 권리를 잡고 출력 뒤 지운다. 가져간 프로세스가 죽거나 10분 지난 것은 복구한다(출력 직후 ack 전에 죽으면 한 번 더 갈 수 있음). 깨진 JSON은 `.broken/`에 남겨 두고 대화에 알린다.
+- 이름순이 도착순이다. 이름은 `core/inbox.mjs` `inboxName`이 정한다(같은 밀리초에 이미 있는 파일보다 큰 순번).
+- 쓰기: 임시 파일에 쓴 뒤 최종 이름으로 rename한다. **임시 파일 이름은 `.json`으로 끝나면 안 된다**(가져가기가 `.json`으로 끝나는 것을 모두 가져간다). 가장 쉬운 길은 이 플러그인의 `hosts/antigravity/threads.mjs` `queue(project, id, {from, from_name, text})`를 불러 쓰는 것이다(`<최종>.<uuid>.tmp` → rename, `at` 자동).
+- `from`: 보낸 대화의 주소(`claude:`·`codex:`·`antigravity:`). 대화가 아닌 쓰는 쪽도 이 규격을 지키면 쓸 수 있다. 지금 허용된 것은 `from: "agent-task"`(`from_name: "agent-task"`) 하나다: 그 대화를 쥔 client가 agent-task 결과를 넣는다. `text` 첫 줄은 작업 결과이며 답장할 대화가 아님을 드러내야 한다(예: `[quick task 결과]`).
+- 읽기·옮기기·지우기는 이 플러그인의 PreInvocation 훅만 한다. 쓰는 쪽은 자기가 쓴 파일도 옮기거나 지우지 않는다. 기다리는 메시지 = 폴더 바로 아래 `*.json`(점으로 시작하는 폴더 제외).
+- 가져가기: 매 PreInvocation(압축 호출 제외)에서 오래된 것부터 시스템 메시지(`<cross-session-message from=… from-name=…>`)로 넣는다(턴 도중 들어온 깨우기도 다음 invocation에서 처리). 원문은 이 inbox 경로로만 전달한다. `.taking-<pid>-<UUID>/`로 rename하여 가져갈 권리를 잡고 출력 뒤 지운다. 가져간 프로세스가 죽거나 10분 지난 것은 다음 가져가기가 제자리로 되돌린다(출력 직후 지우기 전에 죽으면 한 번 더 갈 수 있다). 깨진 JSON은 `.broken/`에 두고 대화에 알린다.
+- 압축 호출(`/compact` 입력의 압축 단계: 입력이 `/compact`이고 대화 기록의 마지막 사용자 입력 뒤에 CHECKPOINT가 아직 없음, 0.10.11)에서는 가져가지 않는다. 메시지는 압축 뒤 다음 호출에 들어간다.
+- `/clear`로 대신한 대화(시작 파일 `previous` 또는 같은 agy 프로세스의 `/clear` 줄, 0.10.11): 새 대화의 SessionStart가 플러그인 등록 파일(`PLUGIN_DATA/conversations/<ID>.json`)에 `replaces`로 남기고, 새 대화가 가져갈 때 대신한 대화들의 폴더도 사슬을 따라 함께 가져가 도착 시각 순으로 넣는다. client는 옛 폴더를 옮기지 않는다. 시작 파일 없이 `session/new`로 연 대화는 앞 대화를 알 길이 없어 잇지 않는다.
+- 사람 말이 아닌 입력(0.10.11): client가 쉬는 대화를 깨우려고 여는 알림 턴의 입력은 고정 문구 `다른 대화에서 메시지가 도착했습니다.` 한 줄이고(메시지 본문은 훅이 넣는다), agent-task 결과를 입력으로 넣을 때 첫 줄은 `[quick task 결과]`·`[포크 결과]`·`[작업 알림]` 가운데 하나다. 이 플러그인은 그런 입력을 사람 지시로 세지 않는다(presence `said`를 덮지 않고, 최근 대화 복원에는 `다른 대화 메시지 알림`·`agent-task 결과` 머리로 넣는다). 자기 상태 보고에서 알림 턴은 일반 턴이다(그 턴에서 한 일이 마지막 보고가 된다). 문구는 `core/protocol.mjs` `PEER_WAKE_TEXT`·`AGENT_TASK_HEADS`와 이 절이 정본이며, client는 글자 그대로 맞추고 바꿀 때는 두 쪽을 함께 바꾼다.
 
 ## Codex 포장
 

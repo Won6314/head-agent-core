@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { EXCHANGES, renderRecent } from '../../core/recent.mjs';
+import { clientInput } from '../../core/instruction.mjs';
 
 // Host record adaptation only: keep explicit user requests and visible model text,
 // never the host's metadata, injected system messages, thinking or tool results.
@@ -51,6 +52,9 @@ export function agySaves(rows) {
   }
   return result;
 }
+// An input an ACP client put in by itself (core/instruction.mjs clientInput) is no person's: it stays as an
+// exchange of its own, under its own heading, so the answer of that turn neither drops nor joins the person's.
+const CLIENT_LABEL = { peer: '다른 대화 메시지 알림', 'agent-task': 'agent-task 결과' };
 function exchanges(rows) {
   const spans = [[]];
   for (const row of rows) {
@@ -61,7 +65,9 @@ function exchanges(rows) {
     const span = spans.at(-1);
     if (row.type === 'USER_INPUT' && row.source === 'USER_EXPLICIT') {
       const text = /^<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>/.exec(row.content || '')?.[1]?.trim();
-      if (text && !/^\/[A-Za-z][\w:-]*(\s|$)/.test(text)) span.push({ at: row.created_at, user: text, model: [] });
+      const label = CLIENT_LABEL[clientInput(text)];
+      if (text && !/^\/[A-Za-z][\w:-]*(\s|$)/.test(text))
+        span.push({ at: row.created_at, user: text, model: [], ...(label ? { label } : {}) });
     } else if (row.type === 'PLANNER_RESPONSE' && span.length && typeof row.content === 'string' && row.content.trim())
       span.at(-1).model.push(row.content.trim());
   }

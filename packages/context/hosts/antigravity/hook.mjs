@@ -8,7 +8,7 @@ import { UNCONNECTED, HOOK_BUDGET } from '../../core/recovery.mjs';
 import { locations, takeNotices } from '../../core/storage.mjs';
 import { runtimeProblem, processOf } from '../../core/platform.mjs';
 import { compactInstruction } from '../claude/compact.mjs';
-import { register, registered } from './register.mjs';
+import { register, registered, replacedChain } from './register.mjs';
 import { writePresence, dropPresence, readPresence, take } from './threads.mjs';
 import { parentOf } from './subagent.mjs';
 import { asMessage } from '../../core/inbox.mjs';
@@ -47,6 +47,13 @@ const told = (fn) => {
 // else is an error. /compact and mobile chat's restore-only inputs are maintenance turns that keep the last report.
 const STOP_OUTCOME = { NO_TOOL_CALL: 'ok', USER_CANCELED: 'interrupted' };
 const maintenance = (said) => (typeof said === 'string' && said.trim() === '/compact') || maintenanceInput(said);
+// The invocation that compacts: the input is /compact and no compaction (CHECKPOINT) followed the last user input
+// yet. A turn a terminal wake opens after a compaction leaves the last input as it was, with the CHECKPOINT after it.
+// When the transcript cannot be read, an input of /compact counts as compacting (the inbox waits a call).
+const compacting = (said, rows) =>
+  typeof said === 'string' &&
+  said.trim() === '/compact' &&
+  !rows.slice(rows.findLastIndex((r) => r?.type === 'USER_INPUT') + 1).some((r) => r?.type === 'CHECKPOINT');
 // This turn's answer: the last non-empty planner response after the last user input (the whole transcript when
 // it has none); null when there is none.
 function answerOf(rows) {
@@ -79,6 +86,8 @@ export async function runHook() {
   let waiting;
   let ask = '';
   let presence;
+  // The conversation a /clear left (SessionStart only); kept in this conversation's record as `replaces`.
+  let cleared = null;
   try {
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     const { conversationId: id, cwd: project, transcriptPath: transcript, hookEventName: event } = input;
@@ -111,7 +120,6 @@ export async function runHook() {
         let recovery = '',
           clearedRecent = '',
           place = null,
-          cleared = null,
           request = null;
         if (problem) parts.push(problem);
         else {
@@ -233,11 +241,14 @@ export async function runHook() {
         }
       }
       // A wake during a running turn reaches a later invocation, not zero.
-      // Claim/ack makes each inbox message appear only once across invocations.
-      waiting = take(project, id);
-      parts.push(...waiting.messages.map(asMessage));
-      if (waiting.broken.length)
-        parts.push(`head-context: 읽을 수 없는 메시지를 따로 두었습니다: ${waiting.broken.join(', ')}`);
+      // Claim/ack makes each inbox message appear only once across invocations. The compacting invocation takes
+      // nothing: the messages wait for the next one. The inboxes of the conversations this one replaced go too.
+      if (!compacting(input.lastUserInput, rows)) {
+        waiting = take(project, id, replacedChain(id));
+        parts.push(...waiting.messages.map(asMessage));
+        if (waiting.broken.length)
+          parts.push(`head-context: 읽을 수 없는 메시지를 따로 두었습니다: ${waiting.broken.join(', ')}`);
+      }
       // A managed TF's manager: the radar when the TF changed since it last saw it (core/tf.mjs radarTurn). Not on
       // an invocation that put its start text back (restore: that text holds the TF and marks it seen), nor /compact.
       if (!parent && !start && !restore && input.lastUserInput?.trim() !== '/compact')
@@ -256,6 +267,7 @@ export async function runHook() {
       cwd: project,
       checkpoint: start || restore ? checkpoint : (previous?.checkpoint ?? null),
       parent: parent ?? null,
+      ...((cleared ?? previous?.replaces) ? { replaces: cleared ?? previous.replaces } : {}),
     });
   } catch (error) {
     console.error(`head-context: ${error.message}`);

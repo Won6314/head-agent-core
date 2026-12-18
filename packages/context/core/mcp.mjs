@@ -38,7 +38,7 @@ Other Conversations
 export const APP_INSTRUCTIONS = {
   antigravity: `Tools in this app (Antigravity)
 - Call the record tools as the tools of the plugin MCP server head-context_session, through call_mcp_tool.
-- Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (a live ACP conversation, or a terminal conversation that has finished wake registration, is woken right away) or queued (received at the next input). An unregistered terminal conversation and the desktop app are queued.
+- Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (the ACP client that holds the conversation wakes it, or a terminal conversation that has finished wake registration is woken right away) or queued (received at the next input). An ACP conversation with no client that wakes it, an unregistered terminal conversation, and the desktop app are queued.
 - Default fork (calling a subagent so that it takes over this conversation's context): swarm with action "add", fork "coordinator", and the fork command with its return format in brief; wait for the reply within the same turn (schedule, then read_board). The same model takes over this conversation, so it does not cross apps. The swarm fork has file and command tools but no MCP servers, so keep MCP-dependent work in this conversation or give it to an agent.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
