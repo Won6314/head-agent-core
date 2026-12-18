@@ -1,32 +1,44 @@
-# Pre/Post-Deploy Graph Diff and Snapshot Swap
+# Graph Comparison Before and After Deploy, and Snapshot Replacement
 
-Read when auditing a release candidate in a graph-backed app and applying canonical updates + snapshot swap after deployment (steps 6–7 of the regular cycle).
+Read when, in an app with a product graph, comparing a release candidate, and applying the changes to the primary sources and replacing the snapshot after deploy. This corresponds to the pre-deploy comparison (step 6) and the deploy and measurement (step 7) of the everyday cycle.
 
-In normal development, planning and dev planning already build the `graph patch` (canonical change spec) in operational logs (for Tier 0 simple edits, the one-line task record serves as the patch). Complete diffing and candidate snapshot validation **before deployment** inside `staging/<release-candidate>/`; after deploy, only promote canonical sources and swap the snapshot atomically. The product graph holds only one currently deployed snapshot at any time. Product deploy adapters link here and bind only physical storage commands.
+In everyday development, the `graph patch` (canonical change record) has already accumulated in the operations records during the planning and dev planning stages (for a Tier 0 simple fix, the one-line requirement and task record doubles as the patch). The comparison and the candidate snapshot validation **must be finished before deploy**, in the staging space (`staging/<release-candidate>/`), and after deploy only the formal application and the all-at-once replacement are done. The product graph always holds only the one currently deployed version. Each product's deploy procedure and storage adapter point to these steps and connect only the physical storage commands. Do not write the graph update method again separately elsewhere.
 
-## Pre-Deploy — Staging Diff and Candidate Snapshot Validation
+## Before Deploy — Comparison in the Staging Space and Candidate Snapshot Validation
 
-Run against the QA-verified release candidate commit on a production-equivalent dev server (loaded with a prod DB dump):
+For the release candidate commit that has finished QA runtime evidence, do the following in order on a dev server configured like the real service (an environment filled with a dump of the operational DB).
 
-1. **Prepare staging**: create the release staging workspace and lock the included `graph patch` scope (for partial deploys, include only patch items present in this commit).
-2. **Machine re-parse & diff**: regenerate the Layer 3 implementation graph and code map from the candidate commit and diff against the live snapshot — extracting changed code/features, DB schema/query diffs, emitted tracking event diffs, module boundary violations (`⚠`), and impacted upstream nodes (UI elements, screens, policies, user activities, core design packs, metric definitions).
-3. **Unbiased independent observations** *(task condition)*:
-   - **Code change analysis**: a fresh worker receiving only the machine diff and raw code diff summarizes what changed from code alone. Withhold the `graph patch` and PRD during this task so comparison stays unbiased.
-   - **User-perspective walkthrough** *(when screens, copy, or user activities change)*: a fresh context receiving no code, patch, or PRD tests the changed flows on the dev server as a first-time user, logging visible copy/behavior, actual network requests/outcomes, and confusing or blocked steps (skip for pure internal/backend changes).
-4. **Reconciliation matrix**: HEAD reconciles the release `graph patch`, code change analysis, and user walkthrough along two axes:
-   - **Patch <-> Code**: `Match` / `Patch only` (missing in code) / `Code only` (unapproved change, including unauthorized DB/event edits) / `Mismatch` (both exist but differ).
-   - **User view <-> Code/Policy** *(when UI/user activities change)*: mismatches between what a user sees/understands and actual code/policy (`Copy/Display mismatch` / `Blocked or workaround flow` / `Behavior mismatch`).
-   Do not deploy with unresolved mismatches: fix code/UI (return to implementation and re-diff from step 2) or update decision docs/patch (return to planning/dev planning; re-approve if human-decision scope changed).
-5. **Update staged canonical sources**: apply only approved changes in staging — Layer 1–2 docs (metrics, user activities, screen specs, policies, core design packs with updated `file:line` anchors & QA scenarios) and Layer 3 auxiliary sources (feature/DB/event glossaries verifying event -> Layer 1 metric links, module declarations, coding guidelines).
-6. **Re-capture changed screens only**: on the dev server with live data/responses, re-capture raw snapshots and numbered UI-element overlays only for changed screens into staging.
-7. **Validate candidate snapshot & request deploy approval**: overlay staging onto current canonical sources, build the candidate snapshot and code map, pass reference/boundary checks, and present the reconciliation matrix + validation results for human deploy approval.
+1. **Prepare the staging space**: open a staging space for this release candidate and fix the `graph patch` scope of the requirements bundled into this deploy. For a partial deploy, take as the scope only the patch items that went into this commit.
+2. **Machine re-parse of the candidate code and change detection**: extract the Layer 3 actual-things graph and the code map afresh from the candidate commit and compare them by machine with the current operating snapshot. Extract the changed code and features, DB schema and query changes, changes in tracking event sending, module boundary violations (`⚠`), and the list of upper nodes reached by going back up (screen elements, screens, policies, user activities, core design bundles, metric definitions).
+3. **Independent observation not biased by the patch or the code** *(task condition)*:
+   - **Code change analysis**: a worker in a fresh context that received only the machine change list from step 2 and the actual code diff summarizes, on the basis of the code, what changed and how. During this task, do not hand the worker this release's `graph patch` or the PRD. The comparison is meaningful only when the summary is independent and not pulled along by the patch.
+   - **Check of the changed screens and flows from the user's position** *(when screens, guidance, or user activities are affected)*: when step 2 reached screens, screen elements, or user activities (including off-screen notification and email touchpoints), a fresh context not handed the code, the patch, or the PRD (the view of a user arriving for the first time) uses the changed flow directly on the dev server and records the visible copy, behavior, and guidance, the requests actually sent and their results, and the points that were confusing or blocked (omitted for purely internal or backend changes).
+4. **Comparison verdict table**: the lead (HEAD) sets this release's `graph patch` scope, the code change analysis, and the user-position check result against one another and judges on two axes.
 
-For doc/policy/glossary-only fixes without a code deploy, run the same staging update -> validation -> human approval flow and record a doc-baseline release. For products updated periodically rather than per deploy, run steps 2–8 against the diff since the previous baseline snapshot.
+   - **Patch ↔ code comparison**:
 
-## Post-Deploy — Canonical Promotion and Atomic Snapshot Swap
+   | Verdict | Meaning |
+   |---|---|
+   | Match | The patch and the code change are the same |
+   | In the patch only | Written in the patch but not in the code |
+   | In the code only | The code changed without a patch (including unauthorized DB or event changes) |
+   | Content differs | Both exist but their content differs |
 
-8. **Verify deployed commit & promote**: confirm the live deployed commit matches step 7's approved candidate commit (stop and alert the user if not). Promote staged canonical sources and captures into canonical `product/`, verify via automated check that zero paths point into staging, and atomically swap the live snapshot.
-9. **Log release & clean staging**: record the release in operational logs (version, patch scope, commit range, reconciliation matrix, before/after doc & code baselines for rollback), update linked requirement/work-item statuses, and purge staging and the superseded snapshot via the product storage adapter.
-10. **Collect live measurements & judge hypotheses**: once sample/time thresholds are reached, pull live DB and analytics data, record the observation, and close the requirement hypothesis to feed the next backlog.
+   - **User view ↔ code·policy comparison** *(when screens or user activities are affected)*: places where the behavior and guidance the user saw and understood on the screen do not agree with the actual code and policy (`display·guidance mismatch / flow blocked·worked around / differs from actual behavior`).
 
-If a post-deploy rollback occurs, log a rollback release and immediately revert canonical docs/graph snapshot to the previous release baseline.
+   If there is a mismatch, do not move on to deploy. A human and the lead judge and either **fix the code or screens** (send back to implementation, then compare again from step 2) or **fix the decision document and the patch** (send back to planning or dev planning; approve again if it is in the scope of human decisions).
+5. **Edit the primary sources inside the staging space**: in line with the changes that passed the comparison, edit only the primary sources in the staging space that will change.
+   - Layer 1 and 2 documents and structure files: the affected metric definitions, user activities, screen design documents (screen elements), policies, and the core design bundles of main composite features (state table, the `file:line` anchors of the four-column conceptual flow, QA scenarios, and so on).
+   - Layer 3 auxiliary sources: the meaning files of features, DB items, and tracking events that are new or changed (for a tracking event, always confirm the IDs of the Layer 1 observation purpose and metric definition it measures), and, if modules changed, the module declarations and coding guidelines.
+6. **Re-capture only the affected screens**: only when screens changed, take the original capture and the version matched with screen-element numbers again on the dev server with real data and real responses, and put them in the staging space. Images of unaffected screens are not copied.
+7. **Candidate snapshot validation and deploy approval**: lay the staging-space edits over the current formal primary sources, build the candidate snapshot and code map, and get them through the reference and boundary checks. Show the comparison verdict table and the candidate validation result to a human and get deploy approval.
+
+Even when only errors in documents, policies, or meaning files are corrected without a code deploy, go through primary-source edits in the staging space -> candidate snapshot validation -> human approval, and, together with the formal application below, leave a document-update baseline release in the operations records. A product that raises its version periodically instead of updating at every everyday deploy also applies, on the same principle, the re-parse of changed code (2), the user-position check of changed flows when screens or user activities are affected (3), the user view ↔ code·policy comparison (4), the edits to changed primary sources and re-capture (5–6), and the snapshot validation and approved replacement (7–8); and if there is no `graph patch` prepared in advance, it compares, instead of the patch ↔ code axis, the changes since the previous version and the user view ↔ code axis.
+
+## After Deploy — Formal Application and All-at-Once Snapshot Replacement
+
+8. **Commit check and formal application**: first check that the commit actually released to operation is the same as the candidate commit approved in step 7. If it differs, stop the application and tell a human. If it is the same, apply the edited primary sources in the staging space (Layer 1 and 2 documents + Layer 3 auxiliary sources) and the new captures to the formal primary-source location (`product/`). After confirming by machine check that every node, image, and report path points only to the formal location and not to the staging space, replace the current snapshot with the new snapshot in one go.
+9. **Release record and staging space cleanup**: leave the release in the operations records (version, included patch scope, commit range, the comparison verdict table carried over, and the document and code baselines before and after replacement for rollback), and update the state of the linked requirements and tasks. Then empty the staging space and the previous snapshot. Commands that write to physical storage follow the product's storage adapter.
+10. **Collecting live-service measurements and judging the hypothesis**: when the verdict deadline (sample and period) is reached, collect the live-service DB and tracking data and record them as an observation, judge the hypothesis of that requirement, and carry it on to the next backlog.
+
+If a rollback happens because of a failure after deploy, add a rollback release to the operations records, go back to the document and code baselines written in the previous release, and bring the product graph snapshot back in line right away.

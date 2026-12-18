@@ -1,54 +1,56 @@
 ---
 name: product-graph
-description: Read when starting planning or investigating internals (screens, features, code, data, policies, metrics) of an app backed by a product graph. Covers why to start from the graph, how the 3-layer product graph and ops graph work, how to drill down to primary sources, and links to pre/post-deploy diff and initial graph restoration procedures.
+description: Read when starting planning in an app that has a product graph, and when investigating that app's internals (screens, features, code, data, policies, metrics). An app has a graph if the project instructions or docs give guidance on querying a graph. Also start here, and go on to the matching procedure, when comparing and replacing the graph before and after a deploy, or when first setting up a graph for an existing product whose docs are missing or outdated. Covers what a product graph is, why to look at it first, and how to go down from the graph to the primary sources.
 ---
 
 # Product Graph
 
-## 1. Why Use a Product Graph
+## 1. Why a Product Graph Is Needed
 
-LLMs read isolated code well but lack holistic product context and user experience perspective — leading to duplicate features, policy violations, and missed cross-cutting impacts. The product graph prevents this by:
-- **Tracing user language to code**: following `user activity -> UI element -> feature -> code -> DB` to locate exact source files.
-- **Surfacing approved intent**: linking code to policies so you know whether current behavior is intentional or a bug.
-- **Mapping change impact**: traversing links to collect every affected screen, feature, policy, table, and metric.
-- **Preventing duplication**: showing the full feature landscape before designing anything new.
+An LLM reads a single piece of code well, but it has no context for tying the whole product together and does not know what the user goes through. So it rebuilds a feature that already exists, changes things against a policy that was already decided, and, when changing one place, misses the places that must change with it. The product graph is used to prevent these problems.
 
-## 2. Three Resolution Layers & the Operational Graph
+- **It finds the related code location from a person's words**: a remark like "something is off when a free user sends the fourth message" is followed in the order user activity -> screen element -> feature -> code -> DB to find the actual code location.
+- **It lets you check the policy as originally decided**: from the code alone you cannot tell whether the current behavior is intended, but in the graph you can check the linked policy alongside it.
+- **It shows what a change affects**: following the links gathers the screens, features, policies, data, and metrics that will change together.
+- **It shows the overall structure first**: it shows at a glance which feature is where, so an existing feature is not built again.
 
-The product graph is a snapshot map of the currently deployed release across three layers:
-- **Layer 1 (Overall Intent)**: `ProductCore`, `UserJourney`, `IA` (omitted for headless products), `MetricDefinitions` (`met.*`: observation goal -> metric formula -> measurement source).
-- **Layer 2 (Experience, Rules, Design)**: `UserActivity` (`ua.*`), `Screen`, `UIElement` (including off-screen touchpoints like notifications, emails, external checkout), `Policy` (`pol.*`), and `CoreDesignPack` (`cd.*`: 5 artifacts for major composite features & long-lived core entities — state transition table, 4-column concept flow, contracts/idempotency, QA scenarios, alerting criteria; scaled by feature size: skip frontend-only ops, auto-summary for simple APIs, on-demand for minor composites).
-- **Layer 3 (Implementation & Code)**: `Feature` (single execution unit: API, cron, webhook, frontend-only op, CLI), `Code` (module -> file -> symbol), `DB` (tables, columns), `Data` (env vars, feature flags, storage), `TrackingEvents` (actually emitted only), `ExternalIntegrations`, plus human-maintained Layer 3 auxiliary sources (module declarations, coding guidelines, shared module catalog, glossary mapping features/DB/events to meanings and metrics).
+## 2. Three Eye-Level Layers and the Time-Axis Operations Graph
 
-Changes over time live in the **Operational Graph** (or project ops logs) across 8 nodes: `Observation/Signal -> Backlog -> Requirement (Hypothesis, Decision Doc, Graph Patch) -> WorkItem -> Release`. Observations read Layer 1 metric definitions, Requirement graph patches target specific product node IDs, and Releases swap in the new product graph snapshot.
+The product graph is a snapshot map of the one currently deployed product version, taken at three eye levels.
 
-Two traversal paths:
-- **Experience -> Implementation**: `UserActivity -> UIElement (Policy, CoreDesignPack) <-> Feature -> Module/Code -> DB / Data / External`.
-- **Observation -> Measurement**: `ProductCore/CoreJourney -> ObservationGoal -> MetricDefinition (L1) -> DB / TrackingEvent (L3)` (DB for persisted facts; tracking events only for unpersisted journey steps).
+- **Layer 1 · overall intent**: product core (`제품코어`), user journey (`유저저니`), `IA` (omitted for a product without screens), metric definitions (`지표 정의`, `met.*`: linking observation purpose -> metric and calculation basis -> measurement means).
+- **Layer 2 · experience, rules, design**: user activities (`유저 활동`, `ua.*`), screens (`화면`), screen elements (`화면요소`: not only elements inside a screen but also off-screen touchpoints such as notifications, emails, and external payment windows), policies (`정책`, `pol.*`: display and processing rules), core design bundles (`핵심 설계 묶음`, `cd.*`: the five kinds — state transition table, four-column conceptual flow, contracts/idempotency, QA scenarios, alert criteria — kept only for main composite features and long-lived core entities. By the four feature-size classes, a frontend-only operation is omitted, a simple API gets a machine summary, and a non-core composite feature gets one only when needed).
+- **Layer 3 · actual things and code**: features (`기능`: one execution unit such as an API, scheduled job, webhook, frontend-only operation, or CLI), code (`코드`: module -> file -> symbol), DB (tables, columns), data (`데이터`: environment variables, flags, storage), tracking events (`계측 이벤트`: only those actually sent), external connections (`외부 연결`). Attached to these are the human-written Layer 3 auxiliary sources: module declarations (the machine builds the code map by setting these against the code), coding guidelines, the shared module list, and meaning files (`뜻 파일`: a one-line meaning for each feature, DB item, and event, and its link to metrics).
 
-## 3. Primary Sources Are Authoritative; the Graph Is an Index
+The flow of time in which the product changes is carried not by the product graph but by the operations graph (or the project's operations records). The operations graph runs on eight nodes, `observation·signal -> backlog -> requirement (hypothesis · decision document · graph patch) -> task -> release`, and the two graphs mesh like this: observations are read against the product graph's metric definitions, a requirement's graph patch points to the IDs of the product nodes that will change, and at release the product graph snapshot is replaced with the new version.
 
-- Never edit the graph store manually; edit primary sources and rebuild via tooling.
-- Layers 1–2 derive from planning/design docs and policy files; Layer 3 derives from source code and Layer 3 auxiliary sources.
-- When the graph disagrees with primary sources, fix the source or rebuild the index rather than hand-patching the graph.
-- Follow the project's graph skill/procedure for query commands.
+Queries follow two lines.
+- **Experience -> implementation**: `user activity -> screen element (policy · core design bundle) <-> feature -> module·code -> DB / data / external connection`.
+- **Observation -> measurement**: `product core·main user journey -> observation purpose -> metric definition (Layer 1) -> DB / tracking event (Layer 3)`. A metric computed from the DB links to the DB, and only the parts of the journey that leave nothing in the DB link to tracking events.
 
-## 4. Start from the Graph, Verify in Primary Sources
+## 3. The Primary Source Comes First and the Graph Is an Index
+
+- Do not edit the graph store by hand. To change the graph, fix the primary source and rebuild with the tool.
+- For Layers 1 and 2, the planning and design documents and the policy files are the primary source. For Layer 3, the actual code and the Layer 3 auxiliary sources (module declarations, coding guidelines, meaning files) are the primary source.
+- The graph is an index built by reading the primary sources. When the graph and a primary source differ, the job is to fix the primary source and rebuild, not to edit the graph to match.
+- Query commands follow that project's graph guidance.
+
+## 4. Start with the Graph and Confirm in the Primary Source
 
 **Rationale**
-Scanning files directly risks missing related policies or hidden callers. The graph gathers connected context in one query, but because it reflects the last snapshot and is incomplete, always verify live facts in the originals.
+When you search by scanning files directly, it is hard to know whether there is related code or policy you have not yet found. The graph gathers related things widely in one query and shows the policies already decided and the affected places together. But the graph is a map as of its last update, and it does not hold everything about the product. So use the graph to decide where to look, and confirm the present facts in the primary source.
 
 **Rules**
-- Start planning or internal investigations by querying current flows, policies, code, data, and metrics in the graph.
-- Use the graph to narrow the source set, then read those primary sources directly (per `research`). If the graph lacks an item, search primary sources directly and note the graph gap.
-- If graph code/data entries differ from live code, trust live code (graph is stale).
-- If graph policy/spec differs from live code, do not guess whether it is a bug or spec drift — confirm with the user if it affects current decisions.
-- In logs and reports, distinguish what was verified in primary sources from what came only from the graph, and note any discrepancies.
+- When starting planning or investigating an app's internals, first check in the graph the current behavior flow of that part, the existing policies, and the related code, data, and metrics.
+- After narrowing with the graph which primary sources (code, documents, data) to read, read those sources directly to confirm. How to read and attach evidence follows the research skill. Investigate directly in the primary sources whatever was not found in the graph, and note along with it that it was not in the graph.
+- If the graph's code or data information differs from the actual primary source, the graph has not been updated yet, so take the primary source as the standard.
+- If the graph's policy or planning-document content differs from how the actual code behaves, you cannot conclude whether it is a bug or the plan has changed. If that difference affects the judgment being made now, confirm with the user.
+- When recording or reporting, write separately what was confirmed in the primary source and what was seen only in the graph. Write the differences found in the work log of the current work.
 
-**Scope**: Planning, internal code/policy/metric investigation, and verifying intent in graph-backed apps (for apps without a graph, follow `research` directly).
+**Scope**: Planning for an app with a product graph, investigating its internal structure, code, policies, and metrics, and judging whether the current behavior is intended. For an app without a graph, investigate the primary sources directly as the research skill says.
 
-## 5. Situation-Specific Procedures
+## 5. Take the Procedure That Fits the Situation
 
-- Pre-deploy diff against the release graph patch & post-deploy source/snapshot sync: [references/release-sync.md](references/release-sync.md).
-- Bootstrapping an initial baseline graph for an existing live product with missing/stale docs: [references/post-hoc-restore.md](references/post-hoc-restore.md).
-- Building a greenfield (`0->1`) product from scratch: `product-planning` skill's `0->1` flow.
+- When comparing a release candidate with this release's graph patch, and when applying the changes to the primary sources and replacing the snapshot after deploy: [references/release-sync.md](references/release-sync.md).
+- When setting up the first baseline graph for an existing product that is already in operation but whose docs are missing or outdated: [references/post-hoc-restore.md](references/post-hoc-restore.md).
+- When first setting up a new product without code, follow the `0→1` procedure of the `product-planning` skill.

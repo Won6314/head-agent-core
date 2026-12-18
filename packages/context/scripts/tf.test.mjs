@@ -586,11 +586,11 @@ test('T12 the skill, the manager instructions and the board page carry no absolu
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
   assert.match(
     skill,
-    /^---\nname: tf-manager\ndescription: Read when creating a managed TF/,
+    /^---\nname: tf-manager\ndescription: Read when creating a managed TF \(a TF in which one manager conversation takes charge of and runs member conversations\)/,
   );
   assert.match(
     skill,
-    /\n- Members join by being attached \(`add`\), launched \(`spawn`\), or self-joining via `join --name <TF> --role <role>`/,
+    /\n- A conversation becomes a member when the manager attaches it \(add\) or spawns it \(spawn\), and it can also enter by itself with `join --name <TF> --role <role>`\. If it enters by itself, it tells the manager at the address printed\.\n/,
   );
   const html = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   for (const needed of [
@@ -1087,23 +1087,23 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   const manager = T.hookText(dir, { host: 'claude', id: 'm1', budget: HOOK_BUDGET });
   assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
   for (const said of [
-    '## Escalating to the User',
-    '- **Filter**: decide implementation/method choices yourself and answer the member directly. Escalate to board `ask` only choices that change outcome/direction, irreversible actions, or external actions',
-    '- **Bundle**: combine related or interdependent questions into one `ask` item',
-    '`board --part checkpoint --member <role> --member <role> ... [--title <short title, <=20 chars>]`',
-    'Accumulate partial returns and decisions on the board without pinging the user early.',
-    '`board --part raise --text <one-line summary>`',
-    '- When the user replies in a batch, split and relay answers to each member',
-    '- **Must-check (`필수 확인`)**: attach only when the user explicitly identifies something they must check themselves',
-    '--text <user\'s exact trigger condition>`',
-    'Never attach on your own judgment or invent default conditions.',
-    '`board --part due (--key <ask-key> | --role <role>) --text <observed evidence>`',
+    '## Raising to the User',
+    '- Filter: among what members raise, a choice of method for reaching the agreed result is decided by the manager, who answers that member right away. A choice that changes the result or direction, something hard to undo, and something that goes outside',
+    '- Bundle: things on the same topic or tied to each other are bundled into one decision item.',
+    '`board --part checkpoint --member <role> --member <role> … [--title <short name, 20 chars or fewer>]`',
+    'When only some have come back, do not raise.',
+    '`board --part raise --text <one-line gist of what is raised>`',
+    '- When the user answers all at once, split the answers by member and pass them on',
+    '- Must-check (`필수 확인`): only when the user has directly pointed out that they themselves must check something, attach a must-check to that decision item or member row',
+    '--text <the notify condition the user stated, in the user\'s own words>`',
+    'The manager does not attach one by itself because something looks important, and does not make up a condition (there is no default).',
+    '`board --part due (--key <decision item> | --role <role>) --text <what you saw that made you judge so>`',
   ])
     assert.ok(manager.includes(said), said);
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(skill, /When a user decision is needed, do not block — escalate to the manager with four items/);
+  assert.match(skill, /When a user decision is needed, do not stop; raise it to the manager and continue\. When raising, write four things/);
   assert.match(skill, /`marks \[--name <TF>\]`/);
-  assert.match(skill, /`told --name <TF> \(--key <ask-key> \| --role <role>\) \[--via <channel>\]`/);
+  assert.match(skill, /`told --name <TF> \(--key <decision item> \| --role <role>\) \[--via <where it was notified>\]`/);
 });
 
 test('0.10.4 checkpoint and raise: what it gathers, back when a line turns 끝남·기다림 after it (or left), raised once; E35~E37, E42', () => {
@@ -1319,12 +1319,12 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
 test('0.10.5 the manager instructions and the skill: one broad line on choosing a model, no model named', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(body, /`spawn --role <role> --session <work-session> --prompt <initial-brief> \[--model <model>\] \[--effort <effort>\]`/);
+  assert.match(body, /`spawn --role <role> --session <work session> --prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
   assert.match(
     body,
-    /^- Choose model and reasoning effort according to task weight; follow any user-specified model verbatim, or omit both when unsure so the app default is used\./m,
+    /^- Choose the model and reasoning effort to match the weight of the work being assigned; if the user named a model, follow it as stated; if you cannot judge, do not give them \(it starts with the app's default\)\./m,
   );
-  assert.match(skill, /\[--model <model>\] \[--effort <effort>\]/);
+  assert.match(skill, /\[--model <model>\] \[--effort <reasoning effort>\]/);
   for (const text of [body, skill])
     assert.doesNotMatch(text, /\b(haiku|sonnet|opus|fable|gpt-[0-9]|gemini|o3)\b/i, 'no model name in the instructions');
 });

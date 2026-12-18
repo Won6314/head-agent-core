@@ -1,34 +1,34 @@
-# Greenfield Product Bootstrapping (`0->1` Exploratory Mode)
+# Initial Build of a New Product (`0→1` Exploration Mode)
 
-Read when starting a new product with zero existing code. Coding screens immediately locks in circular dependencies and multi-writer DB corruption early. Build the skeleton via steps 1–4 first, then join the regular cycle at step 5. Store canonical outputs in product source docs (Layers 1–2 and Layer 3 auxiliary sources) and keep exploration iterations in session logs.
+Read when first setting up a new product that has no code. In a new app, coding straight from the first screen sets circular dependencies and multiple writers to the same DB data early. So before writing code, lay the skeleton with steps 1–4, and join the everyday cycle with step 5. The result of each step is kept as the product's source documents (Layer 1 and 2 documents, Layer 3 auxiliary sources), and the trial and error along the way stays in the work session records.
 
-## 1. Align Core Activities, Data Entities, and Observation Goals Together
+## 1. Pick Out Core Activities, Data, and Observation Purposes Together
 
-- Under a one-page Product Core (who gets what value), define three items together:
-  - 5–8 core user activities (distinct tasks from the user's perspective).
-  - 5–8 long-lived core data entities shared across activities.
-  - Initial observation goals and metrics (what to watch on core journeys, how to calculate it, and whether it comes from DB or tracking events, per `product-planning` Section 3).
-- Do not draft these in isolation — activities produce data and journeys define observation goals.
+- Under a one-page product core (제품코어: what value is given to whom), pick out the following three together.
+  - 5–8 core user activities (유저 활동): activities the user recognizes as one piece of work.
+  - 5–8 long-lived core data entities: data that stays for a long time and is used by several activities together.
+  - Initial observation purposes and metrics: what must be watched on the core journey and why, which metric measures it, and where it is measured (DB or tracking event). The derivation order follows Section 3 of SKILL.md.
+- Do not make the three separately. Activities produce data and the journey produces observation purposes, so fit them together in one sitting.
 
-## 2. Assign One Owning Module per Core Table
+## 2. Divide So That Only One Module Writes Each Core Table
 
-- Partition domain modules so each core DB table (core state) has exactly one writing module. Record each module's one-line responsibility, owned data, and public entry API.
-- Align module boundaries 1:1 with the actual directory layout. This becomes the Layer 3 module declaration.
+- Divide the large modules so that each DB table (core state) is written by only one domain module. For each module, write a one-line responsibility, its owned data, and its public entry point.
+- Match the module division 1:1 with the actual folder structure. This declaration becomes the module declaration in the Layer 3 auxiliary sources.
 
-## 3. Establish Dependency Rules and Automated Boundary Checks Before Coding
+## 3. Put Boundary Rules and Checks in Place Before Code
 
-- Define allowed call direction: `Entry -> Flow/Orchestration -> Domain Module Public API -> Shared/External`.
-- Document the shared-module catalog (project-specific wrappers over external libraries) and coding guidelines (`condition -> action` rules).
-- Enforce machine-checkable boundary rules via lint checks before writing the first feature code.
+- Decide the allowed call direction: `entry -> flow -> domain module public entry point -> shared/external`.
+- Write the list of shared modules (the designated place for general-purpose handling that puts this product's way on top of external libraries) and the coding guidelines (in condition -> action form).
+- Whatever among these boundaries can be blocked by machine is made into a boundary lint and installed before the first code.
 
-## 4. Sketch the 3–5 Most Complex Core Flows Upfront
+## 4. Draw the 3–5 Most Complex Core Flows in Advance
 
-- Pick only the 3–5 hardest core activities and draw a 4-column conceptual flow (`Screen/Entry | API Entry | Collaborating Modules | DB/External`, conceptual I/O, failure/async branches) plus core entity state transition tables (allowed/forbidden transitions) on top of the module skeleton.
-- If circular dependencies or missing intermediate states appear, fix steps 1–3 before coding.
-- These become the initial Core Design Packs; leave simpler features unsketched.
+- Choose only the 3–5 most complex core activities and, on the module skeleton from step 2, draw the fixed four-column conceptual flow (`screen/entry · API entry · collaborating modules · DB/external`, conceptual inputs and outputs, failure and async branches) and the core entity state transition table (allowed and forbidden moves).
+- If a circular dependency or a missing intermediate state shows up while drawing, fix steps 1–3 before coding.
+- This drawing becomes that feature's first core design bundle (핵심 설계 묶음). The remaining features are not drawn in advance.
 
-## 5. Approve the Initial Release Baseline and Join the Regular Cycle
+## 5. Get the First Release Baseline Approved and Join the Everyday Cycle
 
-- Before launch v1, update source docs, code, and graph directly against the dev branch without full ops ceremony (requirements, graph patches, pre-deploy diff).
-- Get human approval on the v1 launch commit as the first baseline snapshot.
-- Route all subsequent changes through the standard cycle: `Requirement -> PRD & Graph Patch -> Dev Plan -> Blind Plan Review -> Implementation & QA -> Pre-Deploy Diff -> Release`.
+- Until the first release, without the operating cycle (requirements, graph patch, pre-deploy comparison), keep things up by directly editing the source documents and code to match the development base branch and rebuilding the graph.
+- At the first release commit, get human approval and confirm that version as the first baseline snapshot.
+- Every change after that goes through the everyday cycle (requirement -> PRD and graph patch -> dev planning -> plan review -> implementation and QA -> pre-deploy comparison -> deploy).

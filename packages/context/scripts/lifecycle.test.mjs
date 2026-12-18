@@ -211,20 +211,20 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   );
   assert.throws(() => callTool(s, 'branch', { action: 'main' }, 'a'), /유효하지 않은 인자: action/);
   for (const word of ['Work Session', 'Work Branch', 'Save']) assert.match(INSTRUCTIONS, new RegExp(word));
-  assert.doesNotMatch(INSTRUCTIONS, /기본 포크|저장하지 않습니다|부모 대화/); // no fork save rule in the instructions: the tools refuse, the start notice tells
+  assert.doesNotMatch(INSTRUCTIONS, /기본 포크|저장하지 않습니다|부모 대화|default fork|do(?:es)? not save|parent conversation/i); // no fork save rule in the instructions: the tools refuse, the start notice tells
   assert.doesNotMatch(FORK_WRITE_REFUSED, /\bfork\b|subagent/i);
   assert.ok(
     INSTRUCTIONS.startsWith(
-      'Load the start-job skill before starting any work, and on the first user message in any conversation that started without a work session.\n\nWork Session\n',
+      'Load the start-job skill first when starting work. A conversation that was told at startup that it is not connected to a work session loads it on receiving the first message too.\n\nWork Session\n',
     ),
   );
   const skill = fs.readFileSync(new URL('../skills/start-job/SKILL.md', import.meta.url), 'utf8');
-  assert.match(skill, /^---\nname: start-job\ndescription: Load before starting any work/);
+  assert.match(skill, /^---\nname: start-job\ndescription: Load before starting work\./);
   assert.doesNotMatch(skill, /disable-model-invocation|delegate-once|context_run|plan-run/);
-  assert.doesNotMatch(skill, /작업 브랜치를 생각한다/); // the session step is a proposal the user decides, not a thought
+  assert.doesNotMatch(skill, /작업 브랜치를 생각한다|think (?:about|of) (?:a|the) work branch/i); // the session step is a proposal the user decides, not a thought
   // Aligned with the core: an unclear case goes to another context, results come back packaged,
   // a work branch opens once the problem, goal and conditions are agreed.
-  assert.match(skill, /- When unsure whether to build\/review directly or delegate, delegate\./);
+  assert.match(skill, /- When it is unclear whether to build or review directly or to delegate, delegate\./);
   // Results come back packaged in a fixed return format; a fork stops and returns at an unagreed choice.
   assert.match(skill, /- End every fork command with this return format, and require it from fresh agents too:/);
   assert.match(skill, /Could change the decision: <deviations from what was agreed \/ assumptions made \/ items not verified \/ exceptions> — or "none"/);
@@ -236,8 +236,8 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.match(skill, /Tier 0 edits follow the same rule as other changes \(a single decided edit here, otherwise a default fork\)/);
   assert.match(skill, /is execution, not reading, apart from the single run below\)/);
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
-  assert.match(skill, /follow `research` for reading evidence\./);
-  assert.match(INSTRUCTIONS, /- When: open one when starting work that will continue after aligning problem, goal, and constraints\./);
+  assert.match(skill, /Reading the facts a judgment will use follows the `research` skill\./);
+  assert.match(INSTRUCTIONS, /- When: when starting work whose problem, goal, and constraints have been aligned, open one if it is work to be continued\./);
   // Past or current work checks any linked living outline first, then looks up records.
   assert.match(
     INSTRUCTIONS,
@@ -245,16 +245,16 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   );
   assert.match(
     INSTRUCTIONS,
-    /\n\nRead\n- What: [^\n]+\n- When: if loaded context or `context\.md` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, to look up current or past work \(what was done or decided\), start with `read`: `read\(action: find\)` with 1–2 keywords, then `read\(action: recent\)` if nothing matches\. Inspect files and code afterward\. Check external facts \(pricing, third-party docs, live service status\) directly at their source\.\n/,
+    /\n\nRead\n- What: [^\n]+\n- When: if loaded context or `context\.md` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, when looking for current or past work \(what was done, what was decided\), use `read` first: `read\(action: find\)` with one or two words from the question, and `read\(action: recent\)` if nothing matches\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\./,
   );
   assert.match(
     skill,
-    /When loaded context or `context\.md` already links a living outline for the active work, read that outline first[^\n]+To look up ongoing or past work \(what was done or decided\), start with `read` on session history: run `read\(action: find\)` with 1–2 keywords, and `read\(action: recent\)` if nothing matches\. Inspect files and code next\. For external facts \(pricing, third-party docs, live service status\), check the external source directly\./,
+    /When loaded context or `context\.md` already links a living outline for the active work, read that outline first[^\n]+To find current or past work \(what was done, what was decided\), look first in the work session records with `read`: `read\(action: find\)` with one or two words from the question, and `read\(action: recent\)` if nothing matches\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\./,
   );
   assert.match(skill, /### Maintain a Living Outline for Evolving or Long-Running Deliverables/);
   for (const step of [
     '## First Message in an Unconnected Conversation',
-    'The user decides whether to persist it.',
+    'Whether the work is to be continued is for the user to decide.',
     '## 1. Understand the Problem',
     '## 2. Check Existing Records First',
     '## 3. Align Problem, Goal, and Constraints',
@@ -267,32 +267,32 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.doesNotMatch(core, /start-job/); // the server instructions alone say when to load it
   assert.doesNotMatch(core, /durable Run/);
   assert.doesNotMatch(core, /\[forked\]|graph-selected/);
-  assert.doesNotMatch(skill, /기본 포크와 같지만|확인하고 저장한다/);
-  assert.match(skill, /\| Side Fork \(desktop\) \| Work the user will continue interactively in parallel \|/);
+  assert.doesNotMatch(skill, /기본 포크와 같지만|확인하고 저장한다|same as (?:a|the) default fork|checks? (?:it )?and saves?/i);
+  assert.match(skill, /\| Side Fork \(desktop\) \| Work the user will carry on by continuing a separate conversation \|/);
   // Checking returned work = reading the evidence it cites; mismatch goes back to that fork; product code keeps development's gates.
   assert.match(skill, /Check returned work by reading the evidence it cites\. If the evidence is missing or does not match, ask that fork again\. For product code, the `development` runtime-evidence and pre-deploy gates still apply\.\n/);
-  for (const old of ['자리', '이름표', '작업 주제', '지금까지 요약', '체크포인트'])
-    assert.doesNotMatch(INSTRUCTIONS, new RegExp(old));
+  for (const old of ['자리', '이름표', '작업 주제', '지금까지 요약', '체크포인트', '\\bseat\\b', 'name ?tag', 'work topic', 'summary so far', 'checkpoint'])
+    assert.doesNotMatch(INSTRUCTIONS, new RegExp(old, 'i'));
   assert.match(
     INSTRUCTIONS,
-    /\n\nTodo\n- What: deferred tasks stored on the work session that persist after branches close\.\n- When: [^\n]+todo add[^\n]+todo done/,
+    /\n\nTodo\n- What: work to do later that stays on the work session\. It stays even when a work branch closes\.\n- When: [^\n]+todo add[^\n]+todo done/,
   );
   assert.match(
     INSTRUCTIONS,
-    /\n\nOther Conversations\n- What: live conversations in this project[^\n]+\n- When: [^\n]+conversations[^\n]+Pass the listed recipient address verbatim to this app's messaging tool\.$/,
+    /\n\nOther Conversations\n- What: the conversations alive in this project[^\n]+\n- When: [^\n]+conversations[^\n]+give the recipient in the list to this app's send tool as it is\.$/,
   );
   const save = DEFINITIONS.find((t) => t.name === 'save').description;
   assert.match(
     INSTRUCTIONS,
-    /- Work files: place artifacts under `<work-session-folder>\/work\/YYYY-MM\/YYYY-MM-DD-<name>\.md`[^\n]+`work\/<topic>\/`[^\n]+Pass target paths following this rule to forks and agents\./,
+    /- Work files: when leaving work content as a file, put it at work\/YYYY-MM\/YYYY-MM-DD-<name>\.md in the work session folder \([^\n]+\)[^\n]+work\/<work name>\/[^\n]+set the result file path by this rule\./,
   );
   // 0.9.7: what a record is for and its fields; what to keep is the saver's judgment.
-  assert.match(INSTRUCTIONS, /so a future conversation knows what was done and decided/);
-  assert.match(INSTRUCTIONS, /- Referenced files: [^\n]+`save`'s `files`[^\n]+full `~\/` paths/);
+  assert.match(INSTRUCTIONS, /The conversation that continues this work next reads this record/);
+  assert.match(INSTRUCTIONS, /- Referenced files: [^\n]+`save`'s `files`[^\n]+full paths starting with `~\/`/);
   for (const rule of [
-    'for future conversations',
-    'Pass dependent files in `files`',
-    'full `~/` paths',
+    'The conversation that continues this work next reads this record',
+    '`files` is the list of files this record depends on',
+    'full paths starting with `~/`',
   ])
     assert.ok(save.includes(rule), rule);
   for (const text of [save, INSTRUCTIONS])

@@ -1,37 +1,37 @@
-# Tier 1–2 Dev Planning, Blind Plan Review, and Implementation Delegation
+# Tier 1–2 Dev Planning, Plan Review, and Implementation Delegation
 
-Read after planning approval for Tier 1 or Tier 2 changes (`development` Section 7). Sequence: `Independent Dev Planning -> HEAD Confirmation -> One Blind Plan Review -> Implementation`. Tier 0 skips this document.
+Read when continuing, after the plan is agreed, a change that Section 7 of SKILL.md set as Tier 1 or Tier 2. The order is `independent dev planning -> lead (HEAD) confirmation -> one blank-slate plan review -> implementation`. Tier 0 does not use this document.
 
-## 1. Run Independent Dev Planning in a Fresh Context
+## 1. Set Up Independent Dev Planning in a Fresh Context Without the Preceding Planning Conversation
 
-- Delegate dev planning to a fresh-context `Developer` who has not seen the planning thread, preventing discarded drafts and debates from biasing technical design.
-- Pass only:
-  - **1-page Product Background Summary**: Product Core essentials, target user activity flows, relevant policies, and target module code map / owned data.
-  - **Confirmed Plan**: approved PRD, approved UI prototype (if UI changes), and front half of the graph patch (Layer 1 & Layer 2 experience/policy diffs).
-- `Developer` inspects live code and the product graph freely to decide reuse and edits.
-- If the plan has gaps or conflicts with live code, do not guess — return `contract_conflict` with zero app code edits so HEAD fixes the decision doc first (re-approving human decisions if needed).
+- Delegate dev planning not to the conversation that discussed the plan but to a `Developer` in a fresh context that was not handed that conversation. This keeps the planning conversation's overturned drafts and arguments from being dragged into the design.
+- Put only the following in the brief.
+  - **One-page product background summary**: the essentials of the product core (제품코어), the flow of the target user activities (유저 활동), the policies involved, and the code map and owned data of the target modules.
+  - **Confirmed plan**: the approved PRD, the approved screen mockup (when screens change), and the front part of the graph patch (Layer 1 and Layer 2 experience and policy changes).
+- The `Developer` opens primary sources without restriction. It sets the actual code and the product graph against the confirmed plan and decides what to reuse and where to change.
+- If the upstream plan has a gap or conflicts with the actual code, it does not fill the gap arbitrarily. It returns `contract_conflict` without changing app code, and the lead sends the work back to the planning stage and fixes the decision document first (getting approval again if it is in the scope of human decisions).
 
-## 2. Dev Planning Deliverables
+## 2. Deliverables of Dev Planning
 
-`Developer` returns three artifacts for HEAD review and confirmation:
+Dev planning returns three things. The lead reviews and confirms them.
 
-1. **Dev Direction**: reused code and owning modules, changing data/contracts/external dependencies with reasons, deploy order, rollback & data migration plan, verification paths/checkpoints/test scope, and open user decisions. Write a short `ADR` only when choosing among major architectural alternatives.
-2. **Back Half of the Graph Patch** (for graph-backed apps):
-   - Layer 2 `CoreDesignPack` (for major composite features & long-lived core entities only): (1) core entity state transition table, (2) 4-column conceptual flow (`Screen/Entry | API Entry | Collaborating Modules | DB/External`, failure/async branches, `file:line` anchors), (3) contracts/errors/idempotency, (4) QA scenarios, (5) observability/alert criteria. Depth scales by feature size: skip frontend-only ops, auto-summary for simple single-module APIs, full 5 artifacts for major composites, on-demand for minor composites.
-   - Layer 3 diffs: concrete changes to features, code, DB, data, tracking events, external integrations, glossaries (events must cite observation goal & metric ID), module declarations, and coding guidelines.
-3. **Detailed Change Plan**: concrete change rules rather than fake pseudocode.
-   - **Lightweight (Tier 1, ~10 lines)**: (1) changed files/modules, (2) core execution order & failure behavior, (3) 2–3 dev-server verification cases.
-   - **Full (Tier 2, all 5 items locked)**: (1) changed files/modules roles (before -> after), (2) execution order & failure/compensation branches, (3) per-transaction data/state mutations, (4) I/O contracts, error codes, and idempotency guards, (5) verification case table.
-   - Reference existing CoreDesignPack state tables/flows/contracts instead of duplicating them; state only this change's file and transaction rules.
+1. **Dev direction**: reused code and owning modules; the data, contracts, and external dependencies that change, with the reasons; deploy order; rollback and how existing data is migrated; the path to run, items to check, and test scope; and what the user must decide. Only when a major structure was chosen among several alternatives, leave the chosen structure and the rejected alternatives with reasons separately as a short architecture decision record (`ADR`).
+2. **Back part of the graph patch** (for an app with a product graph):
+   - Layer 2 `core design bundle` (핵심 설계 묶음): kept only for main composite features and long-lived core entities. The five kinds are (1) the core object's state transition table, (2) the fixed four-column conceptual flow (`screen/entry · API entry · collaborating modules · DB/external`, with failure and async branches and `file:line` anchors), (3) contracts, errors, and idempotency, (4) QA scenarios, (5) observability and alert criteria. Design depth follows the four feature-size classes: a frontend-only operation is omitted, a simple single-module API gets only a machine summary, a main composite feature keeps all five kinds, and a non-core composite feature gets one made once, only when it is modified or investigated.
+   - Layer 3 changes: changes to the actual features, code, DB, data, tracking events, and external connections; the meaning files (뜻 파일) of features, DB, and events (for an event, including the IDs of the observation purpose and metric it measures); and changes to module declarations and coding guidelines.
+3. **Detailed change plan**: write the actual change rules instead of fake pseudocode that only imitates functions.
+   - **Short form (Tier 1, around 10 lines)**: (1) changed files and modules, (2) the core processing order and the behavior on failure, (3) two or three cases to check on the dev server.
+   - **Formal form (Tier 2, all five items confirmed)**: (1) the role of each changed file and module (before -> after), (2) the processing order with failure and compensation branches, (3) data and state changes per transaction, (4) input/output contracts, error codes, and safeguards against duplicate requests (idempotency), (5) a table of verification cases.
+   - State tables, sequences, and contracts already written in the core design bundle are referenced, not copied. The plan states only this change's file and transaction rules.
 
-## 3. Run One Blind Plan Review
+## 3. Run One Blank-Slate Plan Review
 
-- Give a fresh-context `Reviewer` the confirmed decision docs (PRD, Dev Direction), full graph patch, and detailed change plan (plus DB/event maps and metric definitions if DB/events change).
-- Reviewer returns a single pass/revise verdict strictly on the three criteria in `development` Section 8 (upstream drift, critical functional omissions, unnecessary over-engineering). Reject hypothetical defensive padding.
-- HEAD verifies minor fixes directly; re-review only when architecture or upstream decisions change. Escalate human-decision changes (policy, billing, new tables, scope) back to planning.
+- Give a `Reviewer` in a fresh context, not handed the preceding conversation, the confirmed decision documents (PRD, dev direction), the whole graph patch, and the detailed change plan. If the DB or tracking events change, give the relevant data map and metric definitions as well.
+- The verdict is a single page, pass or revise, on the three criteria of Section 8 of SKILL.md only (upstream mismatch, critical omission, unnecessary over-design). Demands for hypothetical exceptions or defensive code are not accepted.
+- For minor supplements, the lead confirms they were applied and moves on. If a revision changes the structure or an upstream decision, review again after fixing. If the scope of human decisions (policy, billing, new tables, scope) changes, send the work back to the planning stage and get approval again.
 
-## 4. Delegate Implementation by Tier
+## 4. Delegate Implementation According to the Tier
 
-- **Tier 1**: assign approved plan and verification cases to `Developer`, who decides internal function splitting/naming while inspecting live code and returns code, tests, and dev-server runtime evidence. Stop with `contract_conflict` if new policy, data semantics, or contract changes arise.
-- **Tier 2**: assign locked full plan to `Coder`, who implements the exact rules and sequence without design discretion. Reject at 0 lines (`contract_conflict`) if any behavior, state, or rule is unspecified or conflicts with code so HEAD fixes the plan first.
-- At every tier, HEAD confirms QA via real-environment runtime evidence (`development` Section 6). Route coding/QA defects back to implementation, design gaps/conflicts to dev planning, and human-decision changes to planning.
+- **Tier 1**: delegate the passed plan and the check cases to the `Developer`. The `Developer` decides function splitting, naming, and internal structure while looking at the actual code, and returns the code and tests with dev-server runtime evidence. If a new policy, data meaning, or upstream contract change becomes necessary during implementation, it stops and returns `contract_conflict`.
+- **Tier 2**: delegate the confirmed formal detailed change plan to the `Coder`. The `Coder` carries the decided rules and order into code without design discretion. If any one of the behavior, state, or processing rules is undecided or conflicts with the actual code, it refuses with `contract_conflict` at zero lines of code, and the lead sends the work back to the dev planning stage and fixes the plan.
+- At any tier, the lead confirms QA with runtime evidence in the real environment (Section 6 of SKILL.md). Implementation and QA defects go back to implementation, design gaps and conflicts go back to dev planning, and changes in the scope of human decisions go back to planning.

@@ -1,41 +1,37 @@
 ---
 name: start-job
-description: Load before starting any work, and on the first user message in any conversation not yet connected to a work session. Aligns problem, goal, and constraints with the user, checks prior records first, and selects the work session, work branch, and execution mode.
+description: Load before starting work. In a conversation not connected to a work session, load it on receiving the first message too. Aligns the problem, goal, and constraints with the user, uses existing records first, and decides the work session, work branch, and how to proceed.
 ---
 
 # Start Job
 
 ## First Message in an Unconnected Conversation
-If the startup hook reported that this conversation is not connected to a work session, answer the user's first message and propose a work session to record ongoing work. The user decides whether to persist it.
-- If the user asked a question, answer first and add the proposal as one line at the end.
-- If the user assigned a task, state your one-line understanding of the goal and propose the work session.
-- If a matching work session exists in `list`, suggest that name; otherwise propose a new name.
-- Format: "○○를 하는 일로 이해했습니다. 다음 대화에서 이어 가거나 계속 쓸 일이면 '○○' 작업 세션으로 남기겠습니다."
-- If the user accepts, `load` the existing session or `create` a new one with the confirmed purpose as `context`. Follow any user edits; if declined, continue without a work session.
+If at startup you were told this conversation is not connected to a work session, propose a work session to keep the work in while answering the first message. Whether the work is to be continued is for the user to decide.
+- If it is a question, answer first and attach the proposal as one line at the end.
+- If it assigns work, state the purpose as you understood it in one line and propose.
+- If a work session in the list (`list`) fits, give that name; if none does, give a new name.
+- Form: "○○를 하는 일로 이해했습니다. 다음 대화에서 이어 가거나 계속 쓸 일이면 '○○' 작업 세션으로 남기겠습니다."
+- If the user accepts, load that work session. If it is a new name, create it with the confirmed purpose written as `context`. If the user corrects it, do as corrected. If the user does not accept, continue without a work session.
 
 ## 1. Understand the Problem
-Read the user's request and conversation to identify what is wrong, what outcome is desired, what is already decided, and what constraints hold. Clarify ambiguous intent or scope before proceeding. When multiple choices exist, ask only about choices that change the overall outcome (with a recommendation); decide the rest and report what you settled.
+Read the user's request and the conversation and work out what the problem is and what result is wanted. Also check what is already decided and the constraints to keep. If the meaning or scope is not clear, ask. When there are several things to choose, ask only about those that change the result, with a recommendation; decide the rest and report them.
 
 ## 2. Check Existing Records First
-When loaded context or `context.md` already links a living outline for the active work, read that outline first to see the current structure, conclusions, and open gaps before drilling into leaf files or older logs. To look up ongoing or past work (what was done or decided), start with `read` on session history: run `read(action: find)` with 1–2 keywords, and `read(action: recent)` if nothing matches. Inspect files and code next. For external facts (pricing, third-party docs, live service status), check the external source directly. Use the project's canonical starting index (such as a product graph) when available. Follow the `research` skill for whether to read directly or delegate and how to verify findings. Confirm retrieved material still matches current reality before relying on it, and build from scratch only when nothing suitable exists.
+When loaded context or `context.md` already links a living outline for the active work, read that outline first to see the current structure, conclusions, and open gaps before drilling into leaf files or older logs. To find current or past work (what was done, what was decided), look first in the work session records with `read`: `read(action: find)` with one or two words from the question, and `read(action: recent)` if nothing matches. Look at files and code after that. For outside facts (pricing, external docs, service status), go straight to that source. In the project's materials, look for related content, decisions, and tools. If the project has a set starting point for investigation (such as a product graph), start there. Whether to read directly or delegate, and how to check returned results, follow the `research` skill. Read what you found to confirm it is evidence that fits the current work before using it, and adapt it as much as needed. Build something new when nothing fits.
 
 ## 3. Align Problem, Goal, and Constraints
-- Present concise bullets for **Problem** (what is broken or missing), **Goal** (what should become possible), and **Constraints** (existing decisions and boundaries) and confirm with the user. Keep already-agreed items as agreed.
-- If the conversation is still unconnected to a work session after alignment, propose one per the section above.
-- When starting work that will continue across turns or conversations, open a work branch and save the aligned problem, goal, and constraints as the first record. Skip opening a branch for brief one-off tasks.
+- Show the problem (what does not work or is lacking), the goal (what should become possible), and the constraints (what is already decided, the scope to keep) as short bullets and align them with the user. Write what is already agreed as agreed.
+- If they are aligned but a conversation that falls under "First Message in an Unconnected Conversation" at the top is still not connected, propose a work session to keep the work in, as that section says.
+- When starting the aligned work, if it is work to be continued, open a work branch and leave the aligned problem, goal, and constraints as the first record. If it is work that ends quickly, a work branch need not be opened.
 
 ### Classify the Work Before Executing
-Before editing or building, classify the nature of the task:
-- **Exploratory / Quality Research** (the method or acceptance bar is not yet known): do not jump straight into product implementation. Establish these four items first to validate direction:
-  1. **Evaluation method**: how good vs bad will be judged (for experiential/subjective quality, place candidate samples side-by-side for human judgment).
-  2. **2–3 distinct candidate approaches**: genuinely different directions; for open-ended exploration, delegate independently to multiple agents per `research` section 2.
-  3. **One fresh-context pre-check (사전 검토)**: give the goal and candidates to a new agent with no prior conversation context to spot simpler alternatives or fatal pitfalls.
-  4. **Stop/pivot criteria**: define upfront what failure signal will cause you to drop or pivot the direction.
-- **Product / Code Change**: classify tier by failure blast radius and structural complexity (not urgency):
-  - **Tier 0 (Simple)**: 1–2 files unrelated to DB, billing, permissions, or state transitions.
-  - **Tier 1 (Standard)**: regular feature, screen, or single API inside existing structure.
-  - **Tier 2 (High-risk)**: DB schema, billing/credits, permissions, complex state transitions, or cross-module/external integrations.
-  - Proceed according to the `development` skill.
+After aligning the problem, goal, and constraints, and before touching anything, classify the nature of the work.
+- **Exploration · quality research** (work where the way to build it or the passing quality bar is not yet known): do not go straight into the product change procedure. First set up the four below to validate the direction, then hand over to the main work.
+  1. Scoring method: decide what will tell good from bad. For sensory or experiential quality, put candidate samples side by side and have a person judge.
+  2. Two or three candidate approaches: set up approaches that differ from one another. If it is an open exploration where no one knows what will turn up, delegate separately to several agents as Section 2 of the `research` skill says.
+  3. One entry check: give a new agent that does not know the preceding conversation the goal and the candidates, and have it check once whether there is a simpler alternative or a fatal pitfall.
+  4. Cut-loss condition: decide first how far to go, and what must have come out by then, before the direction is dropped.
+- **Product · code change**: set the tier not by urgency but by the damage when it breaks and by structural complexity. Tier 0 simple (a change to 1–2 files unrelated to DB, money, permissions, or state transitions), Tier 1 standard (a regular feature, screen, or single API inside the existing structure), Tier 2 high-risk (DB schema, money, permissions, complex state transitions, or multiple modules or external integrations). After setting the tier, how to proceed follows the `development` skill.
 - For tasks that are neither (documentation, synthesis, factual lookup), choose the execution mode in section 4.
 
 ### Maintain a Living Outline for Evolving or Long-Running Deliverables
@@ -49,19 +45,20 @@ Before editing or building, classify the nature of the task:
   - Establish the skeleton before expanding uncertain prose, update and reorganize the outline first whenever findings or decisions arrive, and pass the outline path in `files` on every `save` so long-running threads and future conversations always keep it in view.
 
 ## 4. Choose Execution Mode
-Delegating keeps detailed execution out of this conversation's context, while the delegated context knows only what you pass it. Choose based on what knowledge the work requires and whether this conversation needs the fine-grained details afterward.
+When work is delegated, this conversation is not filled with that work's details. In return, the side that takes it knows only as much as it was given.
+So choose by "what knowledge does this work need" and "will this conversation use those details again".
 
 | Mode | When to use | Examples |
 |---|---|---|
 | Direct | Talking with the user; reading the sources a judgment rests on, including read-only commands you judge from and step-by-step diagnosis where each output picks the next step (running a tool to produce the deliverable the user asked for is execution, not reading, apart from the single run below); writing records; checking returned results by reading the evidence they cite. A single change whose exact content is already decided in this conversation, or one run of an existing tool, is done here: at that size a fork costs more time and tokens than it saves. | Reading the two configs a decision depends on; running `git log` to decide which change to trust; tracing why a job fails; saving a decision |
 | Default Fork (subagent inheriting this conversation's context) | Any execution or change that uses decisions made in this thread, small or multi-step, where this conversation needs the result and its exceptions rather than the intermediate output. The fork stops and returns at any step that needs a decision not made in this thread (note: inherits current narrowing if this thread is already deep in details) | Writing and running a quick check script; running an operational command and reporting the outcome; updating multiple docs with agreed terms |
-| Side Fork (desktop) | Work the user will continue interactively in parallel | Refining one feature of an agreed plan interactively with the user |
-| Fresh Agent (new context; side conversation on desktop) | Needs unbiased judgment free from this thread's drift, or reading volume is too large: independent review, open-ended exploration (multiple independent agents), large-scale research, or work after this thread is already deep in details. Brief with goal, required inputs, constraints, and raw observations without your interpretation | Reviewing outputs against criteria; exploring unknown solutions independently; re-evaluating verification strategy after repeated fixes |
+| Side Fork (desktop) | Work the user will carry on by continuing a separate conversation | Refining one feature of an agreed plan separately with the user |
+| Agent (calling a subagent with a new context; on desktop, a new side conversation) | An answer not pulled toward this conversation's context is needed, or there is too much material to read directly. Independent review, exploration where no one knows what will turn up (delegated separately to several), research over a large volume of material, and work after this conversation has gone deep into details. The brief carries the goal, the needed material, the constraints, and observations with no interpretation attached | Reviewing a produced result against a rubric. Having several agents separately look for a way to build or a solution. Re-examining the verification method itself after the same correction has been made several times |
 
-- Tool invocation syntax follows the host-specific section in MCP server instructions (`이 앱에서 부르는 도구` / Tools in this app). Default forks inherit the same model and stay inside the host app.
-- Always delegate review of your own output to a fresh agent, never a fork (a fork inherits the same assumptions).
-- Do not block agents from reading primary sources (code, docs, data); filter out long prior conversation history and discarded drafts (conversational bias) instead, passing confirmed artifacts and essential background. Restrict cross-visibility only in dual-blind tasks (such as pre-deploy independent diffing), and state that boundary explicitly in the brief.
-- When unsure whether to build/review directly or delegate, delegate. Keep this conversation focused on agreements and packaged results; follow `research` for reading evidence.
+- How to call them (which tool gets what) follows this app's instructions ("Tools in this app"). In a default fork the same model takes over this conversation, so it does not cross apps.
+- Review of a result you made yourself is delegated to an agent, not a fork, because a fork takes over the same thinking.
+- When delegating to an agent, do not block it from reading primary sources (code, documents, data). What is filtered out is the preceding stage's long conversation and overturned drafts (conversation bias); the brief carries only the confirmed outputs and the needed background summary. Only in a task that extracts two sides separately and sets them against each other (such as two-sided independent extraction, or pre-deploy change analysis), write in the brief the condition that the opposite side's output is not looked at during that task.
+- When it is unclear whether to build or review directly or to delegate, delegate. This conversation keeps what was agreed and the results returned. Reading the facts a judgment will use follows the `research` skill.
 - Product code follows `development`: Tier 1/2 go to fresh agents and QA never uses a fork; Tier 0 edits follow the same rule as other changes (a single decided edit here, otherwise a default fork), and `development` Sections 6 and 8 still apply. The default fork covers every other execution.
 - Tell every fork to stop and return at any step that needs a decision not made in this thread, listing it under "Could change the decision", instead of guessing and continuing.
 - End every fork command with this return format, and require it from fresh agents too:

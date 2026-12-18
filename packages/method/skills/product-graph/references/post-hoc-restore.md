@@ -1,61 +1,77 @@
-# Post-Hoc Product Graph Restoration (Bootstrapping an Initial Baseline)
+# After-the-Fact Restoration of an Existing Product (Setting Up the First Baseline Graph)
 
-Read when establishing the first baseline product graph for an existing live product whose specs are missing or stale. Pin a single target commit and execute `0 Prep -> A & B Dual-Blind Extraction -> C Spec Integration -> D Merge & Ground-Truth Audit -> F Baseline Cutover`, then join the regular cycle. For greenfield apps with no code, use `product-planning`'s `0->1` flow instead.
+Read when setting up the first baseline snapshot for an existing product that is already in operation but whose planning documents are missing or outdated. Fix the commit to be restored to a single one, go in the order `0 preparation -> A·B two-sided extraction -> C plan integration -> D merge and reality check -> F switch to the baseline version`, and then join the everyday cycle. For a new product without code, use the `0→1` procedure of the `product-planning` skill instead of this procedure.
 
 ```text
-A. From UI/Screens ── temp graph: screen layer + frontend inference ──┐
-                                                                      ├──> C. Spec Integration & Walkthrough ──> D. Merge & Audit ──> F. Baseline Cutover
-B. From Code       ── temp graph: Layer 3 + aux sources + code guess  ┘
+A. Write from the screens ── temporary graph: screen layer + front-end-view inference ──┐
+                                                                                        ├──▶ C. Plan integration·trial ──▶ D. Merge and reality check ──▶ F. Switch to the baseline version
+B. Build up from the code ── temporary graph: Layer 3 actual things·auxiliary sources + code inference ┘
 ```
 
-- Run A and B under a **dual-blind task condition** (neither sees the other's outputs); divergences surface the key gaps for C and D. Apply this visibility restriction only during A and B.
-- Launch a fresh context whenever perspective shifts, passing confirmed artifacts instead of long prior chat history.
-- Load each phase into a temporary graph and pass intra-layer checks before merging in D (use A-only or B-only if only UI or only code exists).
+- A and B are made separately under the **task condition** of not looking at the opposite side's output. The places where the two inferences differ are the key gaps for C and D to find. This condition applies only during this task; ordinary roles have no restriction on reading primary sources.
+- Start a fresh context at every step where the viewpoint changes, and hand over only the confirmed outputs the next viewpoint needs instead of the previous context's long conversation.
+- When each section ends, load it as a temporary graph, finish the self-checks inside that layer, and then merge in D. When there are only screens or only code, go only as far as the A-only or B-only temporary graph.
 
 ## 0. Preparation
-- **Pin commit**: lock live URL and target commit (for multi-service stacks, log each service's commit and any skew).
-- **Environment**: use a prod-equivalent dev server loaded with a prod DB dump (no mock fixtures); record any files differing from the pinned commit. For external products without code, observe public/standard-account UI only.
-- **Account state isolation**: have someone who knows code/DB prepare guest, new, free, paid, quota-exhausted, and admin states without leaking internal mechanics to Worker A; serialize or separate accounts to prevent browser collisions.
-- **Triage legacy docs**: separate existing specs/approved policies to serve as C's baseline vs reference-only material.
-- **Pilot run**: for a new tech stack, run a small slice (a few screens + one journey) end-to-end A->D first and confirm stack-specific boundary rules with the user.
 
-## A. Extract from UI/Screens *(blind to code & existing graph)*
-Operate a real browser via automation, launching a fresh context per step 1–4:
-1. **Exploration (tester lens)**: enumerate interactive elements from DOM/accessibility trees across screens x account states, clicking through and recording screen/state reachability plus mechanically captured network requests (method, URL, headers, status, order), stream events, and state transitions (save response bodies only on dev/test accounts).
-2. **Screen specs & captures (UI planner lens)**: per state, produce draft screen specs (UI element IDs, live copy, visible behavior/navigation, display rules), raw HTML/PNG captures, and numbered element overlays, linking captured requests as `UIElement -> Feature` evidence.
-3. **First-time user walkthrough**: give a fresh agent only the starting situation, user goal, and account (no step 1–2 outputs) to test core journeys and note confusion or workarounds.
-4. **Frontend inference (PM lens)**: draft Layer 1–2 user activities, journeys, IA, and product core from steps 1–3, tagged as frontend-inferred.
-5. **Load Temp Graph A**.
+- **Fix the target commit**: fix the live address and the baseline commit to a single one. If there are several services (web, API, worker, and so on), record each commit and the time differences between services.
+- **Runtime environment**: for your own product, use a dev server filled with a dump of the operational DB, that is, the same environment as the real service. Do not build a separate test environment with fake data or fixed responses. If the dev server code differs from the baseline commit, record the changed files in advance. For an external product without code, collect only the range visible in the browser with the public environment and an ordinary account.
+- **Preparing and isolating account states**: states such as guest, new, free, paid, quota exhausted, and admin are made by the side that knows the code and DB, and internal manipulation methods are not handed to the A worker. So that the same browser or account is not used at the same time, run in turn or give each worker its own account.
+- **Classifying existing material**: among the existing planning documents, approved policies, and old graphs, separate what will serve as the base for C from what will only be consulted and compared.
+- **Small preliminary trial**: for a stack being restored for the first time, first run A→D all the way through with a few representative screens and one journey, have the user confirm the per-stack boundary criteria, and use it as the model.
 
-## B. Extract from Code *(blind to UI captures & A outputs)*
-Make steps 1–5 deterministic scripts (same commit -> identical output), then layer judgment in 6–7:
-1. **Inventory actual invocation/access mechanisms**: combine stack framework conventions (file routes, lifecycle hooks, decorators, global handlers) with full code scans (symbol refs, ORM/raw SQL, external SDKs, env/cookies/storage, event emits, dynamic/out-of-process calls, dead files) into this product's active mechanism table.
-2. **Lock execution model table**: classify each mechanism as `trace / boundary (verified via runtime trace) / out-of-scope (test/dev only)` and tag as judgment.
-3. **Extract code graph & modules**: extract code, data, external integrations, DB (tables, columns, FKs), emitted tracking events, and call-site edges (`call`, `callback`, `render`, `http`, `enqueue`, `navigate`, `read/write`) grouped as `Product -> Container -> Module -> File -> Symbol`. List unmatched files/functions for audit.
-4. **Deterministic feature synthesis**: define features from server entry points (APIs, server actions, crons, startup jobs, webhooks, CLI) and non-API frontend-only actions; attach API-calling frontend handlers/proxies to the API feature, map screen entry components via `page_code`, link mount/effect triggers as `Screen -> Feature`, and link `navigate` targets as `Feature -> Screen`.
-5. **Automated & runtime checks**: audit full lists (not counts) of orphan code, APIs lacking frontend callers (excluding webhooks/internal), seeded random sample source diffs, and live dev-server execution trace coverage. Fix extraction rules in 1–4 rather than hand-patching the graph.
-6. **Layer 3 auxiliary sources & core design pack drafts**: write glossaries (feature, DB table/column, emitted event/params), module declarations -> machine code map (flagging boundary/multi-writer violations `⚠`), coding guidelines & shared module catalog, plus draft Core Design Packs (4-column flow with `file:line` anchors + state tables) for major composite features & long-lived core entities.
-7. **Reverse-infer from code**: a fresh context reading only the code graph drafts screen specs (including off-screen touchpoints), policies (compared with legacy approved policies), user activities, and Layer 1 drafts as code-inferred.
-8. **Load Temp Graph B**.
+## A. Write from the Screens *(task condition: no reference to the code or the existing graph)*
 
-## C. Spec Integration & Flow Walkthrough *(separate integration context)*
-1. **Organize baseline**: convert usable legacy specs (noting date/scope) into target format, or start from A & B inferences.
-2. **Unify into one coherent Layer 1–2 spec**:
-   - **Deterministic matching**: join screens by URL/state, UI elements by same screen + triggered feature/target screen, and remaining items by name/content; link off-screen touchpoints and Core Design Packs.
-   - **Source priority**: A for user narrative/journeys, B for live implementation/policy enforcement, legacy specs for original intent (explicitly flagging drift). Resolve A vs B or spec vs live conflicts against code/runtime and separate commit-skew diffs from step 0.
-   - **Trace Layer 1 metrics downward**: establish observation goals and official metrics from Product Core/journeys, link down to B's DB tables and emitted events, update glossaries, and flag unlinked or DB-duplicate events for audit.
-3. **Walkthrough**: a fresh agent given only screen summaries and user activities (no detailed specs/captures/code) follows them on the live app and logs stalls or mismatches.
-4. **Separate obvious fixes from product-intent decisions** for human review.
-5. **Load Temp Graph C**.
+Start an actual browser with an automation tool and look and click directly. Steps 1–4 change viewpoint, so start a fresh context at each step (do not use a conversation fork, where the code context remains).
 
-## D. Merge & Ground-Truth Audit *(separate verification context)*
-Inspect all sources (A captures/requests, B code/traces, C unified specs/walkthrough, live app) and fix discrepancies holistically:
-1. **Deterministic key join**: bind A live requests <-> B feature IDs, screen URLs/entries <-> code routes/`page_code`, and doc IDs <-> target nodes; list all orphans.
-2. **Live requests <-> frontend handler diff**: identify missed scan paths, dead/unvisited handlers, and action-to-feature mismatches.
-3. **End-to-end goal questions**: trace real ops/product questions across `L1 Metrics/Core <-> L2 Activities/UI/Policies/Design Packs <-> L3 Features/Code/DB/Events` against live behavior (node count or parser pass is not completion).
-4. **Integrity checks**: audit blocked flows, orphan screens/features, unlinked events, broken design anchors, and code map `⚠` warnings.
-5. **Fix primary sources or escalate intent decisions** to the product owner.
+1. **Exploration (tester's view)**: for each screen × state, extract every interactive element from the DOM and accessibility tree without omission, and click them while switching account states. Leave the list of screen × state (including how to reach each) and the operation record (the element clicked; the method, address, identifying headers, status code, and order of the requests actually sent; stream events; the state that changed). The request and stream records are left mechanically by a tool running alongside. Response bodies are saved only in the dev environment and with test accounts.
+2. **Screen specification and capture (screen planner's view)**: for each state, make a draft screen design document (screen element numbers, the actual copy, the visible behavior and movement, display policies), the original capture (HTML, PNG), and a position-matched version with screen-element number boxes laid over it. The tool attaches the request records from step 1 as the evidence for the `screen element -> feature` links.
+3. **First-time user trial**: for each major journey, give a new worker only the starting situation, what they want, and the account (not the results of steps 1 and 2) and have them use it like a real user. Leave what they tried to do, where they were confused, and whether there was a detour path not found in step 1.
+4. **Front-end-view inference (product planner's view)**: taking steps 1–3, write drafts of the user activities, user journey, IA, and product core, and mark them as front-end inference.
+5. **Temporary load**: load the screen layer and the inference from step 4 into the A temporary graph.
 
-## F. Baseline Cutover & Regular Cycle
-- Promote to the first baseline snapshot upon human approval, mapping legacy operational record IDs and reconciling any commits deployed mid-restoration.
-- All subsequent changes follow the regular cycle (see [release-sync.md](release-sync.md)). Record pre-existing boundary/multi-writer `⚠` flags in v1 and remediate incrementally as areas are touched.
+## B. Build Up from the Code *(task condition: no reference to screen captures or A's results)*
+
+Steps 1–5 are extracted by script so that the same commit always gives the same result, and steps 6 and 7 add judgment on top.
+
+1. **Complete survey of call and access methods**: survey completely not every method that could occur but the methods this product actually uses. Do not append exception rules one at a time whenever a problem shows up.
+   - Candidate list (stack knowledge): rules the framework executes without an explicit call statement, such as file-based routes, lifecycle and guard methods, decorator and config registration, and global exception handling.
+   - Actual list (code scan): every symbol reference site, ORM and raw SQL, external calls and SDKs, environment variables, cookies, and device storage, event sending, separate-process and dynamic call sites, and files and symbols used nowhere.
+   - This product's method table: combine the candidates and the actuals. Candidates actually used go in, methods unique to this product that were not among the candidates go in with a meaning attached, and unused candidates are left out.
+2. **Confirm the execution model table**: for each method, decide once among `follow / leave as a boundary (supplemented by runtime comparison) / out of scope (test·dev only)` and mark it as a judgment.
+3. **Extract the code graph and module grouping**: following the execution model table, extract code, data, external connections, DB (tables, columns, foreign keys), tracking events (those actually sent), and links (`call`, `callback`, `render`, `http`, `enqueue`, `navigate`, `read / write`, and so on, in developer terms as they are) **per call site**. Group symbols as `product -> container -> module -> file -> symbol`, decide the module grouping rules once per stack, and mark them as a judgment. Files that belong to no rule and functions that are not explained are put out as a check list.
+4. **Deterministic feature generation**: set up as features the server entry points (API, standalone server action, scheduled job, startup job, webhook, CLI) and the frontend-only operations that do not reach an API. Frontend handlers and proxies that call an API are grouped as the processing code of that API feature. A screen's entry component is mapped by the screen attribute `page_code` (no screen -> code edge is placed); links executed by screen entry or effects go in as `screen -> feature`, and pages reached by `navigate` inside processing code go in as `feature -> screen`.
+5. **Machine and runtime checks**: look at the following as full lists and tables, not only as counts. If something does not agree, do not fix the graph by hand; fix the extraction rules of steps 1–4 and extract again.
+   - The list of isolated code reached from no feature
+   - The list of API features with no frontend processing code (excluding webhooks and server-internal-only ones)
+   - A comparison table against the source code for a random sample of features, with the seed recorded
+   - A runtime comparison between actual execution traces on the dev server and the graph's reach
+6. **Layer 3 auxiliary sources and main composite design drafts**: write the meaning files (one line per feature, the meaning of DB tables and columns, and at what point the actually sent tracking events and parameters carry what), the module declarations (per module, a one-line responsibility, owned tables, and layer placement) and the code map the machine builds from them (including boundary and multiple-writer violations `⚠`), and drafts of the coding guidelines and shared module list that collect the current implementation variants. For the few main composite features such as payment and the core conversation, and for long-lived core entities, also extract a draft core design bundle (핵심 설계 묶음: the fixed four-column conceptual flow + `file:line` anchors + state transition table) on top of the extracted code facts.
+7. **Reverse inference from the code view**: a fresh context separated from steps 1–6 reads only the code-layer graph and writes, as inference, drafts of the screen design documents (including off-screen notification and email touchpoints), policies (compared with existing approved policies), user activities, and upper documents.
+8. **Temporary load**: load the Layer 3 actual things and auxiliary sources, the main composite design drafts, and the inference from step 7 into the B temporary graph.
+
+## C. Plan Integration and Flow Trial *(separate integration context)*
+
+1. **Arrange the base**: if there is an existing plan, write when it was written and what range it reflects, and move it into document form. If there is none, use the A and B inferences as the base.
+2. **Integrate into one plan**: read the base and both A and B, and arrange them into consistent Layer 1 and 2 primary sources as if written by one person, not pieces stuck together.
+   - **Deterministic pairing**: match on deterministic keys first. Screens by address and state; screen elements by causing the same feature or going to the same destination screen within the same screen; the rest by name and content. Connect off-screen touchpoints as screen elements too, and match the core design bundles of main composite features with user activities as well.
+   - **Source priority**: the user-side description (problem, goal, what is gained, journey) is based on A, implementation facts (features, screen element ↔ feature, where a policy applies) on B, and original intent on the existing plan (if it differs from reality, write that it differs). Where A and B, or the plan and reality, differ, confirm with the code and the runtime environment and leave the evidence, and mark separately the differences that come from the code differences recorded in step 0.
+   - **Tracing Layer 1 observation purposes and metrics backward**: set up observation purposes and official metric definitions from the integrated product core and main user journey, then follow B's DB tables and actually sent tracking events backward to link them, and update the meaning files. Events linked to no observation purpose or metric, and events that duplicate the DB, are set aside as a check list.
+3. **Use it following the flow**: a new worker who received only the one-line screen summaries and the user activity documents (not the detailed element tables, captures, or code) walks through the actual service as written and records where they got stuck or it felt awkward.
+4. **Separate applying from human confirmation**: fix obvious document omissions, and narrow down to a human-confirmation list only those where the judgment of product intent is split.
+5. **Temporary load**: load the integrated Layer 1 and 2 primary sources into the C temporary graph.
+
+## D. Merge into One and Check Against Reality *(separate verification context)*
+
+Read all the sources (A's screens and operation records, B's Layer 3 actual things and runtime comparison, C's integrated plan and trial records, the live product) and see whether the whole agrees with the actual product. Do not patch mismatches piece by piece; rewrite them from an understanding of the whole.
+
+1. **Join on confirmed keys**: merge on deterministic keys — A's actual requests (method, address, identifying headers) ↔ B's feature IDs, screen addresses and entry points ↔ code routes and `page_code`, declared IDs in documents ↔ target nodes. Put out every item that does not connect as a list.
+2. **Compare actual requests ↔ frontend processing code**: tell apart what was sent in A but is not in the processing code of a B feature (missed by the scan), what is in B but was never sent (dead code, or a state A did not visit), and where the operation and the feature do not agree.
+3. **Follow purpose questions to the end**: with actual operations and planning questions ("when the quota is used up, where is the user blocked and which screen do they go to", "which table and event measure this metric, and from which operation is it sent"), follow `Layer 1 metrics·core ↔ Layer 2 user activities·screen elements·policies·core design bundles ↔ Layer 3 features·code·DB·tracking events` to the end and see whether it agrees with actual behavior. The node count or the parser passing is not the completion criterion.
+4. **Check consistency signals**: run all of blocked paths, isolated screens and features, events not linked to a metric, core design anchor mismatches, and code map `⚠`.
+5. **Fix the primary source or ask for human confirmation**: for errors established as fact, fix the primary source (the document, or B's extraction rules and auxiliary sources) and load again, and raise to the confirmation list only what needs the product owner's decision.
+
+## F. Switch to the Baseline Version and Join the Everyday Cycle
+
+- With human approval, switch to it as the first baseline snapshot. If there are old IDs that the existing operations records pointed to, connect them with a mapping table. If commits were newly deployed during the restoration, carry that difference in before opening.
+- After the switch, every change goes through the everyday cycle (for the comparison before and after deploy, see [release-sync.md](release-sync.md)). The module boundary and multiple-writer violations (`⚠`) of the existing code are only recorded in the first version, and are reinforced gradually starting from the sections that later work touches.
