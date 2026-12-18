@@ -78,8 +78,8 @@ test('Codex folder: each of the hooks Codex runs from it finishes without an err
   assert.deepEqual(Object.keys(got), ['start', 'inbox', 'subagent']);
   const core = fs.readFileSync(path.join(CODEX_FOLDER, 'instructions/HEAD_CORE.md'), 'utf8').trimEnd();
   assert.ok(got.start.startsWith(`${core}\n\n`));
-  assert.ok(got.start.indexOf('이 앱(Codex)에서 부르는 도구') > core.length);
-  assert.ok(got.start.indexOf('작업 세션에 연결되지 않았습니다') > got.start.indexOf('이 앱(Codex)에서 부르는 도구'));
+  assert.ok(got.start.indexOf('Tools in this app (Codex)') > core.length);
+  assert.ok(got.start.indexOf('작업 세션에 연결되지 않았습니다') > got.start.indexOf('Tools in this app (Codex)'));
   assert.ok(fs.existsSync(path.join(data, 'threads', 't1.json')));
 });
 

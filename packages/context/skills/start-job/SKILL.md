@@ -17,7 +17,7 @@ If the startup hook reported that this conversation is not connected to a work s
 Read the user's request and conversation to identify what is wrong, what outcome is desired, what is already decided, and what constraints hold. Clarify ambiguous intent or scope before proceeding. When multiple choices exist, ask only about choices that change the overall outcome (with a recommendation); decide the rest and report what you settled.
 
 ## 2. Check Existing Records First
-To look up ongoing or past work (what was done or decided), start with `read` on session history: run `read(action: find)` with 1–2 keywords, and `read(action: recent)` if nothing matches. Inspect files and code next. For external facts (pricing, third-party docs, live service status), check the external source directly. Use the project's canonical starting index (such as a product graph) when available. Follow the `research` skill for whether to read directly or delegate and how to verify findings. Confirm retrieved material still matches current reality before relying on it, and build from scratch only when nothing suitable exists.
+When loaded context or `context.md` already links a living outline for the active work, read that outline first to see the current structure, conclusions, and open gaps before drilling into leaf files or older logs. To look up ongoing or past work (what was done or decided), start with `read` on session history: run `read(action: find)` with 1–2 keywords, and `read(action: recent)` if nothing matches. Inspect files and code next. For external facts (pricing, third-party docs, live service status), check the external source directly. Use the project's canonical starting index (such as a product graph) when available. Follow the `research` skill for whether to read directly or delegate and how to verify findings. Confirm retrieved material still matches current reality before relying on it, and build from scratch only when nothing suitable exists.
 
 ## 3. Align Problem, Goal, and Constraints
 - Present concise bullets for **Problem** (what is broken or missing), **Goal** (what should become possible), and **Constraints** (existing decisions and boundaries) and confirm with the user. Keep already-agreed items as agreed.
@@ -36,7 +36,17 @@ Before editing or building, classify the nature of the task:
   - **Tier 1 (Standard)**: regular feature, screen, or single API inside existing structure.
   - **Tier 2 (High-risk)**: DB schema, billing/credits, permissions, complex state transitions, or cross-module/external integrations.
   - Proceed according to the `development` skill.
-- For tasks that are neither (documentation cleanup, factual lookup), choose the execution mode in section 4.
+- For tasks that are neither (documentation, synthesis, factual lookup), choose the execution mode in section 4.
+
+### Maintain a Living Outline for Evolving or Long-Running Deliverables
+- **When to use** (by deliverable and task shape, independent of work-branch creation): establish a living outline whenever the work synthesizes two or more topics into a deliverable, spans multiple rounds of investigation or design, or accumulates decisions across a long-running effort.
+  - **Skip** for brief Q&A, single factual lookups, `development` Tier-0 simple edits, and short 1–2 step chores (even on an open work branch).
+  - **Reuse existing product canons**: when `PRD + graph patch + change plan` already govern a product change, follow the `product-planning` and `development` skills and use their top-level sections as the outline instead of creating a duplicate outline file.
+- **Form and update loop**:
+  - Organize by the deliverable's **subject/question tree** (not an action todo list) within ~1 screen: each section holds its title, current 1–2 sentence conclusion (or the question to answer if unresolved), status, and links to detail/evidence files.
+  - Use the target document's own headings for a single-file deliverable; use a `README.md` index (`work/YYYY-MM/YYYY-MM-DD-<name>/README.md`, or `work/<topic>/README.md` when shared across branches in a long-running session) with linked sub-files as details grow.
+  - Park untouched topics, unverified assumptions, and conflicting sources under **`Open Gaps`** rather than guessing prose upfront, and move overturned conclusions to **`Corrections`** so active sections keep only current valid values.
+  - Establish the skeleton before expanding uncertain prose, update and reorganize the outline first whenever findings or decisions arrive, and pass the outline path in `files` on every `save` so long-running threads and future conversations always keep it in view.
 
 ## 4. Choose Execution Mode
 Delegating keeps detailed execution out of this conversation's context, while the delegated context knows only what you pass it. Choose based on what knowledge the work requires and whether this conversation needs the fine-grained details afterward.
@@ -53,3 +63,4 @@ Delegating keeps detailed execution out of this conversation's context, while th
 - Do not block agents from reading primary sources (code, docs, data); filter out long prior conversation history and discarded drafts (conversational bias) instead, passing confirmed artifacts and essential background. Restrict cross-visibility only in dual-blind tasks (such as pre-deploy independent diffing), and state that boundary explicitly in the brief.
 - When unsure whether to build/review directly or delegate, delegate. Keep this conversation focused on agreements and packaged results; follow `research` for reading evidence.
 - Require delegated work to return the outcome plus anything that could change upstream decisions (constraints, exceptions, uncertainties) and source locations. Always verify returned work against the primary evidence or runtime proof.
+- For open-ended exploration (`research` Section 2), pass only the open questions rather than tentative outline slots so agents can surface new dimensions, then reorganize the living outline when results return. Pass the living outline path and target section when delegating focused drafting, targeted lookup, or implementation of a settled section.

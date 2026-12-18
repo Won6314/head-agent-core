@@ -232,15 +232,20 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
   assert.match(skill, /follow `research` for reading evidence\./);
   assert.match(INSTRUCTIONS, /- When: open one when starting work that will continue after aligning problem, goal, and constraints\./);
-  // Past or current work is looked up in the records first.
+  // Past or current work checks any linked living outline first, then looks up records.
   assert.match(
     INSTRUCTIONS,
-    /\n\nRead\n- What: [^\n]+\n- When: to look up current or past work \(what was done or decided\), start with `read`: `read\(action: find\)` with 1–2 keywords, then `read\(action: recent\)` if nothing matches\. Inspect files and code afterward\. Check external facts \(pricing, third-party docs, live service status\) directly at their source\.\n/,
+    /\n- Living outline: when the work maintains a living outline \(single-doc skeleton or `work\/\.\.\.\/README\.md` index\), update and reorganize that outline first/,
+  );
+  assert.match(
+    INSTRUCTIONS,
+    /\n\nRead\n- What: [^\n]+\n- When: if loaded context or `context\.md` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, to look up current or past work \(what was done or decided\), start with `read`: `read\(action: find\)` with 1–2 keywords, then `read\(action: recent\)` if nothing matches\. Inspect files and code afterward\. Check external facts \(pricing, third-party docs, live service status\) directly at their source\.\n/,
   );
   assert.match(
     skill,
-    /To look up ongoing or past work \(what was done or decided\), start with `read` on session history: run `read\(action: find\)` with 1–2 keywords, and `read\(action: recent\)` if nothing matches\. Inspect files and code next\. For external facts \(pricing, third-party docs, live service status\), check the external source directly\./,
+    /When loaded context or `context\.md` already links a living outline for the active work, read that outline first[^\n]+To look up ongoing or past work \(what was done or decided\), start with `read` on session history: run `read\(action: find\)` with 1–2 keywords, and `read\(action: recent\)` if nothing matches\. Inspect files and code next\. For external facts \(pricing, third-party docs, live service status\), check the external source directly\./,
   );
+  assert.match(skill, /### Maintain a Living Outline for Evolving or Long-Running Deliverables/);
   for (const step of [
     '## First Message in an Unconnected Conversation',
     'The user decides whether to persist it.',

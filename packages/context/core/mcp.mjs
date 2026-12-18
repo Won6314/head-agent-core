@@ -20,10 +20,11 @@ Save
 - When: save whenever a result or decision is reached. Include \`next\` if work continues; omit \`next\` and provide \`recap\` when done to close and merge the branch into main.
 - Referenced files: pass files the record depends on via \`save\`'s \`files\` parameter using full \`~/\` paths, and cite them in the body with markdown links or backticks so \`read\` can trace them.
 - Work files: place artifacts under \`<work-session-folder>/work/YYYY-MM/YYYY-MM-DD-<name>.md\` (or a same-named folder for multiple files). Move growing work to \`work/<topic>/\` and update record paths. Never place files inside \`work/<work-branch-name>/\` (reserved for branch \`history.md\`), and keep topic folder names distinct from work branch names. Pass target paths following this rule to forks and agents.
+- Living outline: when the work maintains a living outline (single-doc skeleton or \`work/.../README.md\` index), update and reorganize that outline first (current conclusions, open gaps, and corrections) before calling \`save\` or starting the next sub-task, include the outline's \`~/\` path in \`save\`'s \`files\` every time so long-running work keeps it in the 3 latest entries, and note updated sections in \`history\`.
 
 Read
 - What: inspect work session history without changing connections (\`read\`).
-- When: to look up current or past work (what was done or decided), start with \`read\`: \`read(action: find)\` with 1–2 keywords, then \`read(action: recent)\` if nothing matches. Inspect files and code afterward. Check external facts (pricing, third-party docs, live service status) directly at their source.
+- When: if loaded context or \`context.md\` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, to look up current or past work (what was done or decided), start with \`read\`: \`read(action: find)\` with 1–2 keywords, then \`read(action: recent)\` if nothing matches. Inspect files and code afterward. Check external facts (pricing, third-party docs, live service status) directly at their source.
 
 Todo
 - What: deferred tasks stored on the work session that persist after branches close.
@@ -102,7 +103,7 @@ export const DEFINITIONS = [
   ],
   [
     'save',
-    'Append one log entry to the active work branch (or main) for future conversations. `summary` is a single-line summary shown in the flow map; `history` is the body; `next` is a single-line next step when continuing. Pass dependent files in `files` as full `~/` paths (normalized automatically; missing paths are flagged) and reference them in `history` via markdown links or backticks so `read` find/files can trace them. Context shows the 3 latest branch entries in full and older ones as map lines. Omitting `next` on a work branch requires `recap` (full summary of the branch) and closes/merges the branch into main (`next` and `recap` are mutually exclusive).',
+    'Append one log entry to the active work branch (or main) for future conversations. `summary` is a single-line summary shown in the flow map; `history` is the body; `next` is a single-line next step when continuing. Pass dependent files in `files` as full `~/` paths (normalized automatically; missing paths are flagged) and reference them in `history` via markdown links or backticks so `read` find/files can trace them. When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save so long-running work keeps it in view, and note changed sections in `history`. Context shows the 3 latest branch entries in full and older ones as map lines. Omitting `next` on a work branch requires `recap` (full summary of the branch) and closes/merges the branch into main (`next` and `recap` are mutually exclusive).',
     {
       summary: string,
       history: string,

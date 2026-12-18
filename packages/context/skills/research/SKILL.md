@@ -41,5 +41,6 @@ Research outputs can contain errors, and outdated assumptions can be repeated id
 - For proposed approaches/solutions, require source references, working examples (if any), and unverified points for each option.
 - Verify decision-critical findings and chosen option evidence against the cited primary source before acting. If any citation is wrong, audit additional items from the same report.
 - Include exact source locations when recording or handing off your own research.
+- In multi-round or long-running work with a living outline, place verified findings into the matching outline sections (1–2 sentence current conclusion + citation), split/merge/reorder sections when findings reshape the structure, move overturned values to `Corrections`, and record remaining unknowns or source conflicts under `Open Gaps` before starting the next step.
 
 **Scope**: Facts and proposals gathered for decision-making. Not for built artifacts/code (verify those by runtime evidence per `development`).
