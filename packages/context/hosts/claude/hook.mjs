@@ -14,7 +14,7 @@ import { SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
-import { hookText } from '../../core/tf.mjs';
+import { hookText, radarTurn } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
@@ -40,6 +40,9 @@ import { readStart } from '../../core/start.mjs';
 //     the status, a member its short notice (core/tf.mjs hookText). A conversation that replaced
 //     one in the TF (continued, /clear) takes over its place; a spawned one fills its slot
 //     (HEAD_CONTEXT_TF_SLOT, or the tf_slot of its start file).
+// UserPromptSubmit (`radar`) runs on every prompt of every conversation: a managed TF's manager gets the TF's
+// radar when it changed since it last saw it (core/tf.mjs radarTurn); anything else gets nothing. A failure is
+// one line on stderr and the prompt goes on (exit code 0, no output).
 // Every tool of this server but setup (a project's, not a conversation's).
 const TOOL = /^mcp__plugin_head-context_session__(?!setup$)/;
 // Whether a conversation's records already carry the core this hook gives (its first part's line).
@@ -69,7 +72,9 @@ try {
     session_name: process.env.HEAD_CONTEXT_SESSION,
     origins: store.connection(input.session_id) ? [] : ancestry(project, input),
   });
-  if (event === 'PreToolUse' && TOOL.test(input.tool_name || '')) {
+  if (event === 'UserPromptSubmit') {
+    if (part === 'radar' && !input.agent_id) out('UserPromptSubmit', radarTurn(project, { host: 'claude', id: input.session_id }));
+  } else if (event === 'PreToolUse' && TOOL.test(input.tool_name || '')) {
     const { agent_id: _ignored, ...rest } = input.tool_input || {};
     const updatedInput = {
       ...rest,

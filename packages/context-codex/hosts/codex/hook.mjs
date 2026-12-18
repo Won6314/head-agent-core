@@ -14,7 +14,7 @@ import { writePresence, readPresence, engineFrom, take } from './threads.mjs';
 import { asMessage } from '../../core/inbox.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hookText } from '../../core/tf.mjs';
+import { hookText, radarTurn } from '../../core/tf.mjs';
 
 // Codex hooks. Codex says which start it is (source: startup, resume, clear, compact, fork);
 // hooks/codex-hooks.json turns its output cap off.
@@ -36,7 +36,9 @@ import { hookText } from '../../core/tf.mjs';
 //     fills its slot (HEAD_CONTEXT_TF_SLOT, or the start file's tf_slot).
 // UserPromptSubmit:
 //   inbox        — messages other conversations left for this one while it could not be
-//     woken (its engine is not the shared one), given with the prompt.
+//     woken (its engine is not the shared one), given with the prompt; after them, for a managed TF's
+//     manager, the TF's radar when it changed since it last saw it (core/tf.mjs radarTurn). A radar that
+//     fails is one line on stderr; the messages still go in.
 // SubagentStart:
 //   subagent     — a thread the conversation spawned (spawn_agent, fork or fresh) is a task
 //     inside it: one notice. Codex runs no SessionStart there, and its other hooks carry the
@@ -211,7 +213,13 @@ try {
           `head-context: 이 대화로 온 메시지 ${waiting.broken.length}개를 읽을 수 없어 전하지 못하고 따로 두었습니다: ${waiting.broken.join(', ')}`,
         ]
       : [];
-    const given = [...waiting.messages.map(asMessage), ...lost, ...takeNotices()].join('\n\n');
+    let radar = '';
+    try {
+      radar = radarTurn(project, { host: 'codex', id });
+    } catch (error) {
+      console.error(`head-context: ${error.message}`);
+    }
+    const given = [...waiting.messages.map(asMessage), ...lost, radar, ...takeNotices()].filter(Boolean).join('\n\n');
     if (given) fs.writeSync(1, `${hookOutput('UserPromptSubmit', { additionalContext: given })}\n`);
     waiting.done();
   } else if (input.hook_event_name === 'SessionStart' && (part === 'start' || START_PARTS.includes(part))) {
