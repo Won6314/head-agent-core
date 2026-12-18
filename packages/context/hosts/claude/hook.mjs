@@ -37,10 +37,14 @@ import { startReport, endReport, pruneReports } from '../../core/self-report.mjs
 //     line out (migrateImport) before giving the core. A conversation begun under 0.7 held
 //     the core through that import only, and on resume the host swaps in the CLAUDE.md as
 //     it is now: such a conversation (its records carry no core from this hook) gets it once.
-//   tf      — on start, /clear, compact and resume: a managed TF's manager gets its instructions and
-//     the status, a member its short notice (core/tf.mjs hookText). A conversation that replaced
-//     one in the TF (continued, /clear) takes over its place; a spawned one fills its slot
-//     (HEAD_CONTEXT_TF_SLOT, or the tf_slot of its start file).
+//   tf      — on start, /clear, compact and resume: a managed TF's manager gets its instructions, a
+//     member its short notice (core/tf.mjs hookParts). A conversation that replaced one in the TF
+//     (continued, /clear) takes over its place; a spawned one fills its slot (HEAD_CONTEXT_TF_SLOT,
+//     or the tf_slot of its start file).
+//   tf-radar — at the same starts, a manager's radar (unmarked; it marks it seen, so the first turn gets
+//     none): an output of its own, so the instructions never share a cap with it. It takes over a
+//     replaced manager's place too (whichever of the two runs first), but reads no start file (a
+//     slot is a member's).
 // UserPromptSubmit (`radar`) runs on every prompt of every conversation: a managed TF's manager gets the TF's
 // radar when it changed since it last saw it (core/tf.mjs radarTurn); anything else gets nothing. A failure is
 // one line on stderr and the prompt goes on (exit code 0, no output). Before the radar it marks the turn started in
@@ -216,15 +220,16 @@ try {
         const read = (id, transcript) => claudeSaves(transcript || (dir ? path.join(dir, `${id}.jsonl`) : null), id);
         out('SessionStart', store.recovery({ place, source, starts, read }));
       }
-    } else if (part === 'tf' && ['startup', 'clear', 'compact', 'resume'].includes(source)) {
+    } else if ((part === 'tf' || part === 'tf-radar') && ['startup', 'clear', 'compact', 'resume'].includes(source)) {
       const previous = () =>
         ancestry(project, input)
           .filter((l) => l.kind === 'continued' || l.kind === 'clear')
           .map((l) => l.conversation_id);
-      // A spawned member's place: its variable, or the start file its starter wrote (only this part reads
-      // a Claude start file, once, at the first start).
-      let slot = process.env.HEAD_CONTEXT_TF_SLOT;
-      if (!slot && source === 'startup')
+      const radar = part === 'tf-radar';
+      // A spawned member's place: its variable, or the start file its starter wrote (only the tf part reads
+      // a Claude start file, once, at the first start; the radar is a manager's, whose place is no slot).
+      let slot = radar ? null : process.env.HEAD_CONTEXT_TF_SLOT;
+      if (!radar && !slot && source === 'startup')
         try {
           slot = readStart(project, input.session_id, 'claude', { consume: true })?.tf_slot;
         } catch (error) {
@@ -236,7 +241,8 @@ try {
         previous,
         slot,
         pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
-        budget: HOOK_BUDGET,
+        text: !radar,
+        radar,
       });
       if (text) out('SessionStart', text);
     } else if (part === 'recent' && (source === 'compact' || source === 'clear')) {

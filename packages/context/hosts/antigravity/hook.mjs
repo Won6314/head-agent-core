@@ -18,7 +18,7 @@ import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf } from './process.mjs';
-import { hookText, radarTurn } from '../../core/tf.mjs';
+import { hookParts, radarTurn } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, maintenanceInput } from '../../core/self-report.mjs';
 
 const hookOutput = (parts) => ({
@@ -174,18 +174,17 @@ export async function runHook() {
         if (start) parts.push(guide(project, { host: 'antigravity' }));
         if (recovery) parts.push(recovery);
         if (clearedRecent) parts.push(clearedRecent);
-        // A managed TF's manager gets its instructions and the status, a member its notice; the
-        // conversation a /clear left hands its TF place over, a spawned one fills its slot (the
-        // variable, or its start file's tf_slot).
+        // A managed TF's manager gets its instructions and its radar (two steps; the radar unmarked, now
+        // seen), a member its notice; the conversation a /clear left hands its TF place over, a spawned
+        // one fills its slot (the variable, or its start file's tf_slot).
         try {
           parts.push(
-            hookText(project, {
+            ...hookParts(project, {
               host: 'antigravity',
               id,
               previous: cleared ? [cleared] : [],
               slot: process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot,
               pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
-              budget: HOOK_BUDGET,
             }),
           );
         } catch (error) {

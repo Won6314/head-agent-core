@@ -237,8 +237,9 @@ export const actions = {
     const goal = optionalLine(o.goal, 'goal');
     const permission = permissionOf(o.permission);
     const tf = T.withTf(who.project, (ctx) => T.promote(ctx, { name, title, goal, permission, ...who }).tf);
-    let text = `${T.managerText(who.project, tf, { pluginRoot: PLUGIN_ROOT })}\n\n현황판: ${T.boardFile(who.project, tf.name)}`;
-    T.seeTf(who.project, tf, who);
+    // The instructions and the radar (now seen), the same as the start hook gives.
+    const radar = T.seeTf(who.project, tf, who);
+    let text = `${[T.managerText(who.project, tf, { pluginRoot: PLUGIN_ROOT }), radar].filter(Boolean).join('\n\n')}\n\n현황판: ${T.boardFile(who.project, tf.name)}`;
     if (who.host === 'codex' && tf.permission === 'project' && !sandboxWorks(who.project)) text += `\n\n${T.W1}`;
     return text;
   },

@@ -73,7 +73,7 @@ test('T1 promote: one tf.json, the second promote changes nothing, the manager t
     /^# 관리 TF 관리자\n이 대화는 관리 TF '첫 TF'\(tf1\)의 관리자다\. 현황판: `[^`]+board\.html` 관리 스크립트: `node [^`]+scripts\/tf\.mjs`/,
   );
   assert.ok(first.includes(MANAGER_BODY));
-  assert.match(first, /# 관리 TF '첫 TF' \(tf1\) — 열림\n목표: 목표 한 줄\n관리자: claude:m1/);
+  assert.ok(first.includes(`${MANAGER_BODY}\n\n[tf:tf1]\nask:\nmem:\n\n현황판: `));
   assert.match(first, /현황판: .*\.head\/tf\/tf1\/board\.html/);
   const once = read(dir, 'tf1');
   assert.deepEqual(
@@ -170,8 +170,9 @@ test('T3 the calling conversation: the nearest app among the ancestors and its s
     ['antigravity', 'a1'],
     ['claude', 'm1'],
   ]) {
-    const out = ok(tf(dir, host, id, ['promote', '--name', `p-${host}`]));
-    assert.match(out, new RegExp(`관리자: ${host}:${id}`));
+    ok(tf(dir, host, id, ['promote', '--name', `p-${host}`]));
+    const { manager } = read(dir, `p-${host}`);
+    assert.deepEqual([manager.host, manager.id], [host, id]);
   }
   assert.match(refused(tf(dir, 'claude', null, ['status'])), /이 대화를 알아내지 못했습니다/);
 });
@@ -306,7 +307,7 @@ test('T7 a spawned place is filled by the first start hook (HEAD_CONTEXT_TF_SLOT
   assert.match(refused(tf(dir, 'codex', 'new-x', ['address', '작업'])), /^구성원은 "관리자" 주소만 받습니다\.$/);
 });
 
-test('T8 the start hook follows /clear and continuation, gives the manager its instructions and status (resume too), cut to the cap', () => {
+test('T8 the start hook follows /clear and continuation, gives the manager its instructions and radar (resume too), every radar line kept', () => {
   const dir = project();
   connect(dir, 'codex', 'X');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
@@ -315,7 +316,6 @@ test('T8 the start hook follows /clear and continuation, gives the manager its i
   const m2 = T.hookText(dir, { host: 'claude', id: 'M2', previous: () => ['m1'] });
   assert.ok(m2.startsWith("# 관리 TF 관리자\n이 대화는 관리 TF '하나'(tf1)의 관리자다."));
   assert.ok(m2.includes(MANAGER_BODY));
-  assert.match(m2, /관리자: claude:M2/);
   assert.deepEqual(read(dir, 'tf1').manager.previous, ['m1']);
   assert.equal(read(dir, 'tf1').manager.id, 'M2');
   // A Codex member's /clear through a start file's previous.
@@ -377,21 +377,26 @@ test('T8 the start hook follows /clear and continuation, gives the manager its i
   );
   // Not in a TF: nothing.
   assert.equal(T.hookText(dir, { host: 'claude', id: 'other' }), '');
-  // A status longer than the cap: cut, with where the whole is.
+  // A status longer than the cap: the instructions whole in the tf part, every member in the tf-radar part.
   T.withTf(dir, (ctx) => {
     const t = ctx.get('tf1');
     for (let i = 0; i < 300; i++)
       T.reserve(ctx, t, { role: `일${i}`, host: 'claude', id: `id${i}`, slot: `s${i}`, session: 's1' });
     for (let i = 0; i < 10; i++) T.boardLine(ctx, t, 'done', { text: '끝난 일 '.repeat(30) });
   });
-  const cut = runHook(
-    { hook_event_name: 'SessionStart', session_id: 'M2', source: 'compact', cwd: dir },
-    { env: { CLAUDE_PROJECT_DIR: dir }, part: 'tf' },
-  );
-  const text = JSON.parse(cut).hookSpecificOutput.additionalContext;
+  const started = (part) =>
+    JSON.parse(
+      runHook(
+        { hook_event_name: 'SessionStart', session_id: 'M2', source: 'compact', cwd: dir },
+        { env: { CLAUDE_PROJECT_DIR: dir }, part },
+      ),
+    ).hookSpecificOutput.additionalContext;
+  const text = started('tf');
   assert.ok(text.length <= HOOK_BUDGET, String(text.length));
-  assert.ok(text.includes(MANAGER_BODY));
-  assert.match(text, /전체: `node [^`]+\/scripts\/tf\.mjs status`$/);
+  assert.ok(text.endsWith(MANAGER_BODY));
+  const radar = started('tf-radar');
+  assert.match(radar, /^\[tf:tf1\]\nask:\nmem: 작업=run /);
+  for (let i = 0; i < 300; i++) assert.ok(radar.includes(` 일${i}=run`), String(i));
   assert.ok(T.statusText(dir, read(dir, 'tf1')).length > HOOK_BUDGET);
 });
 
@@ -745,8 +750,11 @@ test('0.10.1 the project is the folder the app recorded for the conversation, fr
     ['claude', 'm1'],
     ['codex', 'x1'],
     ['antigravity', 'a1'],
-  ])
-    assert.match(ok(from(outer, host, id, ['promote', '--name', `p-${host}`])), new RegExp(`관리자: ${host}:${id}`));
+  ]) {
+    ok(from(outer, host, id, ['promote', '--name', `p-${host}`]));
+    const { manager } = read(dir, `p-${host}`);
+    assert.deepEqual([manager.host, manager.id], [host, id]);
+  }
   assert.deepEqual(
     T.allTfs(dir).map((t) => t.name),
     ['p-antigravity', 'p-claude', 'p-codex'],
@@ -1086,20 +1094,20 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   const hooked = T.hookText(dir, { host: 'claude', id: 'g1' });
   assert.match(hooked, /관리자에게 올리고 계속한다\. 올릴 때 넷을 적는다/);
   assert.doesNotMatch(hooked, /사용자 결정이 필요하면 관리자를 거친다/);
-  const manager = T.hookText(dir, { host: 'claude', id: 'm1', budget: HOOK_BUDGET });
+  const manager = T.hookText(dir, { host: 'claude', id: 'm1', radar: false });
   assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
   for (const said of [
-    '## 사용자에게 올리기',
-    '- 거르기: 구성원이 올린 것 가운데 합의한 결과에 이르는 방법의 선택은 관리자가 정해 그 구성원에게 바로 답한다. 결과나 방향을 바꾸는 선택, 되돌리기 어려운 일, 밖으로 나가는 일',
-    '- 묶기: 같은 주제이거나 서로 엮인 것은 정할 것 하나로 묶는다.',
-    '`board --part checkpoint --member <맡은 일> --member <맡은 일> … [--title <짧은 이름, 20자 이하>]`',
-    '일부만 돌아왔을 때는 올리지 않는다.',
-    '`board --part raise --text <올리는 요지 한 줄>`',
-    '- 사용자가 한꺼번에 답하면 답을 구성원별로 나눠 전하고',
-    '- 필수 확인: 사용자가 어떤 일을 자기가 꼭 확인해야 한다고 직접 짚었을 때만 그 정할 것이나 구성원 줄에 필수 확인을 붙인다',
-    '--text <사용자가 말한 알릴 조건, 사용자 말 그대로>`',
-    '관리자가 중요해 보인다고 스스로 붙이지 않고, 조건을 지어 넣지도 않는다(기본값 없음).',
-    '`board --part due (--key <정할 것> | --role <맡은 일>) --text <무엇을 보고 그렇게 봤나>`',
+    '## Raising to the User',
+    '- Filter: of what members raise, a choice of method for reaching the agreed result is decided by the manager, who answers that member right away. A choice that changes the result or direction, something hard to undo, and something that goes outside',
+    '- Bundle: things on the same topic or tied to each other are bundled into one decision item.',
+    '`board --part checkpoint --member <role> --member <role> … [--title <short name, ≤20 chars>]`',
+    'When only some have come back, do not raise.',
+    '`board --part raise --text <one-line gist of what is raised>`',
+    '- When the user answers all at once, split the answers by member and pass them on',
+    '- Must-check (`필수 확인`): only when the user has directly pointed out that they themselves must check something, attach it to that decision item or member row',
+    '--text <the notify condition the user stated, in the user\'s own words>`',
+    'The manager does not attach one by itself because something looks important, and does not make up a condition (there is no default).',
+    '`board --part due (--key <decision item> | --role <role>) --text <what you saw that made you judge so>`',
   ])
     assert.ok(manager.includes(said), said);
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
@@ -1321,10 +1329,10 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
 test('0.10.5 the manager instructions and the skill: one broad line on choosing a model, no model named', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(body, /`spawn --role <맡은 일> --session <작업 세션> --prompt <첫 지시> \[--model <모델>\] \[--effort <추론 강도>\]`/);
+  assert.match(body, /`spawn --role <role> --session <work session> --prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
   assert.match(
     body,
-    /^- 모델과 추론 강도는 맡길 일의 무게에 맞게 골라 주고, 사용자가 모델을 말했으면 그대로 따르며, 판단이 서지 않으면 주지 않는다\(그 앱의 기본으로 뜬다\)\./m,
+    /^- Choose the model and reasoning effort to match the weight of the work; if the user named a model, follow it as stated; if you cannot judge, give neither \(it starts with the app's default\)\./m,
   );
   assert.match(skill, /\[--model <model>\] \[--effort <reasoning effort>\]/);
   for (const text of [body, skill])
@@ -1531,7 +1539,7 @@ test('status --key / --role: one ask or one member line, whole (text, waiting, d
   assert.match(refused(tf(dir, 'claude', 'm1', ['status', '--role', '없음'])), /^이 TF에 '없음' 구성원이 없습니다\.$/);
 });
 
-test('start hook over its cap: asks text and member detail folded first, every line kept; rows cut only when folding is not enough', () => {
+test('start text of a big TF: the instructions whole and the radar with every ask and member, no status body', () => {
   const dir = project();
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tff']));
   T.withTf(dir, (ctx) => {
@@ -1545,16 +1553,18 @@ test('start hook over its cap: asks text and member detail folded first, every l
     for (let i = 0; i < 10; i++) T.boardLine(ctx, t, 'done', { text: `끝난 일 ${i}` });
   });
   assert.ok(T.statusText(dir, read(dir, 'tff')).length > HOOK_BUDGET);
-  const text = T.hookText(dir, { host: 'claude', id: 'm1', budget: HOOK_BUDGET });
-  assert.ok(text.length <= HOOK_BUDGET, String(text.length));
-  assert.match(text, /## 정할 것 \(9\)\n/);
-  assert.match(text, /## 구성원 \(12\)\n/);
-  assert.equal((text.match(/^- \[끝남\] 끝난 일/gm) || []).length, 10);
-  assert.doesNotMatch(text, /본문 본문|상세 상세/);
-  assert.match(text, /\n정할 것 본문·구성원 상세는 접음: `node [^`]+\/scripts\/tf\.mjs status --key <key>` \/ `--role <맡은 일>`$/);
+  const text = T.hookText(dir, { host: 'claude', id: 'm1' });
+  assert.ok(text.includes(MANAGER_BODY));
+  assert.ok(
+    text.endsWith(
+      `\n\n[tf:tff]\nask: ${Array.from({ length: 9 }, (_, i) => `k${i}`).join(' ')}\nmem: ${Array.from({ length: 12 }, (_, i) => `일_${i}=wait`).join(' ')}`,
+    ),
+    text.slice(-400),
+  );
+  assert.doesNotMatch(text, /본문 본문|상세 상세|## 정할 것|끝난 일|접음/);
 });
 
-test('radar hooks: Claude UserPromptSubmit radar, Codex inbox (after the messages), Antigravity PreInvocation (not on a restore); none for a task, a non-manager, or a failure', () => {
+test('radar hooks: Claude UserPromptSubmit radar, Codex inbox (after the messages), Antigravity PreInvocation (a restore: the start radar only); none for a task, a non-manager, or a failure', () => {
   const dir = project();
   connect(dir, 'claude', 'c1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfh']));
@@ -1616,7 +1626,8 @@ test('radar hooks: Claude UserPromptSubmit radar, Codex inbox (after the message
   assert.equal(inbox({ session_id: 'x1' }).text, '', 'the message went once');
 
   // Antigravity: the start text marks it seen; each invocation after gives the radar once per change; an
-  // invocation that puts the start text back (a new CHECKPOINT) gives no radar beside it.
+  // invocation that puts the start text back (a new CHECKPOINT) gives the start radar once, unmarked, as its own
+  // step, and no turn radar beside it.
   const ag = project();
   connect(ag, 'antigravity', 'g1');
   connect(ag, 'claude', 'c1');
@@ -1648,6 +1659,6 @@ test('radar hooks: Claude UserPromptSubmit radar, Codex inbox (after the message
   );
   const restored = agy('PreInvocation', 5);
   assert.ok(restored.some((s) => s.startsWith('# 관리 TF 관리자')));
-  assert.deepEqual(radarOf(restored), []);
+  assert.deepEqual(radarOf(restored), ['[tf:tfg]\nask:\nmem: 다=done']);
   assert.deepEqual(radarOf(agy('PreInvocation', 6)), []);
 });

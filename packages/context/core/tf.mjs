@@ -797,15 +797,14 @@ export function renderBoard(project, tf) {
   atomicText(path.join(dir, 'board.js'), `tfBoard(${JSON.stringify(boardData(project, tf))});\n`);
 }
 
-// ②-7 status: the TF as text. `fold` leaves out an ask's text and a member's detail (status --key/--role opens
-// them); fittedStatus shortens it to fit the start hook's cap.
-const askLine = (a, { fold = false } = {}) =>
-  `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text && !fold ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${a.must ? ` · ${markLine(a.must, a.since || a.at)}` : ''}`;
-function memberLine(project, m, { fold = false } = {}) {
+// ②-7 status: the TF as text (status; status --key/--role opens one ask or member line whole).
+const askLine = (a) =>
+  `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${a.must ? ` · ${markLine(a.must, a.since || a.at)}` : ''}`;
+function memberLine(project, m) {
   const last = lastTurn(project, m.host, m.id);
   const report = lastReport(project, m.host, m.id);
   return [
-    `${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail && !fold ? ` · 상세: ${m.detail}` : ''}`,
+    `${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail ? ` · 상세: ${m.detail}` : ''}`,
     m.id ? `${m.host}:${m.id}` : `${m.host}: 띄우는 중`,
     ...(modelLine(m) ? [modelLine(m)] : []),
     ...(running(project, m) ? ['도는 중'] : []),
@@ -814,7 +813,7 @@ function memberLine(project, m, { fold = false } = {}) {
     ...(m.must ? [markLine(m.must, m.status === '기다림' && m.status_at ? m.status_at : m.must.at)] : []),
   ].join(' · ');
 }
-function statusLines(project, tf, { fold = false } = {}) {
+function statusLines(project, tf) {
   const head = [
     `# 관리 TF '${tf.title}' (${tf.name}) — ${isOpen(tf) ? '열림' : `닫힘${tf.closed_at ? ` ${tf.closed_at}` : ''}`}`,
     `목표: ${tf.goal || '(없음)'}`,
@@ -825,13 +824,13 @@ function statusLines(project, tf, { fold = false } = {}) {
     head.push(
       `체크포인트${c.title ? ` '${c.title}'` : ''}: 돌아옴 ${c.back}/${c.roles.length}${c.roles.length ? ` (${c.roles.map((r) => `${r.role} ${r.left ? '빠짐' : r.back ? '돌아옴' : '아직'}`).join(', ')})` : ''} · ${c.raised_at ? `올림 ${c.raised_at}${c.early ? ` (먼저: ${c.early})` : ''}` : '모으는 중(다 돌아오면 raise)'}`,
     );
-  const asks = (tf.asks || []).map((a) => `- ${askLine(a, { fold })}`);
-  const members = current(tf).map((m) => `- ${memberLine(project, m, { fold })}`);
+  const asks = (tf.asks || []).map((a) => `- ${askLine(a)}`);
+  const members = current(tf).map((m) => `- ${memberLine(project, m)}`);
   const recent = (tf.recent || []).map((r) => `- [${r.kind}] ${r.text}`);
   const left = (tf.members || []).filter((m) => m.removed_at).length;
   return { head, asks, members, recent, left };
 }
-function joinStatus({ head, asks, members, recent, left }, more = '') {
+function joinStatus({ head, asks, members, recent, left }) {
   return [
     ...head,
     `## 정할 것 (${asks.length})`,
@@ -841,7 +840,6 @@ function joinStatus({ head, asks, members, recent, left }, more = '') {
     `## 최근`,
     ...recent,
     `풀린 구성원: ${left}`,
-    ...(more ? [more] : []),
   ].join('\n');
 }
 export const statusText = (project, tf) => joinStatus(statusLines(project, tf));
@@ -850,27 +848,9 @@ export function statusItem(project, tf, o) {
   const { item } = marked(tf, o);
   return given(o.key) ? askLine(item) : memberLine(project, item);
 }
-// Fit the status into `budget` characters: first every ask's text and member's detail is folded (one line says
-// how to open them); only when that is still too long, recent lines go (oldest first), then member lines from the
-// end, then asks, and the cut status says where the whole is.
-function fittedStatus(project, tf, budget, pluginRoot) {
-  const whole = joinStatus(statusLines(project, tf));
-  if (whole.length <= budget) return whole;
-  const script = `node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}`;
-  const folded = `정할 것 본문·구성원 상세는 접음: \`${script} status --key <key>\` / \`--role <맡은 일>\``;
-  const parts = statusLines(project, tf, { fold: true });
-  const fits = joinStatus(parts, folded);
-  if (fits.length <= budget) return fits;
-  const more = `${folded}\n전체: \`${script} status\``;
-  const cut = { ...parts, asks: [...parts.asks], members: [...parts.members], recent: [...parts.recent] };
-  for (const list of ['recent', 'members', 'asks'])
-    while (cut[list].length && joinStatus(cut, more).length > budget) cut[list].pop();
-  const text = joinStatus(cut, more);
-  return text.length > budget ? text.slice(0, Math.max(0, budget - more.length - 2)) + '\n' + more : text;
-}
-
 // The radar (관리 TF 레이더): the TF as three lines of names and one-word states, put in front of a manager's turn
-// when it changed since the manager last saw it (instructions/TF_MANAGER.md says how to read it):
+// when it changed since the manager last saw it, and once beside its instructions at a start, compact or /clear
+// (instructions/TF_MANAGER.md says how to read it):
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
 //   ask: <key>[!must] …
 //   mem: <role>=<state>[/<kind>][>][!][must] …
@@ -878,7 +858,7 @@ function fittedStatus(project, tf, budget, pluginRoot) {
 // > (its turn running now) comes and goes by itself: the seen comparison leaves it out.
 // What the manager last saw is kept per TF in .head/state/tf-seen/<TF>.json, with the manager conversation that
 // saw it: {manager: 'host:id', text, head, asks: {key: token}, mem: {role: token}, at}. Only the manager's own
-// outputs write it (the start hook's manager text, the turn's radar, board, the whole status, promote).
+// outputs write it (the start hook's radar, the turn's radar, board, the whole status, promote).
 const RADAR_STATE = { 진행: 'run', 기다림: 'wait', 막힘: 'block', 끝남: 'done' };
 const WARN = new Set(['block', 'err']);
 const TURN_FAILED = new Set(['failed', 'denied']);
@@ -950,14 +930,18 @@ function writeSeen(project, tf, host, id, rows) {
     at: nowIso(),
   });
 }
-// The manager has just seen the TF whole (its start text, board, status, promote): the next turn gets no radar
-// unless something changes. A failure only means the radar comes once more: told on stderr, never in the way.
+// The manager has just seen the TF (its start radar, board, status, promote): the next turn gets no radar unless
+// something changes. Gives the radar it saw, unmarked ('' when it could not be read). A failure only means the
+// radar comes once more: told on stderr, never in the way.
 export function seeTf(project, tf, { host, id }) {
+  let rows = null;
   try {
-    writeSeen(project, tf, host, id, radarRows(project, tf));
+    rows = radarRows(project, tf);
+    writeSeen(project, tf, host, id, rows);
   } catch (error) {
     console.error(`head-context: 레이더 본 것을 남기지 못했습니다: ${error.message}`);
   }
+  return rows ? radarText(rows) : '';
 }
 // The turn's radar for one conversation: '' unless it manages an open TF whose radar changed since it last saw it;
 // then the radar with the changed lines marked (all of it unmarked when it saw none), and it is now seen.
@@ -972,13 +956,12 @@ export function radarTurn(project, { host, id }) {
   writeSeen(project, tf, host, id, rows);
   return radarText(rows, seen);
 }
-// The manager's text: who it is, the manager instructions (instructions/TF_MANAGER.md) and the
-// status. promote prints it; the start hook puts it in again after a compact, /clear or restart.
-export function managerText(project, tf, { budget = Infinity, pluginRoot = PLUGIN } = {}) {
+// The manager's text: who it is and the manager instructions (instructions/TF_MANAGER.md), whole. The radar
+// (seeTf) goes with it, never the status: promote prints both; the start hook puts both in again after a
+// compact, /clear or restart.
+export function managerText(project, tf, { pluginRoot = PLUGIN } = {}) {
   const head = `# 관리 TF 관리자\n이 대화는 관리 TF '${tf.title}'(${tf.name})의 관리자다. 현황판: \`${boardFile(project, tf.name)}\` 관리 스크립트: \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}\``;
-  const body = fs.readFileSync(MANAGER_FILE, 'utf8').trim();
-  const fixed = `${head}\n\n${body}\n\n`;
-  return fixed + fittedStatus(project, tf, Math.max(0, budget - fixed.length), pluginRoot);
+  return `${head}\n\n${fs.readFileSync(MANAGER_FILE, 'utf8').trim()}`;
 }
 // Where the manager works, as its connection says: '<work session>/<work branch>' (main: '<session>/메인').
 function managerPlace(project, tf) {
@@ -1005,13 +988,16 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
 }
 export const releasedText = (tf) => `관리 TF '${tf.title}'에서 풀렸습니다. 이제 관리자에게 보고하지 않아도 됩니다.`;
 
-// ②-8 the start hook's tf part. previous: the conversations this one replaced (ids, or a function
-// giving them, asked only when this conversation is not in an open TF already). slot: the
-// HEAD_CONTEXT_TF_SLOT a spawned conversation starts with (<TF name>/<slot>).
-export function hookText(project, { host, id, previous = [], slot, pluginRoot = PLUGIN, budget = Infinity }) {
-  if (!id || !ID.test(id)) return '';
+// ②-8 the start hook's tf part, as its parts: a manager's [instructions, radar] (the radar unmarked, and now
+// seen), a member's [notice], [] outside an open TF. previous: the conversations this one replaced (ids, or a
+// function giving them, asked only when this conversation is not in an open TF already). slot: the
+// HEAD_CONTEXT_TF_SLOT a spawned conversation starts with (<TF name>/<slot>). text: false leaves out the
+// instructions and the notice, radar: false the radar (then nothing is marked seen): a host that puts them in
+// as two outputs asks for each.
+export function hookParts(project, { host, id, previous = [], slot, pluginRoot = PLUGIN, text = true, radar = true }) {
+  if (!id || !ID.test(id)) return [];
   const open = allTfs(project).filter(isOpen);
-  if (!open.length) return '';
+  if (!open.length) return [];
   const known = open.some((tf) => roleOf(tf, host, id));
   const before = known ? [] : (typeof previous === 'function' ? previous() : previous || []).filter(Boolean);
   const [slotTf, slotId] = typeof slot === 'string' && slot.includes('/') ? slot.split('/') : [null, null];
@@ -1029,15 +1015,17 @@ export function hookText(project, { host, id, previous = [], slot, pluginRoot = 
     });
   for (const tf of tfs) {
     const who = roleOf(tf, host, id);
-    if (who?.role === 'manager') {
-      const text = managerText(project, tf, { budget, pluginRoot });
-      seeTf(project, tf, { host, id });
-      return text;
-    }
-    if (who?.role === 'member') return memberText(project, tf, who.member, { pluginRoot });
+    if (who?.role === 'manager')
+      return [
+        ...(text ? [managerText(project, tf, { pluginRoot })] : []),
+        ...(radar ? [seeTf(project, tf, { host, id })] : []),
+      ].filter(Boolean);
+    if (who?.role === 'member') return text ? [memberText(project, tf, who.member, { pluginRoot })] : [];
   }
-  return '';
+  return [];
 }
+// The same as one text (a host that puts the tf part in as one output): the parts a blank line apart.
+export const hookText = (project, o) => hookParts(project, o).join('\n\n');
 // What a spawned conversation starts with: its work session and its TF place, which its first start hook fills.
 export const memberEnv = (name, slot, session) => ({ HEAD_CONTEXT_SESSION: session, HEAD_CONTEXT_TF_SLOT: `${name}/${slot}` });
 // The same as a start file (core/start.mjs): what a starter that learns the conversation's id only once it

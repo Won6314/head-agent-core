@@ -31,8 +31,8 @@ import { startReport, endReport, pruneReports } from '../../core/self-report.mjs
 //   recovery — after a compaction, or at the start of a conversation that replaces another
 //     (a start file's previous): what to do first, this conversation's record map, and after a
 //     /clear the last exchanges of the conversation it replaced.
-//   tf       — a managed TF's manager gets its instructions and the status, a member its short
-//     notice (core/tf.mjs hookText), on every start but a fork, resume included. A conversation
+//   tf       — a managed TF's manager gets its instructions and its radar (unmarked, now seen), a member
+//     its short notice (core/tf.mjs hookText), on every start but a fork, resume included. A conversation
 //     that replaces one in the TF (a start file's previous) takes over its place; a spawned one
 //     fills its slot (HEAD_CONTEXT_TF_SLOT, or the start file's tf_slot).
 // UserPromptSubmit:
@@ -137,7 +137,6 @@ function startPart(name, s) {
         previous: [start?.previous].filter(Boolean),
         slot: process.env.HEAD_CONTEXT_TF_SLOT || start?.tf_slot,
         pluginRoot: PLUGIN_ROOT,
-        budget: HOOK_BUDGET,
       }) || null
     );
   }
