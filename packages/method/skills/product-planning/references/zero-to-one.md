@@ -29,6 +29,6 @@ Read when first setting up a new product that has no code. In a new app, coding 
 
 ## 5. Get the First Release Baseline Approved and Join the Everyday Cycle
 
-- Until the first release, without the operating cycle (requirements, graph patch, pre-deploy comparison), keep things up by directly editing the source documents and code to match the development base branch and rebuilding the graph.
+- Until the first release, without the operating cycle (requirements, graph patch, pre-deploy diff), keep things up by directly editing the source documents and code to match the development base branch and rebuilding the graph.
 - At the first release commit, get human approval and confirm that version as the first baseline snapshot.
-- Every change after that goes through the everyday cycle (requirement -> PRD and graph patch -> dev planning -> plan review -> implementation and QA -> pre-deploy comparison -> deploy).
+- Every change after that goes through the everyday cycle (requirement -> PRD and graph patch -> dev planning -> plan review -> implementation and QA -> pre-deploy diff -> deploy).

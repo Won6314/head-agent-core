@@ -1089,17 +1089,17 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   const manager = T.hookText(dir, { host: 'claude', id: 'm1', budget: HOOK_BUDGET });
   assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
   for (const said of [
-    '## Raising to the User',
-    '- Filter: of what members raise, a choice of method for reaching the agreed result is decided by the manager, who answers that member right away. A choice that changes the result or direction, something hard to undo, and something that goes outside',
-    '- Bundle: things on the same topic or tied to each other are bundled into one decision item.',
-    '`board --part checkpoint --member <role> --member <role> … [--title <short name, ≤20 chars>]`',
-    'When only some have come back, do not raise.',
-    '`board --part raise --text <one-line gist of what is raised>`',
-    '- When the user answers all at once, split the answers by member and pass them on',
-    '- Must-check (`필수 확인`): only when the user has directly pointed out that they themselves must check something, attach it to that decision item or member row',
-    '--text <the notify condition the user stated, in the user\'s own words>`',
-    'The manager does not attach one by itself because something looks important, and does not make up a condition (there is no default).',
-    '`board --part due (--key <decision item> | --role <role>) --text <what you saw that made you judge so>`',
+    '## 사용자에게 올리기',
+    '- 거르기: 구성원이 올린 것 가운데 합의한 결과에 이르는 방법의 선택은 관리자가 정해 그 구성원에게 바로 답한다. 결과나 방향을 바꾸는 선택, 되돌리기 어려운 일, 밖으로 나가는 일',
+    '- 묶기: 같은 주제이거나 서로 엮인 것은 정할 것 하나로 묶는다.',
+    '`board --part checkpoint --member <맡은 일> --member <맡은 일> … [--title <짧은 이름, 20자 이하>]`',
+    '일부만 돌아왔을 때는 올리지 않는다.',
+    '`board --part raise --text <올리는 요지 한 줄>`',
+    '- 사용자가 한꺼번에 답하면 답을 구성원별로 나눠 전하고',
+    '- 필수 확인: 사용자가 어떤 일을 자기가 꼭 확인해야 한다고 직접 짚었을 때만 그 정할 것이나 구성원 줄에 필수 확인을 붙인다',
+    '--text <사용자가 말한 알릴 조건, 사용자 말 그대로>`',
+    '관리자가 중요해 보인다고 스스로 붙이지 않고, 조건을 지어 넣지도 않는다(기본값 없음).',
+    '`board --part due (--key <정할 것> | --role <맡은 일>) --text <무엇을 보고 그렇게 봤나>`',
   ])
     assert.ok(manager.includes(said), said);
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
@@ -1321,10 +1321,10 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
 test('0.10.5 the manager instructions and the skill: one broad line on choosing a model, no model named', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(body, /`spawn --role <role> --session <work session> --prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
+  assert.match(body, /`spawn --role <맡은 일> --session <작업 세션> --prompt <첫 지시> \[--model <모델>\] \[--effort <추론 강도>\]`/);
   assert.match(
     body,
-    /^- Choose the model and reasoning effort to match the weight of the work; if the user named a model, follow it as stated; if you cannot judge, give neither \(it starts with the app's default\)\./m,
+    /^- 모델과 추론 강도는 맡길 일의 무게에 맞게 골라 주고, 사용자가 모델을 말했으면 그대로 따르며, 판단이 서지 않으면 주지 않는다\(그 앱의 기본으로 뜬다\)\./m,
   );
   assert.match(skill, /\[--model <model>\] \[--effort <reasoning effort>\]/);
   for (const text of [body, skill])

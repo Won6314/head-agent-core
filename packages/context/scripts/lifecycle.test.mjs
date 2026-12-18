@@ -245,7 +245,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   );
   assert.match(
     INSTRUCTIONS,
-    /\n\nRead\n- What: [^\n]+\n- When: if loaded context or `context\.md` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, when looking for current or past work \(what was done, what was decided\), use `read` first: `read\(action: find\)` with one or two words from the question, and `read\(action: recent\)` if nothing matches\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\./,
+    /\n\nRead\n- What: [^\n]+\n- When: if loaded context or `context\.md` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, when looking for current or past work \(what was done, what was decided\), use `read` first: `read\(action: find\)` with one or two words from the question, and `read\(action: recent\)` if nothing matches\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\.\n/,
   );
   assert.match(
     skill,
@@ -298,6 +298,15 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   for (const text of [save, INSTRUCTIONS])
     for (const gone of ['넣지 않습니다', '먼저 파일로 남기', '근거 파일 링크', '파일에 빠진 내용'])
       assert.ok(!text.includes(gone), gone);
+  // The same four in English: the server text keeps no rule about putting content in a file first.
+  for (const text of [save, INSTRUCTIONS])
+    for (const gone of [
+      /\b(do|does|is|are) not (put|include|place)\b/i,
+      /\b(leave|save|write) (it|them|the content|the work) (as|to|in) a file first\b/i,
+      /\bevidence[- ]file links?\b/i,
+      /\b(missing|left out) (from|of) the file\b/i,
+    ])
+      assert.doesNotMatch(text, gone);
   const files = DEFINITIONS.find((t) => t.name === 'save').inputSchema.properties.files;
   assert.deepEqual([files.type, files.items.type], ['array', 'string']);
 });

@@ -42,12 +42,12 @@ When you search by scanning files directly, it is hard to know whether there is 
 
 **Rules**
 - When starting planning or investigating an app's internals, first check in the graph the current behavior flow of that part, the existing policies, and the related code, data, and metrics.
-- After narrowing with the graph which primary sources (code, documents, data) to read, read those sources directly to confirm. How to read and attach evidence follows the research skill. Investigate directly in the primary sources whatever was not found in the graph, and note along with it that it was not in the graph.
+- After narrowing with the graph which primary sources (code, documents, data) to read, read those sources directly to confirm. How to read and attach evidence follows the `research` skill. Investigate directly in the primary sources whatever was not found in the graph, and note along with it that it was not in the graph.
 - If the graph's code or data information differs from the actual primary source, the graph has not been updated yet, so take the primary source as the standard.
 - If the graph's policy or planning-document content differs from how the actual code behaves, you cannot conclude whether it is a bug or the plan has changed. If that difference affects the judgment being made now, confirm with the user.
 - When recording or reporting, write separately what was confirmed in the primary source and what was seen only in the graph. Write the differences found in the work log of the current work.
 
-**Scope**: Planning for an app with a product graph, investigating its internal structure, code, policies, and metrics, and judging whether the current behavior is intended. For an app without a graph, investigate the primary sources directly as the research skill says.
+**Scope**: Planning for an app with a product graph, investigating its internal structure, code, policies, and metrics, and judging whether the current behavior is intended. For an app without a graph, investigate the primary sources directly as the `research` skill says.
 
 ## 5. Take the Procedure That Fits the Situation
 

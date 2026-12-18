@@ -1,6 +1,6 @@
 # Tier 1–2 Dev Planning, Plan Review, and Implementation Delegation
 
-Read when continuing, after the plan is agreed, a change that Section 7 of SKILL.md set as Tier 1 or Tier 2. The order is `independent dev planning -> lead (HEAD) confirmation -> one blank-slate plan review -> implementation`. Tier 0 does not use this document.
+Read when continuing, after the plan is agreed, a change that Section 7 of SKILL.md set as Tier 1 or Tier 2. The order is `independent dev planning -> lead (HEAD) confirmation -> one blind plan review -> implementation`. Tier 0 does not use this document.
 
 ## 1. Set Up Independent Dev Planning in a Fresh Context Without the Preceding Planning Conversation
 
@@ -24,7 +24,7 @@ Dev planning returns three things. The lead reviews and confirms them.
    - **Formal form (Tier 2, all five items confirmed)**: (1) the role of each changed file and module (before -> after), (2) the processing order with failure and compensation branches, (3) data and state changes per transaction, (4) input/output contracts, error codes, and safeguards against duplicate requests (idempotency), (5) a table of verification cases.
    - State tables, sequences, and contracts already written in the core design bundle are referenced, not copied. The plan states only this change's file and transaction rules.
 
-## 3. Run One Blank-Slate Plan Review
+## 3. Run One Blind Plan Review
 
 - Give a `Reviewer` in a fresh context, not handed the preceding conversation, the confirmed decision documents (PRD, dev direction), the whole graph patch, and the detailed change plan. If the DB or tracking events change, give the relevant data map and metric definitions as well.
 - The verdict is a single page, pass or revise, on the three criteria of Section 8 of SKILL.md only (upstream mismatch, critical omission, unnecessary over-design). Demands for hypothetical exceptions or defensive code are not accepted.

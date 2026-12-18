@@ -30,7 +30,7 @@ After aligning the problem, goal, and constraints, and before touching anything,
   1. Scoring method: decide what will tell good from bad. For sensory or experiential quality, put candidate samples side by side and have a person judge.
   2. Two or three candidate approaches: set up approaches that differ from one another. If it is an open exploration where no one knows what will turn up, delegate separately to several agents as Section 2 of the `research` skill says.
   3. One entry check: give a new agent that does not know the preceding conversation the goal and the candidates, and have it check once whether there is a simpler alternative or a fatal pitfall.
-  4. Cut-loss condition: decide first how far to go, and what must have come out by then, before the direction is dropped.
+  4. Cut-loss condition: decide in advance how far to go and what must have come out by then; if it has not, drop the direction.
 - **Product · code change**: set the tier not by urgency but by the damage when it breaks and by structural complexity. Tier 0 simple (a change to 1–2 files unrelated to DB, money, permissions, or state transitions), Tier 1 standard (a regular feature, screen, or single API inside the existing structure), Tier 2 high-risk (DB schema, money, permissions, complex state transitions, or multiple modules or external integrations). After setting the tier, how to proceed follows the `development` skill.
 - For tasks that are neither (documentation, synthesis, factual lookup), choose the execution mode in section 4.
 

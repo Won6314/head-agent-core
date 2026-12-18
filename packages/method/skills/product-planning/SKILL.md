@@ -47,7 +47,7 @@ Making up tracking events first piles up events that feed no judgment and measur
 ## 4. Separate the Decision Document from the Canonical Change Record, and Build a New Product from the Skeleton
 
 **Rationale**
-Mixing node comparison tables into prose for humans makes it hard to read, and free prose alone makes implementation and the pre-deploy comparison unstable. So decisions go in the PRD and the nodes that actually change go in the canonical change record. For a product starting without code, coding from the first screen sets circular dependencies and multiple writers of the same data early.
+Mixing node comparison tables into prose for humans makes it hard to read, and free prose alone makes implementation and the pre-deploy diff unstable. So decisions go in the PRD and the nodes that actually change go in the canonical change record. For a product starting without code, coding from the first screen sets circular dependencies and multiple writers of the same data early.
 
 **Rules**
 - For an app with a product graph, first check the current flows, policies, and data in the graph, following the `product-graph` skill.

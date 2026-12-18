@@ -1,6 +1,6 @@
 # Graph Comparison Before and After Deploy, and Snapshot Replacement
 
-Read when, in an app with a product graph, comparing a release candidate, and applying the changes to the primary sources and replacing the snapshot after deploy. This corresponds to the pre-deploy comparison (step 6) and the deploy and measurement (step 7) of the everyday cycle.
+Read when, in an app with a product graph, comparing a release candidate, and applying the changes to the primary sources and replacing the snapshot after deploy. This corresponds to the pre-deploy diff (step 6) and the deploy and measurement (step 7) of the everyday cycle.
 
 In everyday development, the `graph patch` (canonical change record) has already accumulated in the operations records during the planning and dev planning stages (for a Tier 0 simple fix, the one-line requirement and task record doubles as the patch). The comparison and the candidate snapshot validation **must be finished before deploy**, in the staging space (`staging/<release-candidate>/`), and after deploy only the formal application and the all-at-once replacement are done. The product graph always holds only the one currently deployed version. Each product's deploy procedure and storage adapter point to these steps and connect only the physical storage commands. Do not write the graph update method again separately elsewhere.
 
