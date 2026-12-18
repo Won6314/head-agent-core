@@ -1,36 +1,36 @@
 ---
 name: tf-manager
-description: 관리 TF(관리자 대화 하나가 구성원 대화들을 맡아 굴리는 TF)를 만들거나, 관리자가 되거나, 구성원으로 일할 때 읽는다. 관리 스크립트 쓰는 법이 있다.
+description: Read when creating a managed TF (a TF in which one manager conversation takes charge of and runs member conversations), when becoming its manager, or when working as a member. Has how to use the management script.
 ---
 
-# 관리 TF 안내
+# Managed TF Guide
 
-관리 TF는 관리자 대화 하나가 구성원 대화들에게 일을 전하고 보고를 모아 현황판을 고치는 TF다. 사용자는 관리자 대화와 옆의 현황판으로 TF 일을 보고 정한다. 이 스킬을 읽는 것만으로는 아무것도 등록되지 않는다.
+A managed TF is a TF in which one manager conversation passes work to member conversations, gathers their reports, and updates the status board. The user sees and decides TF work through the manager conversation and the board beside it. Reading this skill alone registers nothing.
 
-관리 스크립트: 이 SKILL.md가 있는 폴더 기준 `../../scripts/tf.mjs`. 이 앱의 셸에서 `node <그 절대경로> <동작> [--키 값]`으로 부른다. 스크립트가 이 대화와 그 작업 폴더(프로젝트)를 스스로 알아보므로 어느 폴더에서 불러도 된다. 관리 TF에는 작업 세션에 연결된 대화만 참여한다. 연결돼 있지 않으면 먼저 작업 세션을 불러온다.
+Management script: `../../scripts/tf.mjs` relative to the folder this SKILL.md is in. Call it in this app's shell as `node <that absolute path> <action> [--key value]`. The script recognizes this conversation and its working folder (project) by itself, so it can be called from any folder. Only conversations connected to a work session take part in a managed TF. If not connected, load a work session first.
 
-## 관리자가 되려면
-- 사용자가 이 대화에 관리 TF 관리자를 맡겼을 때만 승격한다: `promote --name <폴더 이름(영문·숫자·한글·._-)> --title <제목> --goal <목표 한 줄> [--permission full|project]`. 권한은 이 TF에서 명령줄로 도는 구성원 턴의 권한이고, 사용자가 말하지 않았으면 full이다. full = 이 TF가 띄우거나 이어 돌리는 구성원 턴을 확인 창 없이 돌림(Claude `--permission-mode bypassPermissions`, Codex `--dangerously-bypass-approvals-and-sandbox`, Antigravity `--dangerously-skip-permissions`). project = Codex·Antigravity는 그 앱의 기본 권한, Claude는 `--permission-mode dontAsk`에 관리 스크립트 실행만 허락.
-- 승격하면 그 출력으로 관리자 지침과 현황이 들어온다. 그 지침을 따른다. 압축·/clear·재시작 뒤에는 시작 안내가 같은 지침과 현황을 다시 넣는다.
+## To Become the Manager
+- Promote only when the user has assigned this conversation as the manager of a managed TF: `promote --name <folder name (letters, digits, Korean, ._-)> --title <title> --goal <one-line goal> [--permission full|project]`. The permission is that of member turns this TF runs from the command line, and is full if the user did not say. full = member turns this TF spawns or resumes run without confirmation prompts (Claude `--permission-mode bypassPermissions`, Codex `--dangerously-bypass-approvals-and-sandbox`, Antigravity `--dangerously-skip-permissions`). project = for Codex and Antigravity the app's default permission; for Claude `--permission-mode dontAsk` with only running the management script allowed.
+- On promotion, the manager instructions and the status come in as its output. Follow those instructions. After compaction, /clear, or a restart, the startup notice puts the same instructions and status in again.
 
-## 관리자의 동작 (요약 — 자세한 것은 승격 때 들어오는 지침)
-- `status` 현황 읽기(한 항목만 열 때 `status --key <key>`·`--role <맡은 일>`) · `board --part goal|ask|move|answer|row|done …` 현황판 한 줄 고치기(`move --key K --to N`: 정할 것을 N번째 자리로, 빼면 맨 위). 현황판은 한눈에 보는 곳이라 짧게 쓰고 상세는 상세 칸에 쓴다(정할 것 `--title` 20자·`--recommend` 12자, 구성원 줄 `--next` 30자 이하)
-- 사용자에게 올리기: 방법의 선택은 관리자가 정해 구성원에게 답하고, 결과·방향을 바꾸는 선택·되돌리기 어려운 일·밖으로 나가는 일만 정할 것으로 묶어 올린다. `board --part checkpoint --member <맡은 일> …`로 이번에 누구의 결과물이 모이면 올릴지 정하고, 다 돌아오면(구성원 줄 끝남·기다림) `board --part raise --text <요지>`로 한 번에 올린다(빠지면 거절, 급한 것만 `--early <까닭>`)
-- 필수 확인: 사용자가 꼭 확인해야 한다고 직접 짚은 일에만 `board --part must (--key K | --role R) --text <사용자 말 그대로의 알릴 조건> [--check-at <사용자가 말한 시각>]`(거두기 `--off`). 시각이 아닌 조건이 되면 `board --part due … --text <본 것>`
-- `spawn --role <맡은 일> --session <작업 세션> --prompt <첫 지시> [--model <모델>] [--effort <추론 강도>]` 같은 앱 새 대화를 구성원으로 띄우기. 모델·추론 강도는 일의 무게에 맞게 고르고, 사용자가 말한 모델은 그대로 따르고, 판단이 서지 않으면 빼서 그 앱의 기본으로 띄운다. 띄운 모델은 명단·현황판 구성원 줄에 남는다
-- `add --role <맡은 일> --conversation <대화 목록의 보낼 곳>` 있는 대화 묶기
-- 풀기는 그 대화를 닫을지 남길지 함께 정해 부른다. 둘 중 하나를 빼면 스크립트가 풀지 않고 거절한다.
-  - `remove --close <맡은 일> [--reason <까닭>]`: 명단에서 풀고 그 대화를 닫는다. TF 밖에서 더 쓸 일이 없는 대화에 쓴다. 대화가 턴을 돌고 있거나 다른 앱·터미널이 쥐고 있으면 닫지 않고 그 까닭을 알리며, 명단도 그대로 둔다. 그때는 쉴 때 다시 부르거나 `--keep`으로 푼다. 닫은 대화에는 풀림 안내를 보내지 않는다.
-  - `remove --keep <맡은 일> [--reason <까닭>]`: 명단에서만 풀고 대화는 그대로 둔다(스스로 도는 대화로 돌아감). TF 밖에서 그 대화가 할 일이 남았을 때 쓴다. 출력의 풀림 안내를 그 주소로 보낸다.
-- `address <맡은 일>` 구성원 주소
-- `close --close <맡은 일> --keep <맡은 일> … [--all close|keep] [--reason <까닭>]` TF 닫기. 구성원마다 `--close` 또는 `--keep`을 주거나 `--all`로 나머지를 모두 같게 정한다. 정하지 않은 구성원이 있으면 스크립트가 그 이름을 대며 거절한다. 닫지 못한 대화가 있으면 TF는 열린 채로 남으니, 출력대로 다시 부른다.
+## The Manager's Actions (summary — details are in the instructions that come in on promotion)
+- `status` reads the status (to open just one item, `status --key <key>` · `--role <role>`) · `board --part goal|ask|move|answer|row|done …` updates one line of the board (`move --key K --to N`: moves a decision item to the Nth position; without it, the top). The board is for seeing at a glance, so write short and put details in the detail fields (decision item `--title` 20 chars · `--recommend` 12 chars, member row `--next` 30 chars or fewer)
+- Raising to the user: a choice of method is decided by the manager, who answers the member; only choices that change the result or direction, things hard to undo, and things that go outside are bundled and raised as decision items (`정할 것` on the board). With `board --part checkpoint --member <role> …` set whose results, once gathered, will be raised this time, and when all have come back (member rows 끝남 or 기다림) raise them in one go with `board --part raise --text <gist>` (refused if any is missing; only something urgent with `--early <reason>`)
+- Must-check (`필수 확인`): only for something the user directly pointed out they must check, `board --part must (--key K | --role R) --text <the notify condition in the user's own words> [--check-at <the time the user stated>]` (withdraw with `--off`). When a condition that is not a time is met, `board --part due … --text <what you saw>`
+- `spawn --role <role> --session <work session> --prompt <first instruction> [--model <model>] [--effort <reasoning effort>]` starts a new conversation in the same app as a member. Choose the model and reasoning effort to match the weight of the work, follow a model the user named as stated, and if you cannot judge, leave them out so it starts with the app's default. The model it was started with stays on the roster and the board's member row
+- `add --role <role> --conversation <recipient from the conversation list>` attaches an existing conversation
+- Releasing is called with the decision of whether to close or keep that conversation. Without one of the two, the script refuses without releasing.
+  - `remove --close <role> [--reason <reason>]`: releases from the roster and closes that conversation. Use it for a conversation with no further use outside the TF. If the conversation is running a turn or another app or terminal holds it, it is not closed, the reason is reported, and the roster is left as it is. In that case call again when it is idle, or release with `--keep`. No release notice is sent to a closed conversation.
+  - `remove --keep <role> [--reason <reason>]`: releases from the roster only and leaves the conversation as it is (it goes back to being a conversation that runs on its own). Use it when that conversation has work left to do outside the TF. Send the release notice in the output to that address.
+- `address <role>` gives a member's address
+- `close --close <role> --keep <role> … [--all close|keep] [--reason <reason>]` closes the TF. Give `--close` or `--keep` for each member, or set all the rest the same with `--all`. If any member is left undecided, the script refuses, naming it. If a conversation could not be closed, the TF stays open, so call again as the output says.
 
-## 구성원이 되려면
-- 구성원은 관리자가 묶거나(add) 띄워서(spawn) 되고, 스스로 `join --name <TF> --role <맡은 일>`로 들어갈 수도 있다. 스스로 들어가면 출력된 주소로 관리자에게 알린다.
-- 묶이면 관리자가 구성원 안내를 보내고, 시작·압축·/clear 뒤에도 안내가 들어온다.
-- 보고는 관리자에게 보낸다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 대화 목록의 것을 쓰고, 목록에 없으면 `address 관리자`로 받은 것(안내에도 그 시점 주소가 있다)을 이 앱의 보내기 도구에 준다.
-- 사용자 결정이 필요하면 멈추지 않고 관리자에게 올린 뒤 계속한다. 올릴 때 넷을 적는다: 무엇을 정해야 하나 / 선택지와 추천 / 이 답을 기다리는 일 / 답 없이도 할 수 있는 일. 사용자에게 직접 묻거나 질문 창을 띄우지 않는다. 맡은 일을 끝냈거나 답 없이 더 할 것이 없으면 그때까지의 결과와 정할 것을 관리자에게 내놓는다(그것이 이 대화의 결과물).
+## To Become a Member
+- A conversation becomes a member when the manager attaches it (add) or spawns it (spawn), and it can also enter by itself with `join --name <TF> --role <role>`. If it enters by itself, it tells the manager at the address printed.
+- Once attached, the manager sends the member notice, and the notice also comes in after start, compaction, and /clear.
+- Reports go to the manager. Both forms of address work: the recipient in the conversation list (uds:…) and claude:<id>. Use the one in the conversation list; if it is not in the list, give the one received from `address 관리자` (the notice also has the address as of that time) to this app's send tool.
+- When a user decision is needed, do not stop; raise it to the manager and continue. When raising, write four things: what must be decided / the options and a recommendation / the work waiting for this answer / the work that can be done without the answer. Do not ask the user directly or open a question prompt. When the assigned work is finished, or there is nothing more to do without an answer, put out the results so far and the decision items to the manager (that is this conversation's deliverable).
 
-## 관리 TF 밖의 대화가 쓰는 것 (0.10.4)
-- `marks [--name <TF>]`: 열린 관리 TF에서 필수 확인 표시가 붙은 채 사용자 답을 기다리는 일(조건 글·붙인 때·확인 시각·기다린 시간·조건 됨·알렸음).
-- `told --name <TF> (--key <정할 것> | --role <맡은 일>) [--via <알린 곳>]`: 그 일을 사용자에게 알렸음을 남긴다. 같은 일은 한 번만 알리도록, 이미 남아 있으면 "이미 알렸습니다"를 낸다.
+## What Conversations Outside a Managed TF Use (0.10.4)
+- `marks [--name <TF>]`: work in open managed TFs that carries a must-check (`필수 확인`) mark and is still waiting for the user's answer (condition text, when attached, check time, time waited, condition met, notified).
+- `told --name <TF> (--key <decision item> | --role <role>) [--via <where it was notified>]`: records that the user was told about that work. So that the same work is notified only once, if a record already exists it prints "이미 알렸습니다".

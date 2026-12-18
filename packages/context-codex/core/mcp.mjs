@@ -5,48 +5,48 @@ import { setupTool } from './project.mjs';
 import { takeNotices } from './storage.mjs';
 import { runtimeProblem } from './platform.mjs';
 import { MAP_CHARS } from './graph.mjs';
-export const INSTRUCTIONS = `Load the start-job skill before starting any work, and on the first user message in any conversation that started without a work session.
+export const INSTRUCTIONS = `Load the start-job skill first when starting work. A conversation that was told at startup that it is not connected to a work session loads it on receiving the first message too.
 
 Work Session
-- What: a persistent container for work that continues across conversations. Its purpose lives in context.md. A host's "session" is just this conversation and differs from a work session.
-- When: if the startup hook reports this conversation is unconnected, answer the first message and propose a work session to persist the work. Pick a matching name from \`list\` or propose a new one. The user decides whether to persist; if accepted, \`load\` or \`create\` it. Edit context.md only after user agreement.
+- What: a bundle of work that will be continued in the next conversation or keeps being used. Its purpose is in context.md. What the host calls a "session" is this conversation and is different from a work session.
+- When: a conversation that was told at startup that it is not connected proposes a work session to keep the work in while answering the first message. If one in the list (\`list\`) fits, give that name; if none does, give a new name. Whether the work is to be continued is decided by the user, and if the user accepts, load or create it. context.md is edited after the user agrees.
 
 Work Branch
-- What: a scoped piece of work opened and closed inside a work session. Multiple branches can stay open concurrently; closing merges into main.
-- When: open one when starting work that will continue after aligning problem, goal, and constraints. Skip for brief one-off tasks. Resume an existing open branch from loaded context when applicable.
+- What: one piece of work that is opened and closed inside a work session. It has a name, several can be open at the same time, and when closed it is merged into main.
+- When: when starting work whose problem, goal, and constraints have been aligned, open one if it is work to be continued. If it is work that ends quickly, one need not be opened. If the loaded working context has a work branch to continue, pick it and continue.
 
 Save
-- What: one log entry on the active work branch so a future conversation knows what was done and decided. Record whatever that next conversation needs.
-- When: save whenever a result or decision is reached. Include \`next\` if work continues; omit \`next\` and provide \`recap\` when done to close and merge the branch into main.
-- Referenced files: pass files the record depends on via \`save\`'s \`files\` parameter using full \`~/\` paths, and cite them in the body with markdown links or backticks so \`read\` can trace them.
-- Work files: place artifacts under \`<work-session-folder>/work/YYYY-MM/YYYY-MM-DD-<name>.md\` (or a same-named folder for multiple files). Move growing work to \`work/<topic>/\` and update record paths. Never place files inside \`work/<work-branch-name>/\` (reserved for branch \`history.md\`), and keep topic folder names distinct from work branch names. Pass target paths following this rule to forks and agents.
+- What: one record left on a work branch. The conversation that continues this work next reads this record and knows what was done and what was decided. What to leave is decided by what that conversation will need.
+- When: leave one when a result or decision arises. If there is work to continue, write \`next\`; if it is finished, give \`recap\` without \`next\`. That save closes the work branch.
+- Referenced files: give the files a record depends on in \`save\`'s \`files\`. The next conversation finds these files from the record. Anywhere in a record, write file paths as full paths starting with \`~/\`.
+- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. Move work that has grown to work/<work name>/ and also fix the paths in the records that pointed to those files. The work/<work branch name>/ folder is where the plugin writes that work branch's record (history.md), so keep work files outside that folder and name the work differently from the work branch name. When delegating to a fork or agent, set the result file path by this rule.
 - Living outline: when the work maintains a living outline (single-doc skeleton or \`work/.../README.md\` index), update and reorganize that outline first (current conclusions, open gaps, and corrections) before calling \`save\` or starting the next sub-task, include the outline's \`~/\` path in \`save\`'s \`files\` every time so long-running work keeps it in the 3 latest entries, and note updated sections in \`history\`.
 
 Read
-- What: inspect work session history without changing connections (\`read\`).
-- When: if loaded context or \`context.md\` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, to look up current or past work (what was done or decided), start with \`read\`: \`read(action: find)\` with 1–2 keywords, then \`read(action: recent)\` if nothing matches. Inspect files and code afterward. Check external facts (pricing, third-party docs, live service status) directly at their source.
+- What: reads the records of a work session without changing the connection (\`read\`).
+- When: if loaded context or \`context.md\` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, when looking for current or past work (what was done, what was decided), use \`read\` first: \`read(action: find)\` with one or two words from the question, and \`read(action: recent)\` if nothing matches. Look at files and code after that. For outside facts (pricing, external docs, service status), go straight to that source.
 
 Todo
-- What: deferred tasks stored on the work session that persist after branches close.
-- When: add when the user defers work (\`todo add\`); mark complete when done (\`todo done\`).
+- What: work to do later that stays on the work session. It stays even when a work branch closes.
+- When: leave one when the user says to do something later or when deferred work arises (\`todo add\`). When it is finished, mark it as done (\`todo done\`).
 
 Other Conversations
-- What: live conversations in this project and each one's work session and work branch.
-- When: check \`conversations\` first before messaging another conversation or checking what it is doing. Pass the listed recipient address verbatim to this app's messaging tool.`;
+- What: the conversations alive in this project, and the work session and work branch each one works on.
+- When: when you need to pass a message to another conversation or know what that conversation is doing, look at the list (\`conversations\`) first. When sending, give the recipient in the list to this app's send tool as it is.`;
 // Per app: which of the app's own tools does what the shared instructions and the start-job
 // skill describe in the app's terms. Each app gets the shared part and its own part only.
 export const APP_INSTRUCTIONS = {
   antigravity: `Tools in this app (Antigravity)
-- Call session history tools on the \`head-context_session\` MCP server via \`call_mcp_tool\`.
-- Message another conversation: use this plugin's \`send(threadId: <recipient>, prompt)\`. Delivery is \`started\` (immediately wakes a live ACP thread or wake-registered CLI thread) or \`queued\` (delivered on next input — unregistered CLI threads and desktop app).`,
+- Call the record tools as the tools of the plugin MCP server head-context_session, through call_mcp_tool.
+- Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (a live ACP conversation, or a terminal conversation that has finished wake registration, is woken right away) or queued (received at the next input). An unregistered terminal conversation and the desktop app are queued.`,
   claude: `Tools in this app (Claude Code)
-- Message another conversation: \`SendMessage(to: <recipient>)\`
-- Default fork (subagent inheriting this conversation's context): Agent tool with \`subagent_type "fork"\`. Runs on the same model inside this app.
-- Fresh agent (subagent with a clean context): Agent tool with another \`subagent_type\`, passing the brief in \`prompt\`.`,
+- Sending to another conversation: SendMessage(to: <recipient>)
+- Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps.
+- Agent (calling a subagent with a new context): the Agent tool with another subagent_type. Give the brief in prompt.`,
   codex: `Tools in this app (Codex)
-- Message another conversation: use this plugin's \`send(threadId: <recipient>, prompt)\`. Codex's \`send_message_to_thread\` cannot reach Claude Code threads, so always use \`send\`.
-- Default fork (subagent inheriting this conversation's context): \`spawn_agent\` with \`fork_turns "all"\` (default). Runs on the same model inside this app.
-- Fresh agent (subagent with a clean context): \`spawn_agent\` with \`fork_turns "none"\`, passing the brief in \`message\`.`,
+- Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Codex's send_message_to_thread cannot send to Claude Code conversations, so use send for messages between conversations.
+- Default fork (calling a subagent so that it takes over this conversation's context): spawn_agent with fork_turns "all" (the default). The same model takes over this conversation, so it does not cross apps.
+- Agent (calling a subagent with a new context): spawn_agent with fork_turns "none". Give the brief in message.`,
 };
 // The instructions one app's model reads: the shared part, then that app's part (none for a
 // host without one).
@@ -65,64 +65,64 @@ const missing = { create: { context: CONTEXT_REQUIRED } };
 // conversation that called it (the host fills agent_id) may read but not write.
 const WRITES = { load: true, create: true, save: true, branch: true, todo: (args) => args.action !== 'list' };
 export const FORK_WRITE_REFUSED =
-  'This sub-task has read-only access to session history. Return your result so the calling conversation can review and save it.';
+  'This task does not write work records (read-only). Return the result and the conversation that called it will check and save it.';
 // Said once to a task that runs inside the conversation that called it (the host's
 // SubagentStart: a fork made with the Agent tool or a subagent). A copy that becomes a
 // conversation of its own (a desktop side session) gets nothing and saves like any other.
 export const SUBAGENT_NOTICE =
-  'This task handles one scoped assignment inside the calling conversation. Return your result when finished; the calling conversation reviews and saves it. Session history tools (load, save, etc.) are read-only here.';
+  'This task does one assigned piece of work inside the conversation that called it. Return the result when finished. The calling conversation checks the result and saves it. The work record tools (load, save, and so on) are read-only.';
 export const DEFINITIONS = [
   [
     'list',
-    'List work sessions sorted by recent activity: name, first sentence of context.md, latest main summary, and open branch count. Use `read map` for the full flow graph.',
+    'Reads the list of work sessions: name, the first sentence of context.md, the latest summary on main, and the number of open work branches, in order of most recent record. The record map is `read map`.',
     {},
     [],
   ],
   [
     'load',
-    'Load a work session, attach this conversation, and return its working context: context.md, active branch (recent entries and next step), open branches, todos, and flow map (git-graph style, newest on top). Pass `branch` to attach/reopen a branch (`branch=main` for main); omit to resume the session default or main.',
+    'Loads a work session, connects this conversation to it, and returns the working context: context.md, the work branch of this conversation (recent records and next), open work branches, todos, and the flow map (git-graph shape, newest on top). If `branch` is given, that work branch is continued (a closed one is reopened). `branch=main` works on main. If omitted, it is the work branch that was in use in this work session, or main the first time.',
     {
       name: string,
       branch: string,
       history_count: { type: 'integer', minimum: 0, default: 3 },
-      map_limit: { type: 'integer', minimum: 0, default: 30, description: 'Max flow map lines. 0 for all.' },
+      map_limit: { type: 'integer', minimum: 0, default: 30, description: 'Maximum number of flow map lines. 0 is all.' },
     },
     [],
   ],
   [
     'create',
-    'Create a new work session and attach this conversation to its main branch. `context` (the purpose) is required; empty values are rejected and existing sessions are never overwritten. Write `context` as context.md: `# name` on line 1, one-sentence purpose right below (shown in session list), followed only by agreed direction, premises, scope, and boundaries. Do not put progress logs, recent work, or file lists in context.md.',
+    'Creates a new work session and connects this conversation to its main. `context` (the purpose) is required; if it is missing or only whitespace, the session is not created and the call is refused. Existing files are not overwritten. `context` is the body of context.md. The first line is `# name`, and right below it write one sentence saying what this work session does (it goes into the work session list as it is). Below that, put only what has been decided among direction, premises, scope, and boundaries with other work sessions. Do not write progress, recent work, or file lists.',
     {
       name: string,
       context: {
         type: 'string',
-        description: 'Required. Agreed purpose and direction of this work session.',
+        description: 'Required. The purpose and direction of this work session as decided with the user. If empty, the session is not created.',
       },
     },
     ['name', 'context'],
   ],
   [
     'save',
-    'Append one log entry to the active work branch (or main) for future conversations. `summary` is a single-line summary shown in the flow map; `history` is the body; `next` is a single-line next step when continuing. Pass dependent files in `files` as full `~/` paths (normalized automatically; missing paths are flagged) and reference them in `history` via markdown links or backticks so `read` find/files can trace them. When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save so long-running work keeps it in view, and note changed sections in `history`. Context shows the 3 latest branch entries in full and older ones as map lines. Omitting `next` on a work branch requires `recap` (full summary of the branch) and closes/merges the branch into main (`next` and `recap` are mutually exclusive).',
+    'Leaves one record on the work branch this conversation works on (main if none). The conversation that continues this work next reads this record. `summary` is a one-line summary, and only this line appears in the flow map. `history` is the body. Give `next` as one line only when there is work to continue. `files` is the list of files this record depends on, given as full paths starting with `~/`. The plugin writes them into the record as a referenced-files line (참조파일), rewriting absolute paths under home and paths relative to the work session folder as `~/` paths. A path that is not found is left as written and reported in the answer. When writing a file in the body too, write the full `~/` path as a link ([name](path)) or in backticks (`path`). `read` find and files follow the referenced files and the files written this way. When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save so long-running work keeps it in view, and note changed sections in `history`. The working context shows the 3 most recent records of the current work branch with their bodies, and older records only as one summary line each in the flow map. Saving on a work branch without `next` requires `recap` (an overall summary of what was done on that work branch), and that save closes the work branch and merges it into main. `next` and `recap` cannot be given together.',
     {
       summary: string,
       history: string,
       next: string,
       recap: {
         type: 'string',
-        description: 'Required only when closing a work branch (no `next`). Overall summary of the branch.',
+        description: 'Only for a save that closes a work branch (no `next`). An overall summary of what was done on that work branch.',
       },
       files: {
         type: 'array',
         items: string,
-        description: 'Files this record depends on as full `~/` paths. Omit if none.',
+        description: 'The files this record depends on. Full paths starting with `~/`. Omit if there are none.',
       },
     },
     ['summary', 'history'],
   ],
   [
     'branch',
-    'Manage work branches. `create` opens a new branch with a short descriptive `branch` name and attaches this conversation (`parent` defaults to current branch or main). `attach` joins an existing branch (multiple conversations may share it). `abandon` cancels a dropped branch with `reason`. Switching branches leaves the previous branch open.',
+    'Handles work branches. `create` opens a new work branch under the `branch` name (required; a short name that stands for the work) and places this conversation on it (omitting `parent` means the work branch of this conversation, or main if none). `attach` continues an existing work branch (another conversation may be on the same work branch). `abandon` stops, with `reason`, a work branch the user has given up. Moving to another work branch leaves the branch you left open.',
     {
       action: { type: 'string', enum: ['create', 'attach', 'abandon'] },
       branch: string,
@@ -133,7 +133,7 @@ export const DEFINITIONS = [
   ],
   [
     'read',
-    `Read session records without changing attachments: overview (full context snapshot without attaching) / map (flow map, capped at ${MAP_CHARS.toLocaleString('en-US')} chars, trimming oldest entries with a footer note) / recent (latest entry bodies) / entry (full body for \`id\`; accepts short ID or \`session/shortID\` from find/map, full ID, timestamp, or \`branch@timestamp\`) / find (\`file\` matches records citing that file; \`query\` matches records containing all whitespace-separated words case-insensitively — searches current session by default and reports hit counts in other sessions if empty; returns short IDs and matching excerpts) / files (tree of files referenced by \`id\` or \`branch\` records and links inside them, depth 1–3, default 2, max 50 files). Optional \`name\` selects another work session, \`branch\` filters by branch (including parent), \`limit\` caps map/result rows (default 30, 0 for all up to char cap).`,
+    `Reads records without changing the connection: overview (a look around: the same working context as when loading — the full context.md, open work branches and their next, todos, the flow map, and the recent records of the whole work session — without connecting) / map (the flow map. Whatever \`limit\` is, only up to ${MAP_CHARS.toLocaleString('en-US')} characters are shown; beyond that the older side is cut and noted on the last line) / recent (recent bodies) / entry (the body of the record \`id\`. Give \`id\` as the short ID shown by find or the map, or as work-session/short-ID, as it is; a full ID, a time, and branch@time are also accepted. If only a time is given, it can be narrowed with \`branch\`) / find (\`file\` is the records that point to that file. \`query\` is the records whose body contains all of the words separated by spaces, case-insensitive. Without \`name\`, only the work session of this conversation is searched, and if nothing is there the number of hits in other work sessions is reported. Give the ID at the front of a result line as the \`id\` of entry; the indented lines below it are the matching passages) / files (the files pointed to by the record \`id\`, or by all the records of the work branch \`branch\`, and the files those files point to by link or backtick path, as a tree. \`depth\` 1–3, default 2, up to 50 files). \`name\` is another work session, \`branch\` is that work branch (including its parents). \`limit\` is the number of map lines or results (the default 30 is usually enough), 0 is all (for the map, up to the character limit).`,
     {
       action: { type: 'string', enum: ['overview', 'map', 'recent', 'entry', 'find', 'files'] },
       name: string,
@@ -149,7 +149,7 @@ export const DEFINITIONS = [
   ],
   [
     'todo',
-    'Manage work session todos (todo.md). Use `add` when the user defers work, `list` to inspect, and `done` when completed. In `add`, write clear scope in `text` quoting user wording as evidence without marking undecided items as decided, and convert relative dates into `due` (YYYY-MM-DD). `done` closes an item only when `match` uniquely matches one open todo. Omit `name` for the current work session.',
+    'The todos of a work session (todo.md). `add` when the user states something to do later, `list` when the user asks about todos, `done` when the user says it is finished. Write the `text` of `add` with the task and its scope stated clearly so there is no misunderstanding later, quoting the original words of the user as evidence. Do not write as settled what the user has not decided. If there is a deadline, convert a relative date to the actual date and put it in `due` (YYYY-MM-DD). `done` finishes an item only when `match` fits exactly one open item. Omitting `name` means the work session of this conversation.',
     {
       action: { type: 'string', enum: ['add', 'list', 'done'] },
       text: string,
@@ -161,7 +161,7 @@ export const DEFINITIONS = [
   ],
   [
     'conversations',
-    'List live conversations across Claude Code, Codex, and Antigravity grouped by work session -> work branch -> conversation (unattached listed separately), showing name, recipient address, kind (person vs worker/sub-task), last activity, and current task summary. Selection rules: (1) pick the conversation matching the target work session and branch; (2) if multiple, prefer the most recently active person conversation matching the topic (message workers only about their assigned task); (3) if still ambiguous, ask the user instead of broadcasting. Pass the recipient address from a fresh listing (names like head-2b can collide and addresses change on restart) to this app\'s messaging tool (see "Tools in this app"). Optional `name` filters to one work session.',
+    'A list for choosing the conversation to receive a message before passing it to another conversation. It shows live conversations as work session -> work branch -> conversation (conversations not attached to a work session separately), and attaches to each conversation its name, recipient, kind (person / fork·worker), last activity, and one line on what it is doing. A fork or worker appears only once, indented under the conversation that started it if that conversation is alive. What it is doing is, for a fork or worker, its assigned work; for a work branch, that name (the topic) and what the person last told it to do; and for main, the last save on main is attached. How to choose: 1) Choose a conversation under the work session and work branch (topic) that fits what is to be passed on. 2) If there are several in the same place, choose among the person conversations the one whose work fits and whose last activity is most recent. Send to a fork or worker only messages about the work that conversation was assigned. 3) If it still does not narrow down to one, do not send; show the candidates (work branch, name, what each is doing) to the user and have them choose. Do not send the same message to several conversations at once. To send, give the recipient in the list as it is to the send tool of this app ("Tools in this app" in the server instructions). Claude Code, Codex, and Antigravity conversations appear together in one list. A name (such as head-2b) can be the same for several conversations, so use the recipient. The recipient changes when a conversation restarts, so use the one from the list just read. If `name` is given, only that work session.',
     { name: string },
     [],
   ],
@@ -176,8 +176,8 @@ export const DEFINITIONS = [
     type: 'object',
     properties: {
       ...properties,
-      conversation_id: { type: 'string', description: 'Host-injected only. Do not set.' },
-      agent_id: { type: 'string', description: 'Host-injected only. Do not set.' },
+      conversation_id: { type: 'string', description: 'For host connection only. The model does not set this.' },
+      agent_id: { type: 'string', description: 'For host connection only. The model does not set this.' },
     },
     required,
     additionalProperties: false,
@@ -187,7 +187,7 @@ export const DEFINITIONS = [
 DEFINITIONS.push({
   name: 'setup',
   description:
-    'The only write tool during project first-run setup; call only after user consent. action=setup enables HEAD Core in this project (injected on start/clear/compact, copied to .head/core.md), adds env.CLAUDE_CODE_FORK_SUBAGENT="1", extraKnownMarketplaces, and enabledPlugins to .claude/settings.json without clobbering existing keys, marks setup done, and returns the Core body. action=method_on enables the head-method addon (updates .claude/settings.json on Claude Code; returns install command on Codex/Antigravity). action=never_ask records declined prompts (step=setup|survey|method). action=survey_done marks project survey complete.',
+    'The only write tool of the first run of a project. Call it only when the user has agreed. action=setup: turns on the core instructions in this project (from the next start they go in at start, /clear, and compaction; the copy is .head/core.md), adds to the project .claude/settings.json env.CLAUDE_CODE_FORK_SUBAGENT="1", which turns on the default fork, and the marketplace of this plugin (extraKnownMarketplaces, auto-update) and enabledPlugins (other settings are left as they are; if already present, left as is), records the initial setup as done, and then returns the body of the core instructions. Follow those instructions from this conversation on. action=method_on: call it when the user has said to turn on the methodology add-on (head-method). On Claude Code it adds "head-method@head-agent-core": true to enabledPlugins in the project .claude/settings.json (other settings are left as they are; if already present, left as is; it turns on from the next conversation); on Codex and Antigravity it changes no settings and returns the install command to tell the user. On any app it records this step as done. action=never_ask: records a step (step=setup, survey, method) that the user has said not to ask about again. action=survey_done: records the project survey as done.',
   inputSchema: {
     type: 'object',
     properties: {
