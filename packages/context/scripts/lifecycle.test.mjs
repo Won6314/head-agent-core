@@ -230,12 +230,13 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.match(skill, /Result: <one line> · Output: <path or where the evidence is>\n  Could change the decision: <constraints found \/ deviations from what was agreed \/ assumptions made \/ items not verified \/ exceptions>\n  ```/);
   assert.doesNotMatch(skill, /Evidence: <file:line/);
   assert.match(skill, /- Tell every fork to stop and return at any step that needs a decision not made in this thread/);
-  // Fork boundary B2 (measured 12-18): fork what would pull a lot of intermediate output in; compact executions stay direct.
-  assert.match(skill, /\| Default Fork \(subagent inheriting this conversation's context\) \| Executions that use decisions made in this thread and would pull a lot of intermediate output into this conversation: long fix-and-rerun loops/);
-  assert.match(skill, /Executions that finish in a few commands with a compact result, including small edits and running a script, are done here too: every fork call re-reads this conversation's whole context/);
+  // Fork boundary B2 (measured 12-18): compact executions stay direct; when to prefer a fork is in each app's own part.
+  assert.match(skill, /\| Default Fork \(subagent inheriting this conversation's context\) \| A subagent that takes over this conversation's context, so it can use decisions made in this thread without a brief\./);
+  assert.match(skill, /When to prefer it for an execution is in this app's instructions \("Tools in this app"\)\. \|/);
+  assert.match(skill, /Executions that finish in a few commands with a compact result, including small edits and running a script, are done here too\. \|/);
   assert.match(skill, /- Product code follows `development`: Tier 1\/2 go to fresh agents and QA never uses a fork;/);
   // Tier 0 follows the same rule as other executions; other executions follow the table.
-  assert.match(skill, /Tier 0 edits follow the same rule as other executions \(here when compact, otherwise a default fork\)/);
+  assert.match(skill, /Tier 0 edits follow the same rule as other executions \(here when compact\), and/);
   assert.match(skill, /Other executions follow the table above\./);
   assert.doesNotMatch(skill, /apart from the single run below|A single change whose exact content/);
   // 0.9.19: reading the sources a judgment rests on follows the research skill.

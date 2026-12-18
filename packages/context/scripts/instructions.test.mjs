@@ -81,9 +81,9 @@ test('Antigravity names its native swarm fork; the shared part and the other app
   const ag = instructionsFor('antigravity');
   assert.ok(ag.startsWith(INSTRUCTIONS));
   assert.ok(ag.endsWith(APP_INSTRUCTIONS.antigravity));
-  assert.match(APP_INSTRUCTIONS.antigravity, /Default fork \(calling a subagent so that it takes over this conversation's context\): swarm with action "add", fork "coordinator"/);
+  assert.match(APP_INSTRUCTIONS.antigravity, /- Fork \(calling a subagent so that it takes over this conversation's context\): swarm with action "add", fork "coordinator"/);
   assert.match(APP_INSTRUCTIONS.antigravity, /wait for the reply within the same turn \(schedule, then read_board\)/);
-  assert.match(APP_INSTRUCTIONS.antigravity, /no MCP servers, so keep MCP-dependent work in this conversation or give it to an agent\./);
+  assert.match(APP_INSTRUCTIONS.antigravity, /no MCP servers; MCP-dependent work stays in this conversation or goes to an agent\./);
   none(INSTRUCTIONS + skill + APP_INSTRUCTIONS.claude + APP_INSTRUCTIONS.codex, [/\bswarm\b/, /read_board/], 'not Antigravity');
 });
 
