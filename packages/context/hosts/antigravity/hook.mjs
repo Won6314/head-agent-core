@@ -18,7 +18,7 @@ import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf } from './process.mjs';
-import { hookText } from '../../core/tf.mjs';
+import { hookText, radarTurn } from '../../core/tf.mjs';
 
 const hookOutput = (parts) => ({
   injectSteps: parts.filter(Boolean).map((text) => ({ systemMessage: { systemMessage: text } })),
@@ -185,6 +185,14 @@ export async function runHook() {
       parts.push(...waiting.messages.map(asMessage));
       if (waiting.broken.length)
         parts.push(`head-context: 읽을 수 없는 메시지를 따로 두었습니다: ${waiting.broken.join(', ')}`);
+      // A managed TF's manager: the radar when the TF changed since it last saw it (core/tf.mjs radarTurn). Not on
+      // an invocation that put its start text back (restore: that text holds the TF and marks it seen), nor /compact.
+      if (!parent && !start && !restore && input.lastUserInput?.trim() !== '/compact')
+        try {
+          parts.push(radarTurn(project, { host: 'antigravity', id }));
+        } catch (error) {
+          console.error(`head-context: ${error.message}`);
+        }
     }
     parts.push(...takeNotices());
     if (parts.some(Boolean)) fs.writeSync(1, `${JSON.stringify(hookOutput(parts))}\n`);
