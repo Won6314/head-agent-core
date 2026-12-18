@@ -75,6 +75,18 @@ test("each app reads the shared part and its own part, never the other app's too
   none(codex.instructions + codex.tools, TOOLS.claude, 'Codex');
 });
 
+// 2026-12-18 Antigravity default fork: the native swarm fork (verified in agy 1.6.0: same-turn reply,
+// inherited context, no MCP servers inside the fork). Only Antigravity's own part names it.
+test('Antigravity names its native swarm fork; the shared part and the other apps do not', () => {
+  const ag = instructionsFor('antigravity');
+  assert.ok(ag.startsWith(INSTRUCTIONS));
+  assert.ok(ag.endsWith(APP_INSTRUCTIONS.antigravity));
+  assert.match(APP_INSTRUCTIONS.antigravity, /Default fork \(subagent inheriting this conversation's context\): `swarm` with `action: "add"`, `fork: "coordinator"`/);
+  assert.match(APP_INSTRUCTIONS.antigravity, /wait for the reply within the same turn \(`schedule`, then `read_board`\)/);
+  assert.match(APP_INSTRUCTIONS.antigravity, /no MCP servers, so keep MCP-dependent work in this conversation or give it to a fresh agent\./);
+  none(INSTRUCTIONS + skill + APP_INSTRUCTIONS.claude + APP_INSTRUCTIONS.codex, [/`swarm`/, /read_board/], 'not Antigravity');
+});
+
 // 2026-12 read tool: Claude Code loads read upfront instead of behind tool search; the same
 // server code answers in every app, and an upfront description is cut at 4,096 characters.
 test('only read carries _meta anthropic/alwaysLoad, in each app server; its description fits 4,096 characters', () => {
