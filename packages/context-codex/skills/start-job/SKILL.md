@@ -53,8 +53,8 @@ Delegating keeps detailed execution out of this conversation's context, while th
 
 | Mode | When to use | Examples |
 |---|---|---|
-| Direct | Quick to do here, and this conversation directly uses the details for judgment | Editing one file with agreed copy; verifying one fact while aligning goals |
-| Default Fork (subagent inheriting this conversation's context) | Needs decisions made in this thread, finishes in one shot, and only the result is needed (note: inherits current narrowing if this thread is already deep in details) | Implementing an agreed design with tests; updating multiple docs with agreed terms |
+| Direct | Talking with the user; reading the sources a judgment rests on, including read-only commands you judge from and step-by-step diagnosis where each output picks the next step (running a tool to produce the deliverable the user asked for is execution, not reading); writing records; checking returned results by reading the evidence they cite. A single change whose exact content is already decided in this conversation, or one run of an existing tool, is done here: at that size a fork costs more time and tokens than it saves. | Reading the two configs a decision depends on; running `git log` to decide which change to trust; tracing why a job fails; saving a decision |
+| Default Fork (subagent inheriting this conversation's context) | Any execution or change that uses decisions made in this thread, small or multi-step, where this conversation needs the result and its exceptions rather than the intermediate output. The fork stops and returns at any step that needs a decision not made in this thread (note: inherits current narrowing if this thread is already deep in details) | Writing and running a quick check script; running an operational command and reporting the outcome; updating multiple docs with agreed terms |
 | Side Fork (desktop) | Work the user will continue interactively in parallel | Refining one feature of an agreed plan interactively with the user |
 | Fresh Agent (new context; side conversation on desktop) | Needs unbiased judgment free from this thread's drift, or reading volume is too large: independent review, open-ended exploration (multiple independent agents), large-scale research, or work after this thread is already deep in details. Brief with goal, required inputs, constraints, and raw observations without your interpretation | Reviewing outputs against criteria; exploring unknown solutions independently; re-evaluating verification strategy after repeated fixes |
 
@@ -62,5 +62,14 @@ Delegating keeps detailed execution out of this conversation's context, while th
 - Always delegate review of your own output to a fresh agent, never a fork (a fork inherits the same assumptions).
 - Do not block agents from reading primary sources (code, docs, data); filter out long prior conversation history and discarded drafts (conversational bias) instead, passing confirmed artifacts and essential background. Restrict cross-visibility only in dual-blind tasks (such as pre-deploy independent diffing), and state that boundary explicitly in the brief.
 - When unsure whether to build/review directly or delegate, delegate. Keep this conversation focused on agreements and packaged results; follow `research` for reading evidence.
-- Require delegated work to return the outcome plus anything that could change upstream decisions (constraints, exceptions, uncertainties) and source locations. Always verify returned work against the primary evidence or runtime proof.
+- Product code follows `development`: Tier 1/2 go to fresh agents and QA never uses a fork; Tier 0 edits go to a default fork, then `development` Sections 6 and 8 still apply. The default fork covers every other execution.
+- Tell every fork to stop and return at any step that needs a decision not made in this thread, listing it under "Could change the decision", instead of guessing and continuing.
+- End every fork command with this return format, and require it from fresh agents too:
+  ```
+  Result: <one line> · Output: <path>
+  Could change the decision: <deviations from what was agreed / assumptions made / items not verified / exceptions> — or "none"
+  Evidence: <file:line, commands run, logs>
+  ```
+  Check returned work by reading the evidence it cites. If the evidence is missing or does not match, ask that fork again. For product code, the `development` runtime-evidence and pre-deploy gates still apply.
+- To learn more about how a finished fork reached its result, ask that fork again (fork the finished child with the question, where the host supports it) instead of reading its raw log or redoing the work here.
 - For open-ended exploration (`research` Section 2), pass only the open questions rather than tentative outline slots so agents can surface new dimensions, then reorganize the living outline when results return. Pass the living outline path and target section when delegating focused drafting, targeted lookup, or implementation of a settled section.
