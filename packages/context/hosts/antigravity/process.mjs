@@ -9,20 +9,34 @@ const AGY_WINDOWS = new RegExp(AGY.source, 'i');
 // launched hooks through `sh -c node ...`; on Windows 1.5.24 (measured) a hook runs without a
 // shell and the model's command runs under powershell. Never record a short-lived shell or hook
 // as the owner of the conversation.
-export function agyOwner(pid = process.ppid, inspect = processOf, birth = processBirth, { windows = isWindows } = {}) {
+// `agy acp --process-per-session` (measured on Linux agy 1.6.0) serves its client from one front
+// process and runs each conversation in its own child `agy acp --worker …`. With `front`, a worker is
+// passed over for the front above it; a worker with no agy above it is its own owner.
+const isWorker = (argv) => argv.includes('acp') && argv.includes('--worker');
+export function agyOwner(
+  pid = process.ppid,
+  inspect = processOf,
+  birth = processBirth,
+  { windows = isWindows, front = false } = {},
+) {
   const name = windows ? AGY_WINDOWS : AGY;
   const seen = new Set();
+  let worker = null;
   while (pid > 1 && !seen.has(pid)) {
     seen.add(pid);
     const info = inspect(pid);
     if (!info) break;
     if (info.argv.slice(0, 2).some((arg) => name.test(arg))) {
-      const start = birth(pid);
-      return { pid, ...(start ? { start } : {}) };
+      if (!(front && isWorker(info.argv))) return ownerOf(pid, birth);
+      worker ??= pid;
     }
     pid = info.ppid;
   }
-  return {};
+  return worker ? ownerOf(worker, birth) : {};
+}
+function ownerOf(pid, birth) {
+  const start = birth(pid);
+  return { pid, ...(start ? { start } : {}) };
 }
 
 // How an agy process runs its conversation, from its command line (presence `run`):

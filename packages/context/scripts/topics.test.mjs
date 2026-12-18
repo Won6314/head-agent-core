@@ -32,7 +32,12 @@ test('unconnected conversation gets one line; list gives name, first sentence, n
   assert.doesNotMatch(hook(dir, 'a'), /아직 작업 세션에 연결되지/);
   assert.match(
     INSTRUCTIONS,
-    /a conversation that was told at startup that it is not connected proposes a work session to keep the work in while answering the first message\. If one in the list \(`list`\) fits/,
+    /- When: an unconnected conversation proposes one while answering the first message \(start-job\)\. Whether the work is to be continued is decided by the user;/,
+  );
+  // 0.10.12: choosing a name from the list is start-job's.
+  assert.match(
+    fs.readFileSync(new URL('../skills/start-job/SKILL.md', import.meta.url), 'utf8'),
+    /- If a work session in the list \(`list`\) fits, give that name; if none does, give a new name\./,
   );
   assert.doesNotMatch(out, /열린 작업 브랜치/);
   api.branch({ action: 'create', branch: 'fix', conversation_id: 'a' });

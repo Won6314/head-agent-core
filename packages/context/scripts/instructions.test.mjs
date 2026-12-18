@@ -110,3 +110,16 @@ test('only read carries _meta anthropic/alwaysLoad, in each app server; its desc
   }
   assert.ok(DEFINITIONS.find((d) => d.name === 'read').description.length <= 4096);
 });
+
+// Claude Code 2.1.352 cuts a tool server's instructions after 4,096 UTF-16 units (measured 12-18; JS length counts
+// the same units). Codex and Antigravity take them from the start hook, far above that.
+const INSTRUCTIONS_CAP = 3800;
+test('every app reads its instructions whole: shared part + its own part under the smallest measured cap', () => {
+  for (const host of Object.keys(APP_INSTRUCTIONS)) {
+    const n = instructionsFor(host).length;
+    assert.ok(
+      n <= INSTRUCTIONS_CAP,
+      `${host}: 서버 안내문 ${n}자 > ${INSTRUCTIONS_CAP}자. Claude Code는 4,096자 뒤를 잘라 앱 부분이 모델에 닿지 않습니다. 늘린 문장을 줄이거나, 도구 설명·start-job에 이미 있는 내용은 공용 부분에서 빼세요.`,
+    );
+  }
+});

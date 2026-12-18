@@ -141,6 +141,27 @@ test('Antigravity owner: walk past the hook shell; missing start uses pid only; 
     {},
   );
 });
+test('Antigravity owner under agy acp --process-per-session: presence owner the front, turn owner the worker; an orphan worker owns itself', () => {
+  const table = new Map([
+    [40, { argv: ['node', 'scripts/antigravity-hook.mjs'], ppid: 30 }],
+    [30, { argv: ['sh', '-c', 'node scripts/antigravity-hook.mjs'], ppid: 20 }],
+    [20, { argv: ['/opt/tools/agy', 'acp', '--worker', '--gemini_dir=.gemini'], ppid: 10 }],
+    [10, { argv: ['/opt/tools/agy', 'acp', '--process-per-session'], ppid: 5 }],
+  ]);
+  const inspect = (pid) => table.get(pid);
+  const birth = (pid) => `s${pid}`;
+  const front = { windows: false, front: true };
+  // The turn's owner: the nearest agy, the worker.
+  assert.deepEqual(agyOwner(30, inspect, birth), { pid: 20, start: 's20' });
+  assert.deepEqual(agyOwner(30, inspect, birth, front), { pid: 10, start: 's10' });
+  // A worker whose front is gone (reparented to a subreaper): the worker itself.
+  table.set(10, { argv: ['/usr/lib/systemd/systemd', '--user'], ppid: 1 });
+  assert.deepEqual(agyOwner(30, inspect, birth, front), { pid: 20, start: 's20' });
+  // No worker in the chain (one `agy acp`, a terminal agy, `agy -p`): both owners are the same agy.
+  table.set(20, { argv: ['/opt/tools/agy', 'acp'], ppid: 10 });
+  table.set(10, { argv: ['/opt/tools/agy', 'acp', '--process-per-session'], ppid: 5 });
+  assert.deepEqual(agyOwner(30, inspect, birth, front), { pid: 20, start: 's20' });
+});
 test('Antigravity lists: shared owner, close removes only one, process exit removes the other; legacy and reused pid excluded, no age cutoff', async () => {
   const dir = fresh(),
     presence = path.join(locations(dir).state, 'presence');

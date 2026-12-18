@@ -17,7 +17,7 @@ import { takeStart } from './start.mjs';
 import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
-import { runOf } from './process.mjs';
+import { runOf, agyOwner } from './process.mjs';
 import { hookParts, radarTurn } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, maintenanceInput } from '../../core/self-report.mjs';
 
@@ -211,7 +211,8 @@ export async function runHook() {
             host: 'antigravity',
             id,
             text: input.lastUserInput,
-            owner: { pid: presence?.pid, start: presence?.start },
+            // The turn runs in the nearest agy (a pps worker), not the presence's front.
+            owner: agyOwner(),
           }),
         );
       // The one-line summary only for a conversation that works in a work session; any other, or a

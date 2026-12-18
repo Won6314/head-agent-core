@@ -241,15 +241,13 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.doesNotMatch(skill, /apart from the single run below|A single change whose exact content/);
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
   assert.match(skill, /Reading the facts a judgment will use follows the `research` skill\./);
-  assert.match(INSTRUCTIONS, /- When: when starting work whose problem, goal, and constraints have been aligned, open one if it is work to be continued\./);
+  assert.match(INSTRUCTIONS, /- When: open one when starting aligned work that is to be continued \(start-job\); work that ends quickly need not have one\./);
+  // 0.10.12: the living outline rule is the save tool's; the shared text points there.
+  assert.match(INSTRUCTIONS, /`next`, `recap`, `files` and the living outline follow the save tool\./);
   // Past or current work checks any linked living outline first, then looks up records.
   assert.match(
     INSTRUCTIONS,
-    /\n- Living outline: when the work maintains a living outline \(single-doc skeleton or `work\/\.\.\.\/README\.md` index\), update and reorganize that outline first/,
-  );
-  assert.match(
-    INSTRUCTIONS,
-    /\n\nRead\n- What: [^\n]+\n- When: if loaded context or `context\.md` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, when looking for current or past work \(what was done, what was decided\), use `read` first: `read\(action: find\)` with one or two words from the question, and `read\(action: recent\)` if nothing matches\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\.\n/,
+    /\n\nRead\n- When: for current or past work \(what was done, what was decided\), use `read` before files and code: `read\(action: find\)` with one or two words from the question, then `read\(action: recent\)` if nothing matches\. A living outline that the context links is read first \(start-job\)\.\n/,
   );
   assert.match(
     skill,
@@ -279,11 +277,11 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
     assert.doesNotMatch(INSTRUCTIONS, new RegExp(old, 'i'));
   assert.match(
     INSTRUCTIONS,
-    /\n\nTodo\n- What: work to do later that stays on the work session\. It stays even when a work branch closes\.\n- When: [^\n]+todo add[^\n]+todo done/,
+    /\n\nTodo\n- What: work to do later that stays on the work session, even when a work branch closes\.\n- When: [^\n]+todo add[^\n]+todo done/,
   );
   assert.match(
     INSTRUCTIONS,
-    /\n\nOther Conversations\n- What: the conversations alive in this project[^\n]+\n- When: [^\n]+conversations[^\n]+give the recipient in the list to this app's send tool as it is\.$/,
+    /\n\nOther Conversations\n- When: [^\n]+conversations[^\n]+give its recipient as it is to this app's send tool\.$/,
   );
   const save = DEFINITIONS.find((t) => t.name === 'save').description;
   assert.match(
@@ -291,12 +289,17 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
     /- Work files: when leaving work content as a file, put it at work\/YYYY-MM\/YYYY-MM-DD-<name>\.md in the work session folder \([^\n]+\)[^\n]+work\/<work name>\/[^\n]+set the result file path by this rule\./,
   );
   // 0.9.7: what a record is for and its fields; what to keep is the saver's judgment.
-  assert.match(INSTRUCTIONS, /The conversation that continues this work next reads this record/);
-  assert.match(INSTRUCTIONS, /- Referenced files: [^\n]+`save`'s `files`[^\n]+full paths starting with `~\/`/);
+  assert.match(INSTRUCTIONS, /- What: one record on a work branch, read by the conversation that continues this work next\./);
+  assert.match(INSTRUCTIONS, /Write file paths anywhere in a record as full paths starting with `~\/`\./);
+  // 0.10.12: next/recap/files and the living outline are told by the save tool alone.
   for (const rule of [
     'The conversation that continues this work next reads this record',
     '`files` is the list of files this record depends on',
     'full paths starting with `~/`',
+    'Give `next` as one line only when there is work to continue.',
+    'Saving on a work branch without `next` requires `recap`',
+    'that save closes the work branch and merges it into main',
+    'When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save',
   ])
     assert.ok(save.includes(rule), rule);
   for (const text of [save, INSTRUCTIONS])
