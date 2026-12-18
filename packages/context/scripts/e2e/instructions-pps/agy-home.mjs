@@ -1,6 +1,6 @@
 // Antigravity checks, step 0: an isolated HOME whose only head-context is the given checkout.
 //   node agy-home.mjs <PKG> <ROOT>      (ROOT: an empty folder outside any real project; delete it afterwards)
-// ROOT/home/.gemini/config/plugins/head-context = a copy of PKG; the real HOME's agy sign-in file is copied in
+// The home is ROOT/home; its .gemini/config/plugins/head-context is a copy of PKG; the real HOME's agy sign-in file is copied in
 // (mode 600, never printed) because agy needs it; ROOT/proj is the project (trusted in ROOT/home's agy settings,
 // no first-run question). Every run below uses HOME=ROOT/home, so nothing is written under the real ~/.gemini.
 import fs from 'node:fs';
