@@ -1,44 +1,44 @@
-# 배포 전후 그래프 대조와 스냅샷 교체
+# Graph Comparison Before and After Deploy, and Snapshot Replacement
 
-제품 그래프가 있는 앱에서 배포 후보를 대조하고, 배포 뒤 원본 반영과 스냅샷 교체를 할 때 읽는다. 일상 순환의 배포 전 대조(6단계)와 배포·측정(7단계)에 해당한다.
+Read when, in an app with a product graph, comparing a release candidate, and applying the changes to the primary sources and replacing the snapshot after deploy. This corresponds to the pre-deploy diff (step 6) and the deploy and measurement (step 7) of the everyday cycle.
 
-일상 개발에서는 기획·개발기획 단계에 이미 운영 기록의 `그래프 패치`(변경 정본)가 쌓여 있다(0단 단순 수정은 요구·작업 1줄 기록이 패치를 겸한다). 대조와 후보 스냅샷 검증은 **반드시 배포 전에** 대기 공간(`staging/<릴리스-후보>/`)에서 끝내고, 배포 뒤에는 정식 반영과 일괄 교체만 한다. 제품 그래프는 언제나 현재 배포 판 하나만 둔다. 각 제품의 배포 절차와 저장소 어댑터는 이 단계를 가리키고 물리 저장 명령만 잇는다. 그래프 갱신 방법을 바깥에 따로 다시 적지 않는다.
+In everyday development, the `graph patch` (canonical change record) has already accumulated in the operations records during the planning and dev planning stages (for a Tier 0 simple fix, the one-line requirement and task record doubles as the patch). The comparison and the candidate snapshot validation **must be finished before deploy**, in the staging space (`staging/<release-candidate>/`), and after deploy only the formal application and the all-at-once replacement are done. The product graph always holds only the one currently deployed version. Each product's deploy procedure and storage adapter point to these steps and connect only the physical storage commands. Do not write the graph update method again separately elsewhere.
 
-## 배포 전 — 대기 공간 대조와 후보 스냅샷 검증
+## Before Deploy — Comparison in the Staging Space and Candidate Snapshot Validation
 
-QA 실행 증거를 마친 배포 후보 커밋을 대상으로, 실제 서비스와 같은 구성의 개발 서버(운영 DB 덤프를 채운 환경)에서 아래 순서로 한다.
+For the release candidate commit that has finished QA runtime evidence, do the following in order on a dev server configured like the real service (an environment filled with a dump of the operational DB).
 
-1. **대기 공간 준비**: 이번 릴리스 후보용 대기 공간을 열고, 이번 배포에 묶이는 요구사항들의 `그래프 패치` 범위를 확정한다. 부분 배포면 이번 커밋에 들어간 패치 항목만 범위로 잡는다.
-2. **후보 코드 기계 재파싱과 변경 감지**: 후보 커밋으로 3층 실체 그래프와 코드 지도를 새로 뽑아 현재 운영 스냅샷과 기계로 비교한다. 바뀐 코드·기능, DB 스키마·쿼리 변경, 계측 이벤트 전송 변경, 모듈 경계 위반(`⚠`), 그리고 거꾸로 올라가 걸리는 상위 노드(화면요소·화면·정책·유저 활동·핵심 설계 묶음·지표 정의) 목록을 뽑는다.
-3. **패치·코드 편향 없는 독립 관측** *(과업 조건)*:
-   - **코드 변경 분석**: 2의 기계 변경 목록과 실제 코드 diff만 받은 새 맥락의 워커가 코드 기준으로 무엇이 어떻게 바뀌었는지 요약한다. 이 과업 동안 워커에게 이번 `그래프 패치`와 PRD를 넘기지 않는다. 패치에 끌려가지 않은 독립 요약이어야 대조가 의미 있다.
-   - **바뀐 화면·흐름 유저 입장 점검** *(화면·안내·유저 활동 영향 시)*: 2에서 화면·화면요소·유저 활동(화면 밖 알림·메일 접점 포함)이 걸린 경우, 코드·패치·PRD를 넘기지 않은 새 맥락(처음 온 유저 시선)이 개발 서버에서 바뀐 흐름을 직접 써 보며 보이는 문구·동작·안내, 실제 나간 요청·결과, 헷갈리거나 막힌 지점을 기록한다(순수 내부·백엔드 변경은 생략).
-4. **대조 판정표**: 총괄(HEAD)이 이번 릴리스의 `그래프 패치` 범위, 코드 변경 분석, 유저 입장 점검 결과를 맞대어 두 축으로 판정한다.
+1. **Prepare the staging space**: open a staging space for this release candidate and fix the `graph patch` scope of the requirements bundled into this deploy. For a partial deploy, take as the scope only the patch items that went into this commit.
+2. **Machine re-parse of the candidate code and change detection**: extract the Layer 3 actual-things graph and the code map afresh from the candidate commit and compare them by machine with the current operating snapshot. Extract the changed code and features, DB schema and query changes, changes in tracking event sending, module boundary violations (`⚠`), and the list of upper nodes reached by going back up (screen elements, screens, policies, user activities, core design bundles, metric definitions).
+3. **Independent observation not biased by the patch or the code** *(task condition)*:
+   - **Code change analysis**: a worker in a fresh context that received only the machine change list from step 2 and the actual code diff summarizes, on the basis of the code, what changed and how. During this task, do not hand the worker this release's `graph patch` or the PRD. The comparison is meaningful only when the summary is independent and not pulled along by the patch.
+   - **Check of the changed screens and flows from the user's position** *(when screens, guidance, or user activities are affected)*: when step 2 reached screens, screen elements, or user activities (including off-screen notification and email touchpoints), a fresh context not handed the code, the patch, or the PRD (the view of a user arriving for the first time) uses the changed flow directly on the dev server and records the visible copy, behavior, and guidance, the requests actually sent and their results, and the points that were confusing or blocked (omitted for purely internal or backend changes).
+4. **Comparison verdict table**: the lead (HEAD) sets this release's `graph patch` scope, the code change analysis, and the user-position check result against one another and judges on two axes.
 
-   - **패치 ↔ 코드 대조**:
+   - **Patch ↔ code comparison**:
 
-   | 판정 | 뜻 |
+   | Verdict | Meaning |
    |---|---|
-   | 일치 | 패치와 코드 변경이 같다 |
-   | 패치에만 있음 | 패치에 적혔지만 코드에 없다 |
-   | 코드에만 있음 | 패치 없이 코드가 바뀌었다(무단 DB·이벤트 변경 포함) |
-   | 내용 다름 | 둘 다 있지만 내용이 다르다 |
+   | Match | The patch and the code change are the same |
+   | In the patch only | Written in the patch but not in the code |
+   | In the code only | The code changed without a patch (including unauthorized DB or event changes) |
+   | Content differs | Both exist but their content differs |
 
-   - **유저 시선 ↔ 코드·정책 대조** *(화면·유저 활동 영향 시)*: 유저가 화면에서 보고 이해한 동작·안내와 실제 코드·정책이 어긋나는 곳(`표시·안내 어긋남 / 흐름 막힘·우회 / 실제 동작과 다름`).
+   - **User view ↔ code·policy comparison** *(when screens or user activities are affected)*: places where the behavior and guidance the user saw and understood on the screen do not agree with the actual code and policy (`display·guidance mismatch / flow blocked·worked around / differs from actual behavior`).
 
-   어긋남이 있으면 배포로 넘어가지 않는다. 사람·총괄이 판단해 **코드·화면을 고치거나**(구현으로 되돌린 뒤 2부터 다시 대조) **결정 문서·패치를 고친다**(기획·개발기획으로 되돌림, 사람 결정 범위면 다시 승인).
-5. **대기 공간 안 원본 수정**: 대조를 통과한 변경에 맞춰 대기 공간 안의 바뀔 원본만 고친다.
-   - 1·2층 문서·구조 파일: 영향받은 지표 정의, 유저 활동, 화면설계서(화면요소), 정책, 메인 복합 기능의 핵심 설계 묶음(상태표, 4열 개념 플로우의 `파일:줄` 앵커, QA 시나리오 등).
-   - 3층 보조 원본: 새로 생기거나 바뀐 기능·DB·계측 이벤트의 뜻 파일(계측 이벤트는 재는 1층 관찰 목적·지표 정의 ID를 반드시 확인), 모듈이 바뀌면 모듈 선언과 코딩 지침.
-6. **영향 화면만 재캡처**: 화면이 바뀐 경우에만 개발 서버에서 실제 데이터·실제 응답으로 원본 캡처와 화면요소 번호 매칭본을 다시 찍어 대기 공간에 둔다. 영향받지 않은 화면 그림은 복사하지 않는다.
-7. **후보 스냅샷 검증과 배포 승인**: 현재 정식 원본 위에 대기 공간 수정분을 얹어 후보 스냅샷과 코드 지도를 빌드하고 참조·경계 검사를 통과시킨다. 대조 판정표와 후보 검증 결과를 사람에게 보여 배포 승인을 받는다.
+   If there is a mismatch, do not move on to deploy. A human and the lead judge and either **fix the code or screens** (send back to implementation, then compare again from step 2) or **fix the decision document and the patch** (send back to planning or dev planning; approve again if it is in the scope of human decisions).
+5. **Edit the primary sources inside the staging space**: in line with the changes that passed the comparison, edit only the primary sources in the staging space that will change.
+   - Layer 1 and 2 documents and structure files: the affected metric definitions, user activities, screen design documents (screen elements), policies, and the core design bundles of main composite features (state table, the `file:line` anchors of the four-column conceptual flow, QA scenarios, and so on).
+   - Layer 3 auxiliary sources: the meaning files of features, DB items, and tracking events that are new or changed (for a tracking event, always confirm the IDs of the Layer 1 observation purpose and metric definition it measures), and, if modules changed, the module declarations and coding guidelines.
+6. **Re-capture only the affected screens**: only when screens changed, take the original capture and the version matched with screen-element numbers again on the dev server with real data and real responses, and put them in the staging space. Images of unaffected screens are not copied.
+7. **Candidate snapshot validation and deploy approval**: lay the staging-space edits over the current formal primary sources, build the candidate snapshot and code map, and get them through the reference and boundary checks. Show the comparison verdict table and the candidate validation result to a human and get deploy approval.
 
-코드 배포 없이 문서·정책·뜻 파일의 오류만 바로잡을 때도 대기 공간에서 원본 수정 → 후보 스냅샷 검증 → 사람 승인을 거치고, 아래 정식 반영과 함께 운영 기록에 문서 갱신 기준점 릴리스를 남긴다. 일상 배포마다 갱신하지 않고 주기적으로 판을 올리는 제품도 바뀐 코드 재파싱(2), 화면·유저 활동 영향 시 바뀐 흐름 유저 입장 점검(3), 유저 시선↔코드·정책 대조(4), 바뀐 원본 수정·재캡처(5~6), 스냅샷 검증·승인 교체(7~8)를 같은 원리로 적용하며, 사전 `그래프 패치`가 없으면 패치↔코드 축 대신 직전 판 대비 변경분과 유저 시선↔코드 축을 대조한다.
+Even when only errors in documents, policies, or meaning files are corrected without a code deploy, go through primary-source edits in the staging space -> candidate snapshot validation -> human approval, and, together with the formal application below, leave a document-update baseline release in the operations records. A product that raises its version periodically instead of updating at every everyday deploy also applies, on the same principle, the re-parse of changed code (2), the user-position check of changed flows when screens or user activities are affected (3), the user view ↔ code·policy comparison (4), the edits to changed primary sources and re-capture (5–6), and the snapshot validation and approved replacement (7–8); and if there is no `graph patch` prepared in advance, it compares, instead of the patch ↔ code axis, the changes since the previous version and the user view ↔ code axis.
 
-## 배포 뒤 — 정식 반영과 스냅샷 일괄 교체
+## After Deploy — Formal Application and All-at-Once Snapshot Replacement
 
-8. **커밋 확인과 정식 반영**: 실제 운영에 나간 커밋이 7에서 승인받은 후보 커밋과 같은지 먼저 확인한다. 다르면 반영을 멈추고 사람에게 알린다. 같으면 대기 공간의 수정 원본(1·2층 문서 + 3층 보조 원본)과 새 캡처를 정식 원본 자리(`product/`)에 반영한다. 모든 노드·그림·보고서 경로가 대기 공간이 아닌 정식 자리만 가리키는지 기계 검사로 확인한 뒤, 현재 스냅샷을 새 스냅샷으로 한 번에 교체한다.
-9. **릴리스 기록과 대기 공간 정리**: 운영 기록에 릴리스(버전, 포함 패치 범위, 커밋 범위, 옮겨 온 대조 판정표, 롤백용 교체 전후 문서·코드 기준점)를 남기고 연결된 요구사항·작업 상태를 갱신한다. 그다음 대기 공간과 이전 스냅샷을 비운다. 물리 저장소에 쓰는 명령은 제품의 저장소 어댑터를 따른다.
-10. **실서비스 측정 회수와 가설 판정**: 판정 기한(모수·기간)이 차면 실서비스 DB와 계측 데이터를 회수해 관측으로 기록하고, 해당 요구사항의 가설을 판정해 다음 백로그로 잇는다.
+8. **Commit check and formal application**: first check that the commit actually released to operation is the same as the candidate commit approved in step 7. If it differs, stop the application and tell a human. If it is the same, apply the edited primary sources in the staging space (Layer 1 and 2 documents + Layer 3 auxiliary sources) and the new captures to the formal primary-source location (`product/`). After confirming by machine check that every node, image, and report path points only to the formal location and not to the staging space, replace the current snapshot with the new snapshot in one go.
+9. **Release record and staging space cleanup**: leave the release in the operations records (version, included patch scope, commit range, the comparison verdict table carried over, and the document and code baselines before and after replacement for rollback), and update the state of the linked requirements and tasks. Then empty the staging space and the previous snapshot. Commands that write to physical storage follow the product's storage adapter.
+10. **Collecting live-service measurements and judging the hypothesis**: when the verdict deadline (sample and period) is reached, collect the live-service DB and tracking data and record them as an observation, judge the hypothesis of that requirement, and carry it on to the next backlog.
 
-배포 뒤 장애로 롤백하면 운영 기록에 롤백 릴리스를 더하고, 직전 릴리스에 적어 둔 문서·코드 기준점으로 되돌려 제품 그래프 스냅샷을 곧바로 다시 맞춘다.
+If a rollback happens because of a failure after deploy, add a rollback release to the operations records, go back to the document and code baselines written in the previous release, and bring the product graph snapshot back in line right away.

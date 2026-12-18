@@ -12,6 +12,12 @@ HEAD가 일하는 방식을 더하는 애드온 플러그인이다. 코어 플�
 
 포장은 head-context와 같다. Claude Code는 `.claude-plugin/plugin.json`, Codex는 `.codex-plugin/plugin.json`(`skills: ./skills`), Antigravity는 루트 `plugin.json`을 읽고 셋이 `skills/`를 같이 쓴다. 도구 서버와 훅은 없다.
 
+## 0.2.2에서 바뀐 것
+
+- 스킬 셋(`product-planning`·`development`·`product-graph`)과 `references/` 네 문서의 본문을 영문으로 옮겼다. 규칙·조건·예외·이유는 0.2.1 한국어 본문과 같고 언어만 바뀌었다(한국어 원문과 문장 단위로 두 번 대조했다). 한국어 본문을 읽은 모델이 억지 순우리말 낱말을 따라 쓰는 일을 줄이려는 것이다.
+- 용어는 한 가지로 맞췄고 파일마다 첫 등장에 한국어 정본 이름을 붙였다: core design bundle(`핵심 설계 묶음`), meaning files(`뜻 파일`), graph patch(`그래프 패치`)·canonical change record(변경 정본), dev direction(개발 방향)·dev planning(개발기획)·detailed change plan(상세 변경 계획), blind plan review(백지 계획 리뷰), pre-deploy diff(배포 전 대조), screen element(`화면요소`).
+- 스킬 설명(frontmatter `description`)도 영문이다. `plugin.json` 설명과 이 README는 한국어 그대로다.
+
 ## 0.2.1에서 바뀐 것
 
 - `product-graph/references/release-sync.md` · `development/SKILL.md`: 화면·안내·유저 활동에 영향이 있는 배포(및 주기적 판 갱신)에서는 배포 전 대조 3·4번에 코드·패치 미수령 새 맥락의 **바뀐 화면·흐름 유저 입장 점검**과 **유저 시선 ↔ 코드·정책 대조** 축을 함께 돌리도록 추가했다(순수 내부·백엔드 변경은 생략).

@@ -588,11 +588,11 @@ test('T12 the skill, the manager instructions and the board page carry no absolu
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
   assert.match(
     skill,
-    /^---\nname: tf-manager\ndescription: 관리 TF\(관리자 대화 하나가 구성원 대화들을 맡아 굴리는 TF\)를 만들거나/,
+    /^---\nname: tf-manager\ndescription: Read when creating a managed TF \(a TF in which one manager conversation takes charge of and runs member conversations\)/,
   );
   assert.match(
     skill,
-    /\n- 구성원은 관리자가 묶거나\(add\) 띄워서\(spawn\) 되고, 스스로 `join --name <TF> --role <맡은 일>`로 들어갈 수도 있다\. 스스로 들어가면 출력된 주소로 관리자에게 알린다\.\n/,
+    /\n- A conversation becomes a member when the manager attaches it \(add\) or spawns it \(spawn\), and it can also enter by itself with `join --name <TF> --role <role>`\. If it enters by itself, it tells the manager at the address printed\.\n/,
   );
   const html = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   for (const needed of [
@@ -1103,9 +1103,9 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   ])
     assert.ok(manager.includes(said), said);
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(skill, /사용자 결정이 필요하면 멈추지 않고 관리자에게 올린 뒤 계속한다\. 올릴 때 넷을 적는다/);
+  assert.match(skill, /When a user decision is needed, do not stop; raise it to the manager and continue\. When raising, write four things/);
   assert.match(skill, /`marks \[--name <TF>\]`/);
-  assert.match(skill, /`told --name <TF> \(--key <정할 것> \| --role <맡은 일>\) \[--via <알린 곳>\]`/);
+  assert.match(skill, /`told --name <TF> \(--key <decision item> \| --role <role>\) \[--via <where it was notified>\]`/);
 });
 
 test('0.10.4 checkpoint and raise: what it gathers, back when a line turns 끝남·기다림 after it (or left), raised once; E35~E37, E42', () => {
@@ -1326,7 +1326,7 @@ test('0.10.5 the manager instructions and the skill: one broad line on choosing 
     body,
     /^- 모델과 추론 강도는 맡길 일의 무게에 맞게 골라 주고, 사용자가 모델을 말했으면 그대로 따르며, 판단이 서지 않으면 주지 않는다\(그 앱의 기본으로 뜬다\)\./m,
   );
-  assert.match(skill, /\[--model <모델>\] \[--effort <추론 강도>\]/);
+  assert.match(skill, /\[--model <model>\] \[--effort <reasoning effort>\]/);
   for (const text of [body, skill])
     assert.doesNotMatch(text, /\b(haiku|sonnet|opus|fable|gpt-[0-9]|gemini|o3)\b/i, 'no model name in the instructions');
 });

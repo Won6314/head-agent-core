@@ -1,34 +1,34 @@
-# 새 제품 초기 구축 (`0→1` 탐색 모드)
+# Initial Build of a New Product (`0→1` Exploration Mode)
 
-코드가 없는 새 제품을 처음 세울 때 읽는다. 새 앱에서 첫 화면부터 바로 코딩하면 순환 의존과 DB 다중 쓰기가 초기에 굳어 버린다. 그래서 코드를 쓰기 전에 1~4로 뼈대를 잡고, 5로 일상 순환에 합류한다. 각 순서의 결과는 제품 원본 문서(1·2층 문서, 3층 보조 원본)로 남기고, 그 과정의 시행착오는 작업 세션 기록에 둔다.
+Read when first setting up a new product that has no code. In a new app, coding straight from the first screen sets circular dependencies and multiple writers to the same DB data early. So before writing code, lay the skeleton with steps 1–4, and join the everyday cycle with step 5. The result of each step is kept as the product's source documents (Layer 1 and 2 documents, Layer 3 auxiliary sources), and the trial and error along the way stays in the work session records.
 
-## 1. 핵심 활동 · 데이터 · 관찰 목적을 함께 추린다
+## 1. Pick Out Core Activities, Data, and Observation Purposes Together
 
-- 제품코어 한 장(누구에게 어떤 가치를 주는가) 아래에서 다음 셋을 함께 추린다.
-  - 핵심 유저 활동 5~8개: 유저가 하나의 일로 인식하는 활동.
-  - 수명 긴 핵심 데이터 개체 5~8개: 오래 남고 여러 활동이 함께 쓰는 데이터.
-  - 초기 관찰 목적과 지표: 핵심 여정에서 무엇을 왜 봐야 하는지, 그것을 어떤 지표로 재고 어디서(DB 또는 계측 이벤트) 잴지. 도출 순서는 SKILL.md 3절을 따른다.
-- 셋을 따로 만들지 않는다. 활동이 데이터를 낳고, 여정이 관찰 목적을 낳으므로 한자리에서 맞춰 본다.
+- Under a one-page product core (제품코어: what value is given to whom), pick out the following three together.
+  - 5–8 core user activities (유저 활동): activities the user recognizes as one piece of work.
+  - 5–8 long-lived core data entities: data that stays for a long time and is used by several activities together.
+  - Initial observation purposes and metrics: what must be watched on the core journey and why, which metric measures it, and where it is measured (DB or tracking event). The derivation order follows Section 3 of SKILL.md.
+- Do not make the three separately. Activities produce data and the journey produces observation purposes, so fit them together in one sitting.
 
-## 2. 핵심 테이블 하나는 모듈 하나만 쓰게 나눈다
+## 2. Divide So That Only One Module Writes Each Core Table
 
-- DB 테이블(핵심 상태) 하나는 도메인 모듈 하나만 쓰도록 큰 모듈을 나눈다. 모듈마다 책임 한 줄, 소유 데이터, 공개 입구를 적는다.
-- 모듈 구분을 실제 폴더 구조와 1:1로 맞춘다. 이 선언이 3층 보조 원본의 모듈 선언이 된다.
+- Divide the large modules so that each DB table (core state) is written by only one domain module. For each module, write a one-line responsibility, its owned data, and its public entry point.
+- Match the module division 1:1 with the actual folder structure. This declaration becomes the module declaration in the Layer 3 auxiliary sources.
 
-## 3. 경계 규칙과 검사를 코드보다 먼저 건다
+## 3. Put Boundary Rules and Checks in Place Before Code
 
-- 허용 호출 방향을 정한다: `입구 → 흐름 → 도메인 모듈 공개 입구 → 공용·외부`.
-- 공용 모듈 목록(외부 라이브러리 위에 이 제품의 방식을 얹은 범용 처리의 지정 자리)과 코딩 지침(조건 → 행동 형식)을 적는다.
-- 이 경계 중 기계로 막을 수 있는 것은 경계 린트로 만들어 첫 코드보다 먼저 설치한다.
+- Decide the allowed call direction: `entry -> flow -> domain module public entry point -> shared/external`.
+- Write the list of shared modules (the designated place for general-purpose handling that puts this product's way on top of external libraries) and the coding guidelines (in condition -> action form).
+- Whatever among these boundaries can be blocked by machine is made into a boundary lint and installed before the first code.
 
-## 4. 가장 복잡한 핵심 흐름 3~5개를 미리 그려 본다
+## 4. Draw the 3–5 Most Complex Core Flows in Advance
 
-- 가장 복잡한 핵심 활동 3~5개만 골라, 2의 모듈 뼈대 위에 고정 4열 개념 플로우(`화면/입구 · API 입구 · 협력 모듈 · DB/외부`, 개념 입출력, 실패·비동기 갈래)와 핵심 개체 상태 전이표(허용·금지 이동)를 그린다.
-- 그려 보다가 순환 의존이나 빠진 중간 상태가 보이면 코딩 전에 1~3을 고친다.
-- 이 그림이 그 기능의 첫 핵심 설계 묶음이 된다. 나머지 기능은 미리 그리지 않는다.
+- Choose only the 3–5 most complex core activities and, on the module skeleton from step 2, draw the fixed four-column conceptual flow (`screen/entry · API entry · collaborating modules · DB/external`, conceptual inputs and outputs, failure and async branches) and the core entity state transition table (allowed and forbidden moves).
+- If a circular dependency or a missing intermediate state shows up while drawing, fix steps 1–3 before coding.
+- This drawing becomes that feature's first core design bundle (핵심 설계 묶음). The remaining features are not drawn in advance.
 
-## 5. 첫 출시 기준판을 승인받고 일상 순환에 합류한다
+## 5. Get the First Release Baseline Approved and Join the Everyday Cycle
 
-- 첫 출시 전까지는 운영 순환(요구사항·그래프 패치·배포 전 대조) 없이, 개발 기준 브랜치에 맞춰 원본 문서와 코드를 직접 고치고 그래프를 다시 만들며 유지한다.
-- 첫 출시 커밋에서 사람 승인을 받아 그 판을 첫 기준 스냅샷으로 확정한다.
-- 그 뒤의 모든 변경은 일상 순환(요구사항 → PRD·그래프 패치 → 개발기획 → 계획 리뷰 → 구현·QA → 배포 전 대조 → 배포)을 탄다.
+- Until the first release, without the operating cycle (requirements, graph patch, pre-deploy diff), keep things up by directly editing the source documents and code to match the development base branch and rebuilding the graph.
+- At the first release commit, get human approval and confirm that version as the first baseline snapshot.
+- Every change after that goes through the everyday cycle (requirement -> PRD and graph patch -> dev planning -> plan review -> implementation and QA -> pre-deploy diff -> deploy).

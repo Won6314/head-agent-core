@@ -1,57 +1,57 @@
 ---
 name: product-planning
-description: 제품·서비스·사용자용 시스템을 기획할 때, 기획 문서(PRD)를 쓸 때, 지표나 계측 이벤트를 정할 때 읽는다. 사용자 관점에서 문제 → 가치 → 유저플로우로 생각하고, 사람이 결정할 주제와 이유만 PRD에 쓰고, 관찰 목적에서 지표와 측정 수단을 끌어내는 법을 정한다. 코드가 없는 새 제품을 처음 세울 때도 여기서 시작한다.
+description: Read when planning a product, service, or user-facing system, when writing a planning document (PRD), and when deciding metrics or tracking events. Defines how to think from the user's perspective as problem -> value -> user flow, write only the topics a human decides and their reasons in the PRD, and derive metrics and measurement means from observation purposes. Also the starting point when first setting up a new product that has no code.
 ---
 
-# 제품 기획
+# Product Planning
 
-기획은 내부 기능이나 구현을 나누기 전에 사용자 관점에서 시작하고, 사람이 결정할 것과 기계·에이전트가 대조할 것을 나눠 적는다. 제품별 기획 절차·저장소·양식이 있으면 함께 따르고, 이 스킬은 그 절차가 공통으로 지킬 기준을 정한다. 일을 나누고 맡기는 방식은 `start-job`을, 구현 이후는 `development` 스킬을 따른다.
+Planning starts from the user's perspective before dividing internal features or implementation, and writes what humans decide separately from what machines and agents compare. If the product has its own planning procedure, repository, or templates, follow them as well; this skill sets the standards those procedures keep in common. How to divide and delegate work follows `start-job`, and what comes after implementation follows the `development` skill.
 
-## 1. 사용자 관점에서 출발한다
+## 1. Start from the User's Perspective
 
-**배경**
-기능 목록부터 적으면 누구의 어떤 문제를 푸는지가 흐려지고, 필요 없는 기능이 붙는다. 사용자가 겪는 문제에서 출발해야 무엇이 꼭 필요한지 가를 수 있다.
+**Rationale**
+Writing the feature list first blurs whose problem is being solved and which problem, and unneeded features get attached. Only by starting from the problem the user experiences can you tell what is truly needed.
 
-**지침**
-- 아래 순서로 앞 단계에서 다음 단계를 끌어낸다.
-  1. **문제 정의**: 어떤 사용자가 어떤 상황에서 무엇을 하려는데 어떤 문제를 겪는가. 실제 근거(데이터·피드백·사용자의 말)로 확인한다.
-  2. **사용자 가치**: 그 문제를 어떻게 풀고 사용자에게 무엇이 나아지는가. 방향을 가르는 선택은 사용자와 맞춘다.
-  3. **유저플로우**: 사용자가 어떻게 시작하고, 시스템과 무엇을 주고받으며, 그 가치를 얻는가. 시스템이 맡을 일과 사용자가 판단·통제할 지점이 드러나게 쓴다.
-- 이미 합의된 내용은 이어받고, 모르는 부분은 확인한다. 한 단계씩 요청받았으면 그 단계까지만 구체화한다.
+**Rules**
+- Derive each step from the one before, in the order below.
+  1. **Problem definition**: which user, in what situation, trying to do what, experiences what problem. Confirm it with real evidence (data, feedback, the user's words).
+  2. **User value**: how that problem is solved and what gets better for the user. Choices that split the direction are aligned with the user.
+  3. **User flow**: how the user starts, what the user and the system exchange, and how the user gets that value. Write it so that what the system takes on and the points where the user judges and controls are visible.
+- Carry over what is already agreed, and confirm what is unknown. If asked one step at a time, make it concrete only up to that step.
 
-## 2. PRD에는 사람이 결정할 주제와 이유만 쓴다
+## 2. Write Only the Topics a Human Decides, and Their Reasons, in the PRD
 
-**배경**
-PRD는 사람이 읽고 결정하는 문서다. 정책 문장이나 화면 요소를 1·2·3… 번호로 전부 늘어놓으면 결정해야 할 것이 묻히고, 같은 내용이 변경 정본과 두 군데에 생겨 어긋난다.
+**Rationale**
+A PRD is a document humans read and decide from. Listing every policy sentence or screen element as 1, 2, 3… buries what needs deciding, and the same content then exists in two places, the PRD and the canonical change record, and drifts apart.
 
-**지침**
-- PRD는 1~2화면 분량으로, 아래 네 주제를 이유와 함께 쓴다. 개별 정책·화면요소를 하나씩 나열하지 않는다.
-  1. **왜 · 무엇이 달라지는가**: 풀려는 문제, 새로 생기는 개념, 핵심 유저 경험 흐름(전 → 후).
-  2. **정책 주제**: 누가 무엇을 할 수 있고 없는지, 어디까지 허용·제한하는지와 그 이유.
-  3. **화면 주제**: 무슨 정보를 강조하고 어떤 행동을 유도하는지와 그 이유. 화면이 바뀌면 제품의 시안 절차로 잇는다.
-  4. **관찰 가설과 큰 결정**: 무엇을 관찰해 성패를 판정할지(가설·판정 기준·보호 지표), 새 테이블처럼 사람 승인이 필요한 큰 결정, 범위 밖, 남은 물음.
-- 가설은 판정할 수 있게 적는다: 매출보다 바뀐 화면에서 곧바로 일어나는 가까운 행동 지표를 고르고, 임의의 수치 목표 대신 기준선과 판정 모수(노출·실행 건수와 최대 기간) 및 나빠지면 안 되는 보호 지표 1개를 둔다(모수 미달이나 다른 변경 혼입으로 원인을 가를 수 없으면 '판정 못함').
-- PRD 문장은 배경을 모르는 동료가 읽어도 바로 이해되게 실제 화면 문구와 그래프 식별자를 쓰고, 작업 날짜·코드 심볼명·다른 문서의 절 번호는 넣지 않는다(새 개념의 약칭은 결정 사항이므로 남은 물음으로 올린다).
-- 노드 하나하나의 전후 변경은 변경 정본(4절)에 맡기고, PRD에는 그 변경을 고르게 한 결정과 이유만 남긴다.
+**Rules**
+- A PRD is one or two screens long and covers the four topics below with their reasons. Do not list individual policies and screen elements one by one.
+  1. **Why · what changes**: the problem to solve, newly introduced concepts, the core user experience flow (before -> after).
+  2. **Policy topics**: who can and cannot do what, how far it is allowed or restricted, and why.
+  3. **Screen topics**: what information is emphasized, what action is encouraged, and why. When screens change, continue with the product's mockup procedure.
+  4. **Observation hypotheses and major decisions**: what will be observed to judge success or failure (hypothesis, verdict criteria, guard metric), major decisions that need human approval such as a new table, what is out of scope, and remaining questions.
+- Write hypotheses so they can be judged: rather than revenue, pick a near behavioral metric that happens right on the changed screen, and instead of an arbitrary numeric target set a baseline, the verdict sample (number of exposures or actions, and a maximum period), and one guard metric that must not get worse (if the cause cannot be separated because the sample falls short or another change got mixed in, the verdict is "cannot judge").
+- Write PRD sentences with the actual screen copy and graph identifiers so that a colleague who does not know the background understands right away, and leave out work dates, code symbol names, and section numbers of other documents (the short name of a new concept is a decision, so raise it as a remaining question).
+- Leave the before/after change of each individual node to the canonical change record (Section 4), and keep in the PRD only the decisions that led to choosing that change, with their reasons.
 
-## 3. 관찰 목적에서 지표와 측정 수단을 끌어낸다
+## 3. Derive Metrics and Measurement Means from Observation Purposes
 
-**배경**
-계측 이벤트부터 지어내면 아무 판단에도 쓰이지 않는 이벤트가 쌓이고, DB로 이미 셀 수 있는 것을 이중으로 잰다. 무엇을 왜 봐야 하는지에서 내려와야 꼭 필요한 측정만 남는다.
+**Rationale**
+Making up tracking events first piles up events that feed no judgment and measures twice what the DB can already count. Only by coming down from what must be watched and why does only the necessary measurement remain.
 
-**지침**
-- 지표와 측정은 언제나 이 순서로 내려온다: **제품 정체성·메인 유저저니 → 관찰 목적(여정의 어느 구간을 왜 보는가) → 공식 지표 정의(이름과 산출 기준) → 측정 수단**.
-- 측정 수단은 운영 DB 기록으로 계산되는 것은 DB 집계로 정하고, DB에 남지 않는 여정 구간(노출·전환·이탈)에만 계측 이벤트를 둔다. 새 이벤트에는 어느 관찰 목적·지표를 재는지 함께 적는다.
-- 새로 저장할 데이터는 기존 테이블·영역으로 풀 수 있는지 먼저 확인한다. 기존 테이블에 둘 수 없는 분명한 이유가 있을 때만 그 이유를 밝혀 사람 승인을 받고 새 테이블을 만든다.
+**Rules**
+- Metrics and measurement always come down in this order: **product identity and main user journey -> observation purpose (which part of the journey is watched, and why) -> official metric definition (name and calculation basis) -> measurement means**.
+- For the measurement means, whatever can be computed from operational DB records is set as a DB aggregate, and tracking events are placed only on parts of the journey that leave nothing in the DB (exposure, conversion, drop-off). With each new event, write which observation purpose and metric it measures.
+- For data to be newly stored, first check whether existing tables or areas can hold it. Only when there is a clear reason it cannot go in an existing table, state that reason, get human approval, and create a new table.
 
-## 4. 결정 문서와 변경 정본을 나누고, 새 제품은 뼈대부터 세운다
+## 4. Separate the Decision Document from the Canonical Change Record, and Build a New Product from the Skeleton
 
-**배경**
-사람이 읽을 글에 노드 대조표를 섞으면 읽기 어렵고, 자유 서술만 두면 구현과 배포 전 대조가 흔들린다. 그래서 결정은 PRD에, 실제로 바뀌는 노드는 변경 정본에 둔다. 코드 없이 시작하는 제품은 첫 화면부터 코딩하면 순환 의존과 데이터 다중 쓰기가 일찍 굳는다.
+**Rationale**
+Mixing node comparison tables into prose for humans makes it hard to read, and free prose alone makes implementation and the pre-deploy diff unstable. So decisions go in the PRD and the nodes that actually change go in the canonical change record. For a product starting without code, coding from the first screen sets circular dependencies and multiple writers of the same data early.
 
-**지침**
-- 제품 그래프가 있는 앱은 `product-graph` 스킬대로 지금의 흐름·정책·데이터를 그래프에서 먼저 확인한다.
-- 그런 앱에서는 PRD(결정 문서)와 별도로 **그래프 패치(변경 정본)**를 쓴다. 기획 단계에서는 그 앞부분, 곧 바뀔 1층(제품코어·유저저니·IA·지표 정의)과 2층 경험·정책(유저 활동·화면·화면요소·정책) 노드를 `기존 내용·근거 → 바뀐 뒤 내용`으로 적는다. 큰 결정은 PRD에만 두고 패치에는 그 결정을 노드 단위로 옮긴다. 핵심 설계 묶음과 3층(기능·코드·DB·계측 이벤트) 변경은 개발기획 단계가 패치 뒷부분으로 채운다.
-- 코드가 없는 새 제품(`0→1`)을 처음 세울 때는 [references/zero-to-one.md](references/zero-to-one.md)를 읽고 그 순서로 뼈대를 세운다.
+**Rules**
+- For an app with a product graph, first check the current flows, policies, and data in the graph, following the `product-graph` skill.
+- In such an app, write a **graph patch (the canonical change record)** separately from the PRD (the decision document). At the planning stage write its front part, that is, the Layer 1 nodes (product core (제품코어), user journey, IA, metric definitions) and the Layer 2 experience and policy nodes (user activities (유저 활동), screens, screen elements (화면요소), policies) that will change, as `existing content and evidence -> content after the change`. Major decisions stay only in the PRD, and the patch carries those decisions over node by node. Changes to the core design bundle (핵심 설계 묶음) and Layer 3 (features, code, DB, tracking events) are filled in by the dev planning stage as the back part of the patch.
+- When first setting up a new product without code (`0→1`), read [references/zero-to-one.md](references/zero-to-one.md) and build the skeleton in that order.
 
-**범위**: 제품·서비스·사용자용 시스템의 기획과 PRD 작성, 지표·계측 설계에 쓴다. 문구·설정 같은 0단 단순 수정에는 PRD를 쓰지 않는다(`development` 7절).
+**Scope**: Planning and PRD writing for products, services, and user-facing systems, and metric and tracking design. A PRD is not written for Tier 0 simple fixes such as copy or config (`development` Section 7).

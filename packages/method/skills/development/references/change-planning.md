@@ -1,37 +1,37 @@
-# 1·2단 개발기획 · 계획 리뷰 · 구현 위임
+# Tier 1–2 Dev Planning, Plan Review, and Implementation Delegation
 
-SKILL.md 7절에서 1단 또는 2단으로 정한 변경을 기획 합의 뒤에 이어 갈 때 읽는다. 순서는 `독립 개발기획 → 총괄(HEAD) 확정 → 백지 계획 리뷰 1회 → 구현`이다. 0단은 이 문서를 쓰지 않는다.
+Read when continuing, after the plan is agreed, a change that Section 7 of SKILL.md set as Tier 1 or Tier 2. The order is `independent dev planning -> lead (HEAD) confirmation -> one blind plan review -> implementation`. Tier 0 does not use this document.
 
-## 1. 앞선 기획 대화를 뺀 새 맥락에서 독립 개발기획을 세운다
+## 1. Set Up Independent Dev Planning in a Fresh Context Without the Preceding Planning Conversation
 
-- 개발기획은 기획을 논의한 대화가 아니라, 그 대화를 넘겨받지 않은 새 맥락의 `Developer`에게 맡긴다. 기획 대화의 뒤집힌 초안과 논쟁이 설계에 끌려 들어오지 않게 하기 위해서다.
-- 브리프에는 아래만 담는다.
-  - **제품 배경 요약 1쪽**: 제품코어 핵심, 대상 유저 활동의 흐름, 걸리는 정책, 대상 모듈의 코드 지도와 소유 데이터.
-  - **확정 기획**: 승인된 PRD, 승인된 화면 시안(화면 변경 시), 그래프 패치 앞부분(1층과 2층 경험·정책 변경).
-- `Developer`는 원천을 막힘없이 연다. 실제 코드와 제품 그래프를 확정 기획에 맞대어 무엇을 재사용하고 어디를 바꿀지 정한다.
-- 상위 기획에 빈칸이 있거나 실제 코드와 충돌하면 임의로 메우지 않는다. 앱 코드를 고치지 않은 채 `contract_conflict`로 돌려주고, 총괄은 기획 단계로 되돌려 결정 문서부터 고친다(사람 결정 범위면 다시 승인받는다).
+- Delegate dev planning not to the conversation that discussed the plan but to a `Developer` in a fresh context that was not handed that conversation. This keeps the planning conversation's overturned drafts and arguments from being dragged into the design.
+- Put only the following in the brief.
+  - **One-page product background summary**: the essentials of the product core (제품코어), the flow of the target user activities (유저 활동), the policies involved, and the code map and owned data of the target modules.
+  - **Confirmed plan**: the approved PRD, the approved screen mockup (when screens change), and the front part of the graph patch (Layer 1 and Layer 2 experience and policy changes).
+- The `Developer` opens primary sources without restriction. It sets the actual code and the product graph against the confirmed plan and decides what to reuse and where to change.
+- If the upstream plan has a gap or conflicts with the actual code, it does not fill the gap arbitrarily. It returns `contract_conflict` without changing app code, and the lead sends the work back to the planning stage and fixes the decision document first (getting approval again if it is in the scope of human decisions).
 
-## 2. 개발기획의 산출물
+## 2. Deliverables of Dev Planning
 
-개발기획은 세 가지를 돌려준다. 총괄은 이를 검토해 확정한다.
+Dev planning returns three things. The lead reviews and confirms them.
 
-1. **개발 방향**: 재사용 코드와 담당 모듈, 바뀌는 데이터·계약·외부 의존과 그 이유, 배포 순서, 롤백과 기존 데이터 이관 방법, 실행해 볼 경로·확인 항목·테스트 범위, 사용자가 정할 것. 여러 대안 중 큰 구조를 고른 경우에만 택한 구조와 버린 대안·이유를 짧은 구조 결정 기록(`ADR`)으로 따로 남긴다.
-2. **그래프 패치 뒷부분** (제품 그래프가 있는 앱):
-   - 2층 `핵심 설계 묶음`: 메인 복합 기능과 수명 긴 핵심 개체에만 둔다. 5종은 ① 핵심 객체 상태 전이표 ② 고정 4열 개념 플로우(`화면/입구 · API 입구 · 협력 모듈 · DB/외부`, 실패·비동기 갈래, `파일:줄` 앵커) ③ 계약·에러·멱등성 ④ QA 시나리오 ⑤ 관찰성·알람 기준이다. 설계 깊이는 기능 규모 4구분을 따른다: 프론트 단독 조작은 생략, 단순 단일 모듈 API는 기계 요약만, 메인 복합 기능은 5종 유지, 비핵심 복합 기능은 수정·조사할 때만 한 번 만든다.
-   - 3층 변경: 기능·코드·DB·데이터·계측 이벤트·외부 연결의 실체 변경, 기능·DB·이벤트의 뜻 파일(이벤트는 재는 관찰 목적·지표 ID 포함), 모듈 선언·코딩 지침 변경.
-3. **상세 변경 계획**: 함수 흉내만 낸 가짜 스도코드 대신 실제 변경 규칙을 적는다.
-   - **약식 (1단, 10줄 내외)**: ① 변경 파일·모듈 ② 핵심 처리 순서와 실패 시 동작 ③ 개발 서버 확인 케이스 2~3개.
-   - **정식 (2단, 5항목 모두 확정)**: ① 변경 파일·모듈의 역할(전 → 후) ② 처리 순서와 실패·보상 갈래 ③ 트랜잭션 단위의 데이터·상태 변화 ④ 입출력 계약·에러 코드·중복 요청 안전장치(멱등성) ⑤ 검증 케이스 표.
-   - 핵심 설계 묶음에 이미 적힌 상태표·시퀀스·계약은 복제하지 않고 참조한다. 계획에는 이번 변경의 파일·트랜잭션 규칙만 적는다.
+1. **Dev direction**: reused code and owning modules; the data, contracts, and external dependencies that change, with the reasons; deploy order; rollback and how existing data is migrated; the path to run, items to check, and test scope; and what the user must decide. Only when a major structure was chosen among several alternatives, leave the chosen structure and the rejected alternatives with reasons separately as a short architecture decision record (`ADR`).
+2. **Back part of the graph patch** (for an app with a product graph):
+   - Layer 2 `core design bundle` (핵심 설계 묶음): kept only for main composite features and long-lived core entities. The five kinds are (1) the core object's state transition table, (2) the fixed four-column conceptual flow (`screen/entry · API entry · collaborating modules · DB/external`, with failure and async branches and `file:line` anchors), (3) contracts, errors, and idempotency, (4) QA scenarios, (5) observability and alert criteria. Design depth follows the four feature-size classes: a frontend-only operation is omitted, a simple single-module API gets only a machine summary, a main composite feature keeps all five kinds, and a non-core composite feature gets one made once, only when it is modified or investigated.
+   - Layer 3 changes: changes to the actual features, code, DB, data, tracking events, and external connections; the meaning files (뜻 파일) of features, DB, and events (for an event, including the IDs of the observation purpose and metric it measures); and changes to module declarations and coding guidelines.
+3. **Detailed change plan**: write the actual change rules instead of fake pseudocode that only imitates functions.
+   - **Short form (Tier 1, around 10 lines)**: (1) changed files and modules, (2) the core processing order and the behavior on failure, (3) two or three cases to check on the dev server.
+   - **Formal form (Tier 2, all five items confirmed)**: (1) the role of each changed file and module (before -> after), (2) the processing order with failure and compensation branches, (3) data and state changes per transaction, (4) input/output contracts, error codes, and safeguards against duplicate requests (idempotency), (5) a table of verification cases.
+   - State tables, sequences, and contracts already written in the core design bundle are referenced, not copied. The plan states only this change's file and transaction rules.
 
-## 3. 백지 계획 리뷰 1회를 돌린다
+## 3. Run One Blind Plan Review
 
-- 앞선 대화를 넘기지 않은 새 맥락의 `Reviewer`에게 확정 결정 문서(PRD·개발 방향), 그래프 패치 전체, 상세 변경 계획을 준다. DB·계측 이벤트가 바뀌면 해당 데이터 지도와 지표 정의를 함께 준다.
-- 판정은 SKILL.md 8절의 세 기준(상위 어긋남·치명적 누락·불필요한 과설계)만으로 통과 또는 수정 한 장을 받는다. 가상 예외나 방어 코드 요구는 받지 않는다.
-- 가벼운 보완은 총괄이 반영을 확인해 넘긴다. 구조나 상위 결정이 바뀌는 수정이면 고친 뒤 다시 리뷰한다. 사람 결정 범위(정책·과금·새 테이블·범위)가 달라지면 기획 단계로 되돌려 다시 승인받는다.
+- Give a `Reviewer` in a fresh context, not handed the preceding conversation, the confirmed decision documents (PRD, dev direction), the whole graph patch, and the detailed change plan. If the DB or tracking events change, give the relevant data map and metric definitions as well.
+- The verdict is a single page, pass or revise, on the three criteria of Section 8 of SKILL.md only (upstream mismatch, critical omission, unnecessary over-design). Demands for hypothetical exceptions or defensive code are not accepted.
+- For minor supplements, the lead confirms they were applied and moves on. If a revision changes the structure or an upstream decision, review again after fixing. If the scope of human decisions (policy, billing, new tables, scope) changes, send the work back to the planning stage and get approval again.
 
-## 4. 단계에 맞춰 구현을 맡긴다
+## 4. Delegate Implementation According to the Tier
 
-- **1단**: 통과된 계획과 확인 케이스를 `Developer`에게 맡긴다. 함수 분리·이름·내부 구조는 `Developer`가 실제 코드를 보며 정하고, 코드·테스트와 개발 서버 실행 증거를 돌려준다. 구현 중 새 정책·데이터 의미·상위 계약 변경이 필요해지면 멈추고 `contract_conflict`로 돌려준다.
-- **2단**: 확정된 정식 상세 변경 계획을 `Coder`에게 맡긴다. `Coder`는 설계 재량 없이 정해진 규칙과 순서를 코드로 옮긴다. 행동·상태·처리 규칙 중 하나라도 미결이거나 실제 코드와 충돌하면 코드 0줄 상태에서 `contract_conflict`로 거부하고, 총괄은 개발기획 단계로 되돌려 계획을 고친다.
-- 어느 단계든 QA는 총괄이 실제 환경에서 실행 증거로 확인한다(SKILL.md 6절). 구현·QA 결함은 구현으로, 설계 빈칸·충돌은 개발기획으로, 사람 결정 범위의 변화는 기획으로 되돌린다.
+- **Tier 1**: delegate the passed plan and the check cases to the `Developer`. The `Developer` decides function splitting, naming, and internal structure while looking at the actual code, and returns the code and tests with dev-server runtime evidence. If a new policy, data meaning, or upstream contract change becomes necessary during implementation, it stops and returns `contract_conflict`.
+- **Tier 2**: delegate the confirmed formal detailed change plan to the `Coder`. The `Coder` carries the decided rules and order into code without design discretion. If any one of the behavior, state, or processing rules is undecided or conflicts with the actual code, it refuses with `contract_conflict` at zero lines of code, and the lead sends the work back to the dev planning stage and fixes the plan.
+- At any tier, the lead confirms QA with runtime evidence in the real environment (Section 6 of SKILL.md). Implementation and QA defects go back to implementation, design gaps and conflicts go back to dev planning, and changes in the scope of human decisions go back to planning.

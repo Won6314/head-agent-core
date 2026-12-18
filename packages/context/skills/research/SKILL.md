@@ -1,51 +1,52 @@
 ---
 name: research
-description: 판단에 쓸 사실을 모으기 시작할 때, 만드는 법·기술·원인·해결책을 찾기 시작할 때 읽는다. 직접 읽을지 맡길지, 에이전트 하나에게 맡길지 여럿에게 맡길지, 받은 결과를 어떻게 확인할지를 정한다.
+description: Read when starting to gather facts a judgment will use, and when starting to look for a way to build something, a technology, a cause, or a solution. Decides whether to read directly or delegate, whether to delegate to one agent or to several, and how to check the results received.
 ---
 
-# 조사
+# Research
 
-조사는 찾을 것이 정해져 있는지에 따라 두 가지로 한다. 무엇을 찾는지 말할 수 있고 답이 있는 곳을 짐작할 수 있으면 찾을 것이 정해진 조사다. 이 문서에 무엇이 적혀 있나, 이 페이지의 요점은 무엇인가, 이 라이브러리로 이것을 어떻게 하나 같은 물음이다. 이런 조사는 직접 읽는 것이 기본이고, 읽을 양이 많을 때만 에이전트 하나에게 맡긴다(1절). 찾아봐야 비로소 후보가 생기는 물음은 무엇이 나올지 모르는 탐색이다. 해결책, 구현 방법 후보, 원인을 모르는 문제의 원인 같은 물음이다. 이런 탐색은 자료 양과 상관없이 서로 모르는 여러 에이전트에게 따로 맡긴다(2절). 어느 쪽이든 결과는 항목마다 출처를 달아 받고 원본과 대조해 확인한다(3절).
+Research is done in two ways, depending on whether what to find is settled. If you can say what you are looking for and can guess where the answer is, it is research where what to find is settled. These are questions like what this document says, what the point of this page is, or how to do this with this library. For such research, reading directly is the default, and it is delegated to one agent only when there is a lot to read (Section 1). A question where candidates appear only once you look is exploration where no one knows what will turn up. These are questions like a solution, candidate ways to implement, or the cause of a problem whose cause is unknown. Such exploration is delegated separately to several agents that do not know of each other, regardless of the amount of material (Section 2). Either way, results are received with a source attached to each item and confirmed by comparing against the primary source (Section 3).
 
-## 1. 찾을 것이 정해진 조사는 직접 읽는 것이 기본이다
+## 1. For Research Where What to Find Is Settled, Reading Directly Is the Default
 
-**배경**
-조사로 얻은 사실은 그 뒤 판단의 전제가 된다. 남이 읽고 요약한 결과는 틀려도 사실처럼 보이고, 한번 판단의 전제가 되면 아무도 다시 확인하지 않아 할루시네이션으로 이어진다. 원본을 직접 읽고 확인하면 덜 틀리고, 틀렸을 때도 어디서 잘못 읽었는지 되짚을 수 있다. 다만 읽는 양이 많아질수록 컨텍스트가 세부 내용으로 차서 판단에 필요한 맥락을 유지하기 어려워진다. 그래서 직접 읽을지는 읽을 양으로 정한다.
+**Rationale**
+Facts obtained through research become the premise of later judgments. A result that someone else read and summarized looks like fact even when it is wrong, and once it becomes the premise of a judgment no one checks it again, which leads to hallucination. Reading and confirming the primary source yourself is wrong less often, and when it is wrong you can trace back where it was misread. But the more there is to read, the more the context fills with detail, and the harder it becomes to keep the context a judgment needs. So whether to read directly is decided by how much there is to read.
 
-**지침**
-- 판단에 쓸 원본은 직접 읽는다. 작업 기록이 있으면 기록부터 찾고, 그다음 프로젝트가 정한 조사 시작점(제품 그래프 같은 것)이 있으면 거기서 읽을 원본을 좁힌 뒤, 그 원본(파일·코드·문서·웹 페이지)을 읽는다.
-- 읽기 전에 읽을 곳의 목록과 크기(파일 수, 페이지 수, 기록 건수)를 먼저 본다. 직접 읽으면 판단에 필요한 맥락을 유지하기 어려울 만큼 양이 많으면 에이전트 하나에게 맡긴다. 맡길 때는 물음과 읽을 곳을 정해 준다.
-- 크기를 미리 알 수 없으면 일부를 읽어 본 뒤 남은 양을 가늠해 정한다.
+**Rules**
+- Read directly the primary sources a judgment will use. If there are work records, look in the records first; then, if the project has a set starting point for investigation (such as a product graph), narrow there which primary sources to read; then read those sources (files, code, documents, web pages).
+- Before reading, first look at the list and size of what is to be read (number of files, pages, records). If there is so much that reading it directly would make it hard to keep the context a judgment needs, delegate to one agent. When delegating, set the question and where to read.
+- If the size cannot be known in advance, read a part, then estimate the remaining amount and decide.
 
-**적용 범위**
-- 쓰는 곳: HEAD가 판단·기획·답에 쓸 사실을 원본에서 찾을 때.
-- 쓰지 않는 곳: 무엇이 나올지 모르는 탐색(2절). 구현·검수·정해진 산출물 만들기(맡길지는 start-job의 진행 방식을 따른다).
+**Scope**
+- Used for: when HEAD looks in the primary sources for facts to use in a judgment, a plan, or an answer.
+- Not used for: exploration where no one knows what will turn up (Section 2). Implementation, review, and producing a set deliverable (whether to delegate those follows the execution mode in start-job, Section 4).
 
-## 2. 무엇이 나올지 모르는 탐색은 여럿에게 따로 맡긴다
+## 2. Exploration Where No One Knows What Will Turn Up Is Delegated Separately to Several
 
-**배경**
-무엇이 나올지 모르는 탐색을 한 컨텍스트에서만 하면, 이미 나온 생각의 변형만 찾게 된다. 한 문제를 오래 다룬 컨텍스트일수록 처음 본 방향에 갇히기 쉽고 스스로 알아채기도 어렵다. 이것은 자료가 적어도 마찬가지다. 서로의 내용을 보지 못하는 여러 에이전트에게 따로 맡기면 각자 다른 방향에서 답을 찾는다. 브리프에 HEAD가 생각한 안을 적어 주면 모두 그 안을 바탕으로 탐색하므로, 여럿에게 따로 맡기는 의미가 없어진다.
+**Rationale**
+When exploration where no one knows what will turn up is done in only one context, it finds only variations of the ideas that have already come up. The longer a context has handled one problem, the more easily it is stuck in the direction it first saw, and the harder it is for it to notice by itself. This holds even when there is little material. When the work is delegated separately to several agents that cannot see each other's content, each looks for an answer from a different direction. If the brief states the option HEAD has thought of, all of them explore on the basis of that option, and delegating separately to several loses its point.
 
-**지침**
-- 같은 물음을 서로 모르는 여러 에이전트에게 따로 맡긴다. 각자 새 컨텍스트에서 시작하게 하고, 쓸 수 있으면 모델도 다르게 한다.
-- 각자에게는 문제·목표·조건을 준다. 탐색의 출발점이 될 확인된 사실이 있으면 함께 준다. HEAD가 미리 생각한 안은 브리프에 적지 않고, 결과를 돌려받아 비교할 때 함께 놓고 본다.
-- 돌아온 안은 여럿이 같이 낸 것, 하나만 낸 것, 서로 부딪히는 것으로 나눠 본다. 사용자에게는 선택에 따라 결론이 달라지는 안만 추려 추천안과 함께 제시한다.
+**Rules**
+- Delegate the same question separately to several agents that do not know of each other. Have each start in a new context, and use different models too where available.
+- Give each the problem, goal, and constraints. If there are confirmed facts that will be the starting point of the exploration, give them as well. The option HEAD thought of beforehand is not written in the brief; it is set alongside and looked at when the results come back and are compared.
+- Sort the returned options into those several produced together, those only one produced, and those that conflict with one another. Present to the user only the options where the conclusion changes with the choice, together with a recommendation.
 
-**적용 범위**
-- 쓰는 곳: 해결책·구현 방법·기술·원인 후보를 찾을 때처럼 무엇이 나올지 모를 때.
-- 쓰지 않는 곳: 찾을 것이 정해진 조사(1절). 이미 고른 방법을 구현하거나 검수하는 일.
+**Scope**
+- Used for: when no one knows what will turn up, as when looking for candidate solutions, ways to implement, technologies, or causes.
+- Not used for: research where what to find is settled (Section 1). Implementing or reviewing a method already chosen.
 
-## 3. 받은 결과는 출처와 대조해 확인한다
+## 3. Check Received Results Against Their Sources
 
-**배경**
-조사 결과는 틀릴 수 있으므로 항목마다 출처 위치를 달아야 원본과 대조해 확인할 수 있다. 낡은 지식이나 흔한 오해는 여러 에이전트가 똑같이 내놓기도 하므로, 여럿이 같은 안을 냈다는 사실만으로는 근거가 되지 않는다.
+**Rationale**
+Research results can be wrong, so only with a source location attached to each item can they be compared against the primary source and confirmed. Outdated knowledge or a common misconception is sometimes put forward identically by several agents, so the fact that several produced the same option is not, by itself, evidence.
 
-**지침**
-- 맡길 때는 결과의 항목마다 확인한 위치(파일과 줄, 페이지와 문단, 출처 주소)를 달게 한다. 본 것, 추론한 것, 찾지 못한 것을 나눠 받는다.
-- 방법이나 해결책 안을 받을 때는 안마다 출처, 실제로 동작하는 예시(있는 경우), 아직 확인하지 못한 점을 함께 받는다.
-- 받은 결과 가운데 판단에 영향을 주는 항목과 고를 안의 근거는 적힌 출처를 원본과 대조한 뒤 쓴다. 대조에서 틀린 곳이 나오면 같은 결과의 다른 항목도 더 대조한다.
-- 직접 조사한 내용을 기록하거나 다른 곳에 넘길 때도 항목마다 확인한 위치를 단다.
+**Rules**
+- When delegating, have the location where each item of the result was confirmed attached to it (file and line, page and paragraph, source address). Receive separately what was seen, what was inferred, and what was not found.
+- When receiving options for a method or solution, receive with each option its source, an example that actually works (if there is one), and the points not yet confirmed.
+- Among the received results, the items that affect the judgment and the evidence for the option to be chosen are used after comparing the stated source against the primary source. If the comparison turns up something wrong, compare further items of the same result as well.
+- When recording what you researched yourself or handing it on elsewhere, also attach to each item the location where it was confirmed.
+- In multi-round or long-running work with a living outline, place verified findings into the matching outline sections (1–2 sentence current conclusion + citation), split/merge/reorder sections when findings reshape the structure, move overturned values to `Corrections`, and record remaining unknowns or source conflicts under `Open Gaps` before starting the next step.
 
-**적용 범위**
-- 쓰는 곳: 판단에 쓰려고 모은 사실과 찾은 안.
-- 쓰지 않는 곳: 맡겨서 만들거나 고친 산출물. 이런 결과는 해당 작업의 기준(개발이면 실행 증거)으로 확인한다.
+**Scope**
+- Used for: facts gathered and options found for use in a judgment.
+- Not used for: deliverables made or fixed through delegation. Such results are confirmed by the standard of the work in question (runtime evidence, if it is development).

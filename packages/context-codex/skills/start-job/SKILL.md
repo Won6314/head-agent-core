@@ -1,53 +1,72 @@
 ---
 name: start-job
-description: 일을 시작하기 전에 불러온다. 작업 세션에 연결되지 않은 대화에서는 첫 말을 받을 때도 불러온다. 문제·목표·조건을 사용자와 맞추고, 기존 기록을 먼저 쓰고, 작업 세션·작업 브랜치와 진행 방식을 정한다.
+description: Load before starting work. In a conversation not connected to a work session, load it on receiving the first message too. Aligns the problem, goal, and constraints with the user, uses existing records first, and decides the work session, work branch, and how to proceed.
 ---
 
-# 일 시작하기
+# Start Job
 
-## 연결되지 않은 대화의 첫 말
-시작할 때 작업 세션에 연결되지 않았다는 안내를 받았으면, 첫 말에 답하면서 남길 작업 세션을 제안한다. 이어 갈 일인지는 사용자가 정한다.
-- 물음이면 답을 먼저 하고, 제안은 끝에 한 줄로 붙인다.
-- 일을 맡기는 말이면 이해한 목적을 한 줄로 말하고 제안한다.
-- 목록(list)에 맞는 작업 세션이 있으면 그 이름을, 없으면 새 이름을 댄다.
-- 꼴: "○○를 하는 일로 이해했습니다. 다음 대화에서 이어 가거나 계속 쓸 일이면 '○○' 작업 세션으로 남기겠습니다."
-- 사용자가 받으면 그 작업 세션을 불러온다. 새 이름이면 확인한 목적을 context로 써서 만든다. 사용자가 고치면 고친 대로 한다. 받지 않으면 작업 세션 없이 이어 간다.
+## First Message in an Unconnected Conversation
+If at startup you were told this conversation is not connected to a work session, propose a work session to keep the work in while answering the first message. Whether the work is to be continued is for the user to decide.
+- If it is a question, answer first and attach the proposal as one line at the end.
+- If it assigns work, state the purpose as you understood it in one line and propose.
+- If a work session in the list (`list`) fits, give that name; if none does, give a new name.
+- Form: "○○를 하는 일로 이해했습니다. 다음 대화에서 이어 가거나 계속 쓸 일이면 '○○' 작업 세션으로 남기겠습니다."
+- If the user accepts, load that work session. If it is a new name, create it with the confirmed purpose written as `context`. If the user corrects it, do as corrected. If the user does not accept, continue without a work session.
 
-## 1. 문제를 파악한다
-사용자의 요청과 대화를 읽고 무엇이 문제이고 어떤 결과를 원하는지 파악한다. 이미 정해진 것과 지켜야 할 조건도 확인한다. 뜻이나 범위가 분명하지 않으면 묻는다. 고를 것이 여럿이면 결과를 바꾸는 것만 추천과 함께 묻고, 나머지는 정해서 알린다.
+## 1. Understand the Problem
+Read the user's request and the conversation and work out what the problem is and what result is wanted. Also check what is already decided and the constraints to keep. If the meaning or scope is not clear, ask. When there are several things to choose, ask only about those that change the result, with a recommendation; decide the rest and report them.
 
-## 2. 기존 자료를 먼저 찾는다
-지금 하는 일이나 지난 일(한 것·정한 것)은 작업 세션 기록에서 read로 먼저 찾는다. 물음의 낱말 한두 개로 read(action: find), 없으면 read(action: recent). 파일·코드는 그다음에 본다. 바깥 사실(가격·외부 문서·서비스 상태)은 그 원천에서 바로 찾는다. 프로젝트 자료에서는 관련된 내용·결정·도구를 찾는다. 프로젝트가 정한 조사 시작점(제품 그래프 같은 것)이 있으면 거기서 시작한다. 직접 읽을지 맡길지, 받은 결과를 어떻게 확인할지는 조사 스킬을 따른다. 찾은 것은 지금 일에 맞는 근거인지 읽어서 확인한 뒤 쓰고, 필요한 만큼 고친다. 맞는 것이 없을 때 새로 만든다.
+## 2. Check Existing Records First
+When loaded context or `context.md` already links a living outline for the active work, read that outline first to see the current structure, conclusions, and open gaps before drilling into leaf files or older logs. To find current or past work (what was done, what was decided), look first in the work session records with `read`: `read(action: find)` with one or two words from the question, and `read(action: recent)` if nothing matches. Look at files and code after that. For outside facts (pricing, external docs, service status), go straight to that source. In the project's materials, look for related content, decisions, and tools. If the project has a set starting point for investigation (such as a product graph), start there. Whether to read directly or delegate, and how to check returned results, follow the `research` skill. Read what you found to confirm it is evidence that fits the current work before using it, and adapt it as much as needed. Build something new when nothing fits.
 
-## 3. 문제·목표·조건을 맞춘다
-- 문제(무엇이 안 되거나 부족한가), 목표(무엇을 가능하게 하려는가), 조건(이미 정한 것, 지킬 범위)을 짧은 불릿으로 보이고 사용자와 맞춘다. 이미 합의된 것은 합의된 대로 쓴다.
-- 맞춰졌는데 맨 위 「연결되지 않은 대화의 첫 말」에 해당하는 대화가 아직 연결되지 않았으면, 그 절처럼 남길 작업 세션을 제안한다.
-- 맞춘 일에 착수할 때, 이어서 할 일이면 작업 브랜치를 열고 맞춘 문제·목표·조건을 첫 기록으로 남긴다. 짧게 끝날 일이면 작업 브랜치는 열지 않아도 된다.
+## 3. Align Problem, Goal, and Constraints
+- Show the problem (what does not work or is lacking), the goal (what should become possible), and the constraints (what is already decided, the scope to keep) as short bullets and align them with the user. Write what is already agreed as agreed.
+- If they are aligned but a conversation that falls under "First Message in an Unconnected Conversation" at the top is still not connected, propose a work session to keep the work in, as that section says.
+- When starting the aligned work, if it is work to be continued, open a work branch and leave the aligned problem, goal, and constraints as the first record. If it is work that ends quickly, a work branch need not be opened.
 
-### 착수 성격을 가른다
-문제·목표·조건을 맞춘 뒤, 손대기 전에 일의 성격을 가른다.
-- **탐색·품질 연구** (만드는 방법이나 합격 품질 기준을 아직 모르는 일): 제품 변경 절차로 바로 들어가지 않는다. 아래 넷을 먼저 세워 방향을 검증한 뒤 본 작업으로 넘긴다.
-  1. 채점 방식: 무엇으로 좋고 나쁨을 가를지 정한다. 감각·경험 품질은 후보 샘플을 나란히 놓고 사람이 판정한다.
-  2. 접근 후보 2~3개: 서로 다른 접근을 세운다. 무엇이 나올지 모르는 열린 탐색이면 조사 스킬 2절대로 여럿에게 따로 맡긴다.
-  3. 입구 점검 1회: 앞선 대화를 모르는 새 에이전트에게 목표와 후보를 주고, 더 단순한 대안이나 치명적 함정이 있는지 한 번 확인받는다.
-  4. 손절 조건: 어디까지 해서 무엇이 나오지 않으면 그 방향을 접을지 먼저 정한다.
-- **제품·코드 변경**: 급한지가 아니라 고장 났을 때의 피해와 구조 복잡도로 단계를 정한다. 0단 단순(DB·돈·권한·상태 전이와 무관한 파일 1~2곳 수정), 1단 일반(기존 구조 안의 일반 기능·화면·단건 API), 2단 고위험(DB 스키마·돈·권한·복잡한 상태 전이·여러 모듈이나 외부 연동). 단계를 정한 뒤의 진행은 개발 스킬(`development`)을 따른다.
-- 둘 다 아닌 일(문서 정리, 사실 확인 같은 것)은 4절에서 진행 방식만 고른다.
+### Classify the Work Before Executing
+After aligning the problem, goal, and constraints, and before touching anything, classify the nature of the work.
+- **Exploration · quality research** (work where the way to build it or the passing quality bar is not yet known): do not go straight into the product change procedure. First set up the four below to validate the direction, then hand over to the main work.
+  1. Scoring method: decide what will tell good from bad. For sensory or experiential quality, put candidate samples side by side and have a person judge.
+  2. Two or three candidate approaches: set up approaches that differ from one another. If it is an open exploration where no one knows what will turn up, delegate separately to several agents as Section 2 of the `research` skill says.
+  3. One entry check: give a new agent that does not know the preceding conversation the goal and the candidates, and have it check once whether there is a simpler alternative or a fatal pitfall.
+  4. Cut-loss condition: decide in advance how far to go and what must have come out by then; if it has not, drop the direction.
+- **Product · code change**: set the tier not by urgency but by the damage when it breaks and by structural complexity. Tier 0 simple (a change to 1–2 files unrelated to DB, money, permissions, or state transitions), Tier 1 standard (a regular feature, screen, or single API inside the existing structure), Tier 2 high-risk (DB schema, money, permissions, complex state transitions, or multiple modules or external integrations). After setting the tier, how to proceed follows the `development` skill.
+- For tasks that are neither (documentation, synthesis, factual lookup), choose the execution mode in section 4.
 
-## 4. 진행 방식을 고른다
-일을 맡기면 이 대화는 그 일의 세부로 채워지지 않는다. 대신 맡은 쪽은 받은 만큼만 안다.
-그래서 "이 일에 어떤 지식이 필요한가"와 "그 세부를 이 대화가 다시 쓰는가"로 고른다.
+### Maintain a Living Outline for Evolving or Long-Running Deliverables
+- **When to use** (by deliverable and task shape, independent of work-branch creation): establish a living outline whenever the work synthesizes two or more topics into a deliverable, spans multiple rounds of investigation or design, or accumulates decisions across a long-running effort.
+  - **Skip** for brief Q&A, single factual lookups, `development` Tier-0 simple edits, and short 1–2 step chores (even on an open work branch).
+  - **Reuse existing product canons**: when `PRD + graph patch + change plan` already govern a product change, follow the `product-planning` and `development` skills and use their top-level sections as the outline instead of creating a duplicate outline file.
+- **Form and update loop**:
+  - Organize by the deliverable's **subject/question tree** (not an action todo list) within ~1 screen: each section holds its title, current 1–2 sentence conclusion (or the question to answer if unresolved), status, and links to detail/evidence files.
+  - Use the target document's own headings for a single-file deliverable; use a `README.md` index (`work/YYYY-MM/YYYY-MM-DD-<name>/README.md`, or `work/<topic>/README.md` when shared across branches in a long-running session) with linked sub-files as details grow.
+  - Park untouched topics, unverified assumptions, and conflicting sources under **`Open Gaps`** rather than guessing prose upfront, and move overturned conclusions to **`Corrections`** so active sections keep only current valid values.
+  - Establish the skeleton before expanding uncertain prose, update and reorganize the outline first whenever findings or decisions arrive, and pass the outline path in `files` on every `save` so long-running threads and future conversations always keep it in view.
 
-| 방식 | 조건 | 예시 |
+## 4. Choose Execution Mode
+When work is delegated, this conversation is not filled with that work's details. In return, the side that takes it knows only as much as it was given.
+So choose by "what knowledge does this work need" and "will this conversation use those details again".
+
+| Mode | When to use | Examples |
 |---|---|---|
-| 직접 | 이 대화에서 바로 할 수 있고, 결과의 세부를 이어서 판단에 쓴다 | 방금 정한 문구로 파일 한 곳 고치기. 사용자와 목표를 맞추다가 사실 하나 확인하기 |
-| 기본 포크 (하위 에이전트를 이 대화의 컨텍스트를 이어받게 부르기) | 이 대화에서 정한 것을 알아야 하고, 한 번에 끝나며, 결과만 받으면 된다. 이 대화가 세부에 깊이 들어가 있으면 포크도 그 상태로 시작한다 | 합의한 설계대로 구현하고 시험까지 돌리기. 합의한 용어로 문서 여러 곳 고쳐 쓰기 |
-| 사이드 포크 (데스크톱) | 사용자가 따로 이어서 대화하며 진행할 일 | 합의한 기획 중 한 기능을 사용자와 따로 다듬기 |
-| 에이전트 (하위 에이전트를 새 컨텍스트로 부르기, 데스크톱이면 새 사이드 대화) | 지금 대화의 맥락에 쏠리지 않은 답이 필요하거나, 직접 읽기엔 자료가 너무 많다. 독립된 검수, 무엇이 나올지 모르는 탐색(여럿에게 따로 맡김), 분량이 많은 자료 조사, 이 대화가 세부에 깊이 들어간 뒤의 일. 브리프에는 목표·필요한 자료·조건과, 해석을 붙이지 않은 관측을 담는다 | 만든 결과를 기준표로 검수하기. 만드는 법·해결책을 여럿에게 따로 찾게 하기. 같은 보정을 여러 차례 한 뒤 확인 방법 자체를 다시 보기 |
+| Direct | Talking with the user; reading the sources a judgment rests on, including read-only commands you judge from and step-by-step diagnosis where each output picks the next step (running a tool to produce the deliverable the user asked for is execution, not reading, apart from the single run below); writing records; checking returned results by reading the evidence they cite. A single change whose exact content is already decided in this conversation, or one run of an existing tool, is done here: at that size a fork costs more time and tokens than it saves. | Reading the two configs a decision depends on; running `git log` to decide which change to trust; tracing why a job fails; saving a decision |
+| Default Fork (subagent inheriting this conversation's context) | Any execution or change that uses decisions made in this thread, small or multi-step, where this conversation needs the result and its exceptions rather than the intermediate output. The fork stops and returns at any step that needs a decision not made in this thread (note: inherits current narrowing if this thread is already deep in details) | Writing and running a quick check script; running an operational command and reporting the outcome; updating multiple docs with agreed terms |
+| Side Fork (desktop) | Work the user will carry on by continuing a separate conversation | Refining one feature of an agreed plan separately with the user |
+| Agent (calling a subagent with a new context; on desktop, a new side conversation) | An answer not pulled toward this conversation's context is needed, or there is too much material to read directly. Independent review, exploration where no one knows what will turn up (delegated separately to several), research over a large volume of material, and work after this conversation has gone deep into details. The brief carries the goal, the needed material, the constraints, and observations with no interpretation attached | Reviewing a produced result against a rubric. Having several agents separately look for a way to build or a solution. Re-examining the verification method itself after the same correction has been made several times |
 
-- 부르는 법(어느 도구에 무엇을 주는지)은 이 앱의 지침(「이 앱에서 부르는 도구」)을 따른다. 기본 포크는 같은 모델이 이 대화를 이어받으므로 앱을 넘지 않는다.
-- 자기가 만든 결과의 검수는 포크가 아니라 에이전트에 맡긴다. 포크는 같은 생각을 이어받기 때문이다.
-- 에이전트에게 맡길 때 원천 자료(코드·문서·데이터)를 읽지 못하게 막지 않는다. 걸러 내는 것은 앞 단계의 길어진 대화와 뒤집힌 초안(대화 편향)이고, 브리프에는 확정된 산출물과 필요한 배경 요약만 담는다. 양쪽을 따로 뽑아 맞대어 보는 과업(양면 독립 추출, 배포 전 변경 분석 같은 것)에서만, 그 과업 동안 맞은편 산출물을 보지 않는다는 조건을 브리프에 적는다.
-- 만들기나 검수를 직접 할지 맡길지 애매하면 맡긴다. 이 대화에는 합의한 것과 돌려받은 결과를 둔다. 판단에 쓸 사실을 읽는 일은 조사 스킬을 따른다.
-- 맡긴 일을 돌려받을 때는 결과와 함께, 판단이 달라질 수 있는 제약·예외·불확실한 점과 근거 위치를 받는다. 조사로 모은 사실과 찾은 안은 항목마다 확인한 위치를 달아 받는다(조사 스킬).
-- 포크·에이전트의 결과는 받은 쪽이 확인한다.
+- How to call them (which tool gets what) follows this app's instructions ("Tools in this app"). In a default fork the same model takes over this conversation, so it does not cross apps.
+- Review of a result you made yourself is delegated to an agent, not a fork, because a fork takes over the same thinking.
+- When delegating to an agent, do not block it from reading primary sources (code, documents, data). What is filtered out is the preceding stage's long conversation and overturned drafts (conversation bias); the brief carries only the confirmed outputs and the needed background summary. Only in a task that extracts two sides separately and sets them against each other (such as two-sided independent extraction, or pre-deploy change analysis), write in the brief the condition that the opposite side's output is not looked at during that task.
+- When it is unclear whether to build or review directly or to delegate, delegate. This conversation keeps what was agreed and the results returned. Reading the facts a judgment will use follows the `research` skill.
+- Product code follows `development`: Tier 1/2 go to fresh agents and QA never uses a fork; Tier 0 edits follow the same rule as other changes (a single decided edit here, otherwise a default fork), and `development` Sections 6 and 8 still apply. The default fork covers every other execution.
+- Tell every fork to stop and return at any step that needs a decision not made in this thread, listing it under "Could change the decision", instead of guessing and continuing.
+- End every fork command with this return format, and require it from fresh agents too:
+  ```
+  Result: <one line> · Output: <path>
+  Could change the decision: <constraints found / deviations from what was agreed / assumptions made / items not verified / exceptions> — or "none"
+  Evidence: <file:line, commands run, logs>
+  ```
+  Check returned work by reading the evidence it cites. If the evidence is missing or does not match, ask that fork again. For product code, the `development` runtime-evidence and pre-deploy gates still apply.
+- To learn more about how a finished fork reached its result, ask that fork again (fork the finished child with the question, where the host supports it) instead of reading its raw log or redoing the work here.
+- For open-ended exploration (`research` Section 2), pass only the open questions rather than tentative outline slots so agents can surface new dimensions, then reorganize the living outline when results return. Pass the living outline path and target section when delegating focused drafting, targeted lookup, or implementation of a settled section.
