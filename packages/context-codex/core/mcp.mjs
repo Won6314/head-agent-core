@@ -38,10 +38,11 @@ Other Conversations
 export const APP_INSTRUCTIONS = {
   antigravity: `Tools in this app (Antigravity)
 - Call the record tools as the tools of the plugin MCP server head-context_session, through call_mcp_tool.
-- Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (a live ACP conversation, or a terminal conversation that has finished wake registration, is woken right away) or queued (received at the next input). An unregistered terminal conversation and the desktop app are queued.`,
+- Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (the ACP client that holds the conversation wakes it, or a terminal conversation that has finished wake registration is woken right away) or queued (received at the next input). An ACP conversation with no client that wakes it, an unregistered terminal conversation, and the desktop app are queued.
+- Fork (calling a subagent so that it takes over this conversation's context): swarm with action "add", fork "coordinator", and the command with its return format in brief; wait for the reply within the same turn (schedule, then read_board). The swarm fork has file and command tools but no MCP servers; MCP-dependent work stays in this conversation or goes to an agent.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
-- Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps.
+- Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps. Fork an execution when doing it here would pull a lot of intermediate output into this conversation: long fix-and-rerun loops where only the final working result matters, many steps you will not judge from, or large raw output a script cannot reduce. Every fork call re-reads this conversation's whole context, so it pays off only when it keeps tens of thousands of tokens out of here; otherwise do the execution directly.
 - Agent (calling a subagent with a new context): the Agent tool with another subagent_type. Give the brief in prompt.`,
   codex: `Tools in this app (Codex)
 - Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Codex's send_message_to_thread cannot send to Claude Code conversations, so use send for messages between conversations.

@@ -1,10 +1,30 @@
+import { PEER_WAKE_TEXT, AGENT_TASK_HEADS } from './protocol.mjs';
+
+// Mobile chat's automatic inputs that only restore (its compact-input.js owns these two marks).
+const AUTO_INPUT = '(자동 입력 · ';
+const RESTORE_ONLY = '복원만 해라';
+// An input that only restores the conversation after mobile chat compacted or cleared it: a maintenance turn.
+export const maintenanceInput = (text) => {
+  if (typeof text !== 'string') return false;
+  const t = text.trim();
+  return t.startsWith(AUTO_INPUT) && t.includes(RESTORE_ONLY);
+};
+// An input an Antigravity ACP client put in by itself (core/protocol.mjs): 'peer' for its wake line,
+// 'agent-task' for an agent-task result's first line; null for anything else.
+export function clientInput(text) {
+  if (typeof text !== 'string') return null;
+  const first = text.trim().split(/\r?\n/)[0].trim();
+  if (first === PEER_WAKE_TEXT) return 'peer';
+  return AGENT_TASK_HEADS.includes(first) ? 'agent-task' : null;
+}
 // What a person typed, as opposed to what reached a conversation on its own: a slash
 // command, a task or channel notice, another conversation's message, a colleague's
-// message relayed into the pane ([동료 …]), the summary a compaction leaves, a plugin's prompt.
+// message relayed into the pane ([동료 …]), the summary a compaction leaves, a plugin's prompt,
+// an ACP client's wake line or agent-task result, mobile chat's restore-only input.
 // Returns the line that says it (a paste's first line for a pasted block), or null. A short
 // reply ("응", "그래. 그렇게 하자") is what the person said last too, so any length counts.
 export function instructionLine(text) {
-  if (typeof text !== 'string') return null;
+  if (typeof text !== 'string' || clientInput(text) || maintenanceInput(text)) return null;
   const lines = text.split(/\r?\n/).map((l) => l.trim());
   let first = lines.find(Boolean) || '';
   if (/^<pasted_content\b[^>]*>$/i.test(first))

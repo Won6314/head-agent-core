@@ -1,13 +1,13 @@
-import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
 import { antigravityAlive } from './process.mjs';
 import { processOf, processBirth, refreshWindowsProcesses } from '../../core/platform.mjs';
+import { PEER_WAKE_TEXT } from '../../core/protocol.mjs';
 import { readKey, portOf, holdsLock } from './wake-key.mjs';
 
 // Only the process that holds the conversation may receive this signal. Another process would
 // silently load the conversation and fork its execution. Never scan other pids.
+// A conversation an ACP client holds (`agy acp`) is never signalled here: that client wakes it, and
+// true means its presence names a living client that does (woken_by, threads.mjs markWoken).
 // `birth` and `refresh` are the process-identity reads, replaceable in tests.
 export async function wake(presence, id, { birth = processBirth, refresh = refreshWindowsProcesses } = {}) {
   try {
@@ -16,26 +16,13 @@ export async function wake(presence, id, { birth = processBirth, refresh = refre
     if (!refresh() || !antigravityAlive(presence, { birth })) return false;
     const argv = processOf(presence.pid)?.argv;
     if (!argv) return false;
-    // A pid may have belonged to ACP in the past, leaving an old log behind.
-    return argv.includes('acp') ? await acpSignal(presence, id, birth) : await terminalSignal(presence, id, birth);
+    return argv.includes('acp')
+      ? antigravityAlive(presence.woken_by, { birth })
+      : await terminalSignal(presence, id, birth);
   } catch {
     // Queuing already succeeded. An unavailable/private RPC must not fail send.
     return false;
   }
-}
-
-async function acpSignal(presence, id, birth) {
-    const dir = path.join(os.homedir(), '.gemini/antigravity-cli/log');
-    const logs = fs.readdirSync(dir)
-      .filter((name) => new RegExp(`^acp-server-[0-9_]+-${presence.pid}\\.log$`).test(name))
-      .sort()
-      .reverse();
-    if (!logs.length) return false;
-    const log = fs.readFileSync(path.join(dir, logs[0]), 'utf8');
-    const port = /Language server listening on random port at (\d+) for HTTP\r?$/m.exec(log)?.[1];
-    if (!port || Number(port) < 1 || Number(port) > 65535 || !antigravityAlive(presence, { birth })) return false;
-    // The payload is delivered only by the inbox hook, not by this signal.
-    return signal(port, id, {});
 }
 
 // A terminal agy needs the CSRF token its own model's command recorded, and only the
@@ -54,7 +41,7 @@ async function terminalSignal(presence, id, birth) {
 // node:http, not fetch(): fetch refuses the WHATWG "bad ports" (6000, 6665-6669, 10080, ...), and
 // the language server takes whatever random port the OS gives it. node:http follows no redirect.
 function signal(port, id, headers) {
-  const body = JSON.stringify({ recipient: id, content: '다른 대화에서 메시지가 도착했습니다.', senderId: 'head-context' });
+  const body = JSON.stringify({ recipient: id, content: PEER_WAKE_TEXT, senderId: 'head-context' });
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
