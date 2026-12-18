@@ -1,4 +1,4 @@
-# head-context 0.10.9 — 작업 세션·작업 브랜치·저장
+# head-context 0.10.10 — 작업 세션·작업 브랜치·저장
 
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
@@ -110,13 +110,13 @@ Row = {conversation_id,host:'claude'|'codex',title,address,reachable,last_at,ent
 ```
 
 - `kind:'copy'`이고 부모가 살아 있으면 부모의 `children`에만 들어간다. 부모가 없으면 자기 줄기의 맨 뒤(사람 다음)에 남는다.
-- 작업 중·대기 같은 상태는 코어에 없다. 필요하면 등록 파일의 `status`를 직접 읽는다.
+- 대화마다 지금 턴이 도는지와 마지막 턴의 자기 상태 보고는 `core/self-report.mjs`의 `reportOf(project, {host, id, idleSince?})`로 읽는다(0.10.10, 아래). 동기 함수이고 예외를 던지지 않으며, 읽지 못하면 `null`이다. 보고 파일(`.head/state/report/<host>-<id>.json`)의 칸을 직접 해석하지 않는다. 그 밖의 작업 중·대기 같은 상태는 코어에 없다. 필요하면 등록 파일의 `status`를 직접 읽는다.
 - `doing(row, 작업 브랜치 이름, 메인의 마지막 저장)`은 `core/sessions.mjs`에서도 내보낸다.
 - 코어 밖 도구의 하위 작업 보고는 `core/state.mjs`의 `report()`(선택 칸 `child_conversation_id` 포함)로 `.head/state/subtasks/`에 남긴다. 코어는 이것을 읽지 않는다.
 
 ## 훅
 
-`hooks/hooks.json`: SessionStart 여덟 명령(`hook.mjs core 1 2|core 2 2|session|context|recent|recovery|tf|tf-radar`, `tf`는 0.10.0: 관리 TF 관리자에게 관리자 지침, 구성원에게 구성원 안내. `tf-radar`는 관리자에게 레이더 3줄(표시 없음)을 따로 한 출력으로 넣고 본 것으로 남긴다. 둘 다 시작·/clear·압축·재개 때, 포크 제외), UserPromptSubmit 하나(`hook.mjs radar`, 0.10.8: 관리 TF 관리자에게 현황판이 바뀐 턴에만 레이더 3줄, 하위 에이전트 제외, 실패해도 출력 없이 0으로 끝남), PreCompact 하나(요약 지시, 작업 세션에 연결된 대화만), SubagentStart 하나(대화 안 작업에 안내), PreToolUse 하나(`session` 서버 도구, setup 제외), 모드 하나(`hooks/conversations.mjs`: SendMessage의 `codex:`·`antigravity:`·`claude:` 대상). 하위 에이전트의 SessionStart는 건너뛴다. 파일 다시 붙이기 막기·스킬 목록 되살리기는 넣지 않았다(지금 버전에서 시험 뒤 정함).
+`hooks/hooks.json`: SessionStart 여덟 명령(`hook.mjs core 1 2|core 2 2|session|context|recent|recovery|tf|tf-radar`, `tf`는 0.10.0: 관리 TF 관리자에게 관리자 지침, 구성원에게 구성원 안내. `tf-radar`는 관리자에게 레이더 3줄(표시 없음)을 따로 한 출력으로 넣고 본 것으로 남긴다. 둘 다 시작·/clear·압축·재개 때, 포크 제외), UserPromptSubmit 하나(`hook.mjs radar`, 0.10.8: 관리 TF 관리자에게 현황판이 바뀐 턴에만 레이더 3줄, 하위 에이전트 제외, 실패해도 출력 없이 0으로 끝남. 0.10.10부터 턴 시작을 자기 상태 보고에 남긴다), Stop·StopFailure·Interrupt 하나씩(`hook.mjs turn-end`, 0.10.10: 턴이 어떻게 끝났는지와 답 끝 꼬리표를 자기 상태 보고에 남긴다, 출력 없음), PreCompact 하나(요약 지시, 작업 세션에 연결된 대화만), SubagentStart 하나(대화 안 작업에 안내), PreToolUse 하나(`session` 서버 도구, setup 제외), 모드 하나(`hooks/conversations.mjs`: SendMessage의 `codex:`·`antigravity:`·`claude:` 대상). 하위 에이전트의 SessionStart는 건너뛴다. 파일 다시 붙이기 막기·스킬 목록 되살리기는 넣지 않았다(지금 버전에서 시험 뒤 정함).
 
 ## 파일·색인
 
@@ -234,7 +234,8 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
 - 대화 ID: 도구 서버가 도구 호출마다 오는 `_meta.threadId`·`_meta.sessionId`를 읽는다(훅으로 인자를 바꾸지 않는다). 연결 파일은 `.head/state/conversations/codex-<대화ID>.json`.
 - 프로젝트: Codex는 도구 서버를 플러그인 폴더에서 띄우고 프로젝트를 알려 주지 않는다. 시작 훅이 대화 ID와 작업 폴더(cwd)를 플러그인 데이터 폴더의 `threads/<대화ID>.json`에 남기고, 도구 서버가 그것으로 프로젝트를 찾는다. 데이터 폴더는 두 쪽 모두 설치 경로(`<home>/plugins/cache/<마켓>/<플러그인>/<판>` → `<home>/plugins/data/<플러그인>-<마켓>`)에서 구한다.
 - /clear: Codex는 /clear 전 대화를 확정할 단서를 남기지 않아, Codex 안에서 친 /clear는 이어받지 않는다(연결 안 됨 한 줄). 새 대화를 직접 여는 클라이언트(모바일챗)는 `thread/start`가 돌려준 ID로 **첫 `turn/start` 전에** `<project>/.head/state/start/codex-<thread ID>.json`을 쓴다(Antigravity 시작 파일과 같은 모양 `{session?, branch?, previous?}`, 0.9.25). Codex SessionStart는 첫 턴에서 돈다. `source`가 startup·clear인 시작에서 `start`가 이 파일을 한 번 읽고, 지우지 않는다(칸 하나만 따로 돌려도 같은 파일을 읽는다)(1일 지난 `codex-*.json`만 시작 때 지운다). `previous`가 있으면 `recovery` 칸이 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화 기록 파일(연결 기록이나 등록 파일의 `transcript_path`)의 최근 주고받기 5번 원문(UserMessage와 AgentMessage 글, 마지막 압축 뒤 구간)을 넣는다. 잘못된 파일은 `session` 칸이 한 줄로 알리고 대화는 파일 없이 시작한다. 압축 뒤: Codex가 사용자 말 원문을 남기므로 최근 대화를 넣지 않고, 요약 지시(PreCompact)도 쓰지 않는다(Codex 서버 압축은 그 출력을 쓰지 않음).
-- UserPromptSubmit 한 명령(`codex-hook.mjs inbox`): 바로 깨우지 못한 동안 쌓인 메시지를 입력과 함께 넣는다. 관리 TF 관리자에게는 메시지 뒤에 레이더(현황판이 바뀐 턴에만, 0.10.8)를 붙인다. 레이더가 실패해도 메시지는 들어간다.
+- UserPromptSubmit 한 명령(`codex-hook.mjs inbox`): 바로 깨우지 못한 동안 쌓인 메시지를 입력과 함께 넣는다. 관리 TF 관리자에게는 메시지 뒤에 레이더(현황판이 바뀐 턴에만, 0.10.8)를 붙인다. 레이더가 실패해도 메시지는 들어간다. 0.10.10부터 턴 시작을 자기 상태 보고에 남긴다.
+- Stop 한 명령(`codex-hook.mjs stop`, 0.10.10): 턴 끝의 답과 꼬리표를 자기 상태 보고에 남긴다. 출력은 없다.
 - 도구 서버는 Codex가 띄우는 동안만 돌고, 플러그인이 따로 띄우는 상주 프로그램은 없다. Codex 설정 파일은 쓰지 않는다.
 - 하위 에이전트(spawn_agent, 포크든 새 컨텍스트든): Codex는 도구 호출마다 부른 스레드(`_meta.threadId`)와 그 트리의 뿌리(`_meta.sessionId`, 뿌리 스레드 자신의 ID)를 준다. 둘이 다르면 대화 안 작업이다. 대화는 뿌리, 작업은 그 스레드(agent)이고 기록은 읽기만 된다. SubagentStart 한 명령(`codex-hook.mjs subagent`)이 Claude와 같은 안내를 넣는다. Codex는 하위 에이전트에서 SessionStart를 돌리지 않으므로 등록·목록에 따로 오르지 않는다(Claude의 대화 안 작업과 같다). 그 안의 입력 훅은 부른 대화의 편지함을 비우지 않는다.
 - 설치: `codex plugin marketplace add Won6314/head-agent-core` → `codex plugin add head-context@head-agent-core` → 아래 훅 신뢰.
@@ -247,13 +248,14 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
   - 터미널 Codex: 새로 열 때 뜨는 `Hooks need review — N hooks are new or changed`에서 `Trust all and continue`. 상태는 `/hooks`에서 본다.
   - Codex 앱: 왼쪽 아래 프로필 → 설정 → 맨 아래 `코딩` → `Hook` → `플러그인에서 제공` 아래 `Head Context` → `모두 신뢰`. 같은 화면의 `설정에서 → 사용자 구성`은 사용자 설정의 훅이라 이 플러그인과 무관하다.
   - 신뢰하기 전에는 도구는 보이지만 코어 지침·안내·작업 맥락·초기설정 질문·편지함이 들어가지 않는다. 신뢰한 뒤 새 대화를 연다.
-  - 훅 3개가 하는 일(화면에는 이름 없이 번호로만 보인다):
+  - 훅 4개가 하는 일(화면에는 이름 없이 번호로만 보인다. 0.10.9까지는 `stop`이 없는 3개):
 
     | 때                   | 훅               | 하는 일                                                                                                                           |
     | -------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
     | 세션 시작            | 훅 1 `start`     | HEAD 코어 지침(초기설정한 프로젝트만), 플러그인 안내, 대화 등록(도구 서버가 이 대화의 프로젝트를 찾는 근거)·연결 상태·첫 실행 안내, 작업 맥락, 압축·/clear 뒤 복원 블록 |
     | 사용자 프롬프트 제출 | 훅 1 `inbox`     | 바로 깨우지 못한 동안 다른 대화가 보낸 메시지, 관리 TF 관리자에게 현황판이 바뀐 턴의 레이더(0.10.8)                               |
     | 하위 에이전트 시작   | 훅 1 `subagent`  | 하위 에이전트에게 "기록은 읽기만" 안내                                                                                            |
+    | 중지                 | 훅 1 `stop`      | 턴 끝 자기 상태 보고(턴이 어떻게 끝났는지와 답 끝 꼬리표, 0.10.10). 모델에 넣는 글은 없다                                       |
 
   - 신뢰 전에 도구를 부르면 도구 결과가 처음 설치인지 업데이트 뒤인지와 이 신뢰 경로를 알려 준다(모델이 사용자에게 전한다, `hosts/codex/trust.mjs`). 도구 서버가 Codex 설치 폴더(`<home>/plugins/cache/<마켓>/head-context/<판>`)에서 돌 때만 그 Codex의 `<bin> app-server`(엔진 실행 파일, 없으면 PATH의 `codex`)를 `CODEX_HOME=<home>`으로 잠깐 띄워 `hooks/list`를 읽기만 한다(신뢰 설정은 쓰지 않는다). head-context 훅이 하나라도 `modified`면 업데이트 뒤, 모두 `untrusted`면 처음 설치, 모두 `trusted`면 신뢰·업데이트 전에 열린 대화로 알린다. 물을 수 없거나(설치 폴더 밖, 실행 파일 없음, 3초 넘음, 오류, 훅 없음·섞임) 판정이 안 되면 데이터 폴더 `threads/`에 다른 대화가 있는지로 '업데이트 뒤일 가능성'·'처음 신뢰일 가능성'을 말한다. 결과는 도구 서버 안에 1분 둔다. Windows에서 PATH의 `codex`가 npm `.cmd`면 띄우지 못해 뒤의 판정으로 간다.
 - Codex 판: Codex 폴더는 'Codex 판'을 낼 때만 새로 만든다(아래 배포). 그래서 Codex에서 보이는 판은 Claude Code의 판보다 낮을 수 있다. 그 사이 판은 Codex에 새 판으로 오지 않고, 다시 신뢰할 일도 없다. 사이 판의 Codex 사용자는 이전 Codex 판의 코드로 같은 프로젝트 기록을 읽고 쓴다.
@@ -341,11 +343,34 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
 
+## 0.10.10에서 바뀐 것
+
+- 자기 상태 보고: 하위 에이전트가 아닌 대화가 턴마다 시작과 끝을 `.head/state/report/<host>-<id>.json`에 남긴다(`.head`가 있는 프로젝트만, 30일 안 바뀐 파일은 새 대화 시작 때 지운다). 끝에는 결과(`ok`·`error`·`interrupted`)와, 답 마지막 줄의 꼬리표 `[[status: ask|wait|report|done | <한 줄>]]`가 있으면 그 종류와 한 줄을 적는다. 꼬리표를 쓰라는 지침은 이 판의 플러그인 지침에 없고 프로젝트가 넣는다. 지침이 없으면 종류가 비고(`kind:null`) 나머지 동작은 지금과 같다.
+  - 남기는 훅: Claude `UserPromptSubmit`(시작)과 새 `Stop`·`StopFailure`·`Interrupt`(`hook.mjs turn-end`), Codex `inbox`(시작)와 새 `Stop`(`codex-hook.mjs stop`), Antigravity PreInvocation(시작)과 새 `head-context-stop`(`Stop`). 복원만 하는 자동 입력 턴(`(자동 입력 · `으로 시작하고 `복원만 해라`를 담은 입력, Antigravity는 `/compact`도)은 마지막 보고를 덮지 않는다.
+  - 읽기: `core/self-report.mjs`의 `reportOf`·`parseStatusFooter`(소비처용, import만으로 부작용 없음). 끝 훅 없이 끝난 턴은 앱 기록(Codex rollout의 `turn_aborted`·`task_complete`, Antigravity 대화 기록의 `CANCELED`, Claude 등록 파일의 유휴)과 주인 프로세스 생존으로 풀어 `last.derived`(`closed`·`dead`·`stale`)로 답한다. `idleSince`를 주면 훅이 돌지 않은 턴 뒤의 옛 보고를 `stale`로 바꾼다.
+  - 관리 TF: 레이더·`status`·현황판이 구성원의 마지막 보고를 보인다. 레이더는 그 행이 바뀐 뒤 들어온 보고를 `/report`·`/ask`·`/done`으로 붙이고(`/ask`는 `!`도), 현황판과 `status`는 `자가보고: [<종류>] <한 줄>`을 보인다. 범례 한 구절이 관리자 지침에 더해졌다.
+- 관리 TF 관리자의 시작 안내는 「관리자 지침 전문 + 레이더 3줄(표시 없음)」이다. 현황 본문(정할 것·구성원 상세)은 넣지 않고 `status`, `status --key/--role`로 연다. 지침과 레이더는 한 글자 예산을 나눠 쓰지 않는다: Claude는 SessionStart 두 출력(`tf` = 지침, 새 `tf-radar` = 레이더), Antigravity는 두 단계, Codex는 한 칸(출력 상한 꺼짐)에 이어 붙인다. `promote` 출력은 지침 + 레이더 + `현황판:` 줄이다. 시작 안내의 레이더가 본 것을 맞추므로 첫 턴에는 레이더가 오지 않는다. 레이더 행은 줄이지 않는다.
+- 관리자 지침(`instructions/TF_MANAGER.md`)을 영문으로 옮겼다(8,432자, 한국어 본문과 규칙 대조). 0.10.9의 「관리자 지침은 한국어 그대로」는 이 판에서 풀렸다: 지침과 현황을 따로 넣게 되어 9,000자 안에서 현황 자리를 다툴 일이 없어졌다. 머리 2줄과 스크립트가 쓰는 한국어 값은 그대로다.
+- 0.10.8·0.10.9에서 바뀌는 동작:
+  - 시작 훅의 관리자 글이 9,000자를 넘을 때 정할 것 본문·구성원 상세를 접던 동작(0.10.8)이 없어졌다. 본문이 시작 안내에 들어가지 않기 때문이다.
+  - 명령줄 턴 잠금만으로 구성원이 `run`↔`run>`로 바뀐 것은 레이더를 다시 넣지 않는다(`>`를 빼고 비교한다).
+  - Codex 훅이 3개에서 4개가 된다.
+- 알려진 한계:
+  - Antigravity에서 `session/cancel`로 턴을 취소해도 대화 기록에 `CANCELED` 행이 생기지 않는 경우가 있다(agy 1.6.0, 취소된 셸 도구 행이 `RUNNING`으로 남음). 그러면 `reportOf`가 다음 턴이 시작될 때까지 도는 중으로 답하고, 레이더에 그 구성원의 `>`가 남을 수 있다. 소비처는 앱이 유휴인데 도는 중이면 보고가 없는 것으로 다룬다.
+  - Claude `Interrupt` 훅은 유휴 전환 약 14ms 뒤에 기록된다. 그 틈에 읽으면 중단이 끝 기록 실패로 보일 수 있다.
+  - `idleSince`를 주는 소비처에서, 사람이 터미널에서 `/compact`만 하고 멈춘 경우(Claude·Codex는 그 명령 턴에 훅이 없음)는 `stale`로 읽힌다.
+  - Codex·Antigravity는 한 번이라도 돈 폴더에 `.head`를 만들므로 그 폴더에도 보고 파일이 생긴다.
+  - Claude 두 시작 출력이 들어오는 순서는 정해져 있지 않다(실측 네 번은 모두 지침 → 레이더). 모델이 받는 첨부에서는 따로 있다.
+  - 지침 출력은 약 8,630~8,710자다(설치 경로 길이에 따라). 지침이 약 1,300자 더 늘면 Claude `tf` 출력이 10,000자 상한에 닿는다.
+- 현황판 틀 판 0.10.10(구성원 줄에 자가보고).
+- 0.10.9(영문 지침·탑다운 목차·포크 기본)를 포함한다.
+- Claude: 새 훅(`tf-radar`, `Stop`·`StopFailure`·`Interrupt`)이 붙으므로 열린 대화는 다시 시작해야 두 출력 시작 안내와 자기 상태 보고가 동작한다. 그 전까지 떠 있는 대화는 보고 파일을 쓰지 않는다(파일 없음 → 지금 동작). Codex: Codex 판 0.10.10. 훅이 하나 늘었으므로 업데이트 뒤 훅을 한 번 다시 신뢰한다. Antigravity: 설치본을 갱신하고 떠 있는 엔진·대화는 다시 띄운다(새 `Stop` 훅이 떠 있는 엔진에 붙는지는 게시 뒤 확인).
+
 ## 0.10.9에서 바뀐 것
 
 - 모델이 읽는 지침을 영문으로 옮겼다: 스킬 셋(`start-job`·`research`·`tf-manager`), 서버 안내문(`core/mcp.mjs`의 `INSTRUCTIONS`·`APP_INSTRUCTIONS`), 도구·인자 설명, 하위 에이전트 안내 두 문구(`SUBAGENT_NOTICE`·`FORK_WRITE_REFUSED`). 규칙·조건·예외·이유는 한국어 본문과 같고 언어만 바뀌었다(한국어 원문과 문장 단위로 두 번 대조했다). 한국어 본문을 읽은 모델이 억지 순우리말 낱말을 따라 쓰는 일을 줄이려는 것이다.
   - 그대로인 것: 도구 이름·인자·열거값, 도구가 돌려주는 글(작업 맥락, 현황, 오류 문구), 기록 파일의 꼴. 영문 지침은 스크립트가 쓰는 한국어 값(`진행|막힘|기다림|끝남`, `정할 것`, `필수 확인`, '작업 세션 폴더' 줄)을 그대로 인용한다. `start-job`이 사용자에게 건네는 제안 문장도 한국어 그대로다.
-  - 관리자 지침(`instructions/TF_MANAGER.md`)은 한국어 그대로다. 영문으로 옮기면 본문이 4,414자에서 약 8,200자가 되어, 시작 훅 9,000자 안에서 현황에 남는 자리가 약 4,400자에서 약 600자로 줄기 때문이다. 관리자 지침과 현황을 따로 넣게 된 뒤에 옮긴다.
+  - 관리자 지침(`instructions/TF_MANAGER.md`)은 한국어 그대로다(0.10.10에서 영문화). 영문으로 옮기면 본문이 4,414자에서 약 8,200자가 되어, 시작 훅 9,000자 안에서 현황에 남는 자리가 약 4,400자에서 약 600자로 줄기 때문이다. 관리자 지침과 현황을 따로 넣게 된 뒤에 옮긴다.
   - 서버 안내문이 길어졌다: 공용 부분 1,668자 → 4,047자(아래 목차 문구 포함), 앱별 부분 Claude 241 → 414자·Codex 337 → 552자·Antigravity 274 → 479자, 도구 설명 합계 3,824자 → 8,241자. 모든 대화의 시작 컨텍스트가 그만큼 커진다.
 - 탑다운 목차: 여러 부분으로 된 결과물이나 오래 가는 일에서는 살아 있는 목차(문서 하나의 뼈대 또는 `work/…/README.md` 색인)를 먼저 세우고 고친 뒤 세부를 채우며, 이어 갈 때와 압축 뒤에는 그 목차부터 읽는다(`HEAD_CORE.md`, `start-job`, `research`, 서버 안내문의 Read·Save·Living outline 줄).
 - 포크 기본: `start-job` 4절이 실행과 변경(스크립트·운영 명령·파일과 문서 고치기·데이터 작업)을 기본 포크로 보내고, 이 대화에는 사용자와의 대화·판단의 근거 읽기·기록·맡기고 확인하기를 둔다. 내용이 이미 정해진 변경 하나나 있는 도구 한 번 돌리기는 직접 한다. 포크 지시 끝에 붙이는 반환 형식(Result / Output / Could change the decision / Evidence)과 멈추고 돌려주는 규칙을 더했다. `Could change the decision` 줄의 범주 맨 앞에 `constraints found`를 두었다(한국어 본문의 "판단이 달라질 수 있는 제약·예외·불확실한 점" 가운데 제약이 빠져 있었다).

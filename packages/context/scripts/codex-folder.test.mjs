@@ -58,7 +58,7 @@ test('Codex folder: each of the hooks Codex runs from it finishes without an err
   const runs = Object.entries(hooks).flatMap(([event, groups]) =>
     groups.flatMap((g) => g.hooks.map((h) => [event, h.command.split(' ').at(-1)])),
   );
-  assert.equal(runs.length, 3);
+  assert.equal(runs.length, 4);
   const dir = fresh(),
     data = fresh(),
     env = { HEAD_CONTEXT_CODEX_DATA: data };
@@ -75,7 +75,8 @@ test('Codex folder: each of the hooks Codex runs from it finishes without an err
     assert.doesNotMatch(r.text, /넣지 못했습니다/, `${event} ${part}`);
     got[part] = r.text;
   }
-  assert.deepEqual(Object.keys(got), ['start', 'inbox', 'subagent']);
+  assert.deepEqual(Object.keys(got), ['start', 'inbox', 'subagent', 'stop']);
+  assert.equal(got.stop, '');
   const core = fs.readFileSync(path.join(CODEX_FOLDER, 'instructions/HEAD_CORE.md'), 'utf8').trimEnd();
   assert.ok(got.start.startsWith(`${core}\n\n`));
   assert.ok(got.start.indexOf('Tools in this app (Codex)') > core.length);
