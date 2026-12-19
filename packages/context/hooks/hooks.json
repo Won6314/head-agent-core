@@ -42,6 +42,15 @@
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs",
+              "memory"
+            ],
+            "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs",
               "context"
             ],
             "timeout": 20

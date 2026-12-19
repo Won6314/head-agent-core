@@ -151,12 +151,29 @@ export async function runHook() {
             origins: cleared ? [{ conversation_id: cleared, kind: 'clear' }] : [],
           };
           place = start
-            ? store.start({ ...where, info: { transcript_path: transcript, entrypoint: 'antigravity-acp' } })
+            ? store.start({
+                ...where,
+                info: { transcript_path: transcript, entrypoint: 'antigravity-acp', memory: request?.memory },
+              })
             : store.locate(where);
+          // The short permanent memory, a step of its own; within the memory scope the connection keeps
+          // (a restore reads no start file). It fails on its own: one line in its place.
+          let memory = '';
+          try {
+            memory = store.memoryPart({
+              conversation_id: id,
+              session: place?.session,
+              request,
+              origins: where.origins,
+            });
+          } catch (error) {
+            console.error(`head-context: ${error.message}`);
+            memory = `head-context: 기억을 넣지 못했습니다: ${error.message}`;
+          }
           if (place) {
             const content = store.parts(place, { budget: HOOK_BUDGET });
-            parts.push(content.head, content.context);
-          } else parts.push(UNCONNECTED);
+            parts.push(content.head, memory, content.context);
+          } else parts.push(UNCONNECTED, memory);
           const defaultTranscript = (cid) =>
             path.join(appData(), 'brain', cid, '.system_generated', 'logs', 'transcript_full.jsonl');
           const read = (cid, file) => agySaves(cid === id ? rows : steps(file || defaultTranscript(cid)));

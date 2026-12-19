@@ -33,6 +33,16 @@ import {
   line,
 } from './storage.mjs';
 import { locked } from './lock.mjs';
+import {
+  MEMORY_LIMITS,
+  narrowestScope,
+  recordedScope,
+  readMemory,
+  addMemory,
+  removeMemory,
+  memoryBlock,
+  memoryList,
+} from './memory.mjs';
 export * from './storage.mjs';
 
 export const CONTEXT_REQUIRED =
@@ -212,7 +222,7 @@ export function sessions(
   project,
   { host = 'claude', hostInfo = () => ({}), live = () => [], peers = [], now = () => Date.now() } = {},
 ) {
-  const { topics, state, timezone } = locations(project);
+  const { root, topics, state, timezone } = locations(project);
   const directory = (name) => {
     validName(name);
     if (name.startsWith('_')) throw new Error('보관 폴더는 작업 세션이 아닙니다.');
@@ -617,9 +627,90 @@ export function sessions(
     const previous = connection(id) || {};
     atomicJSON(recordFile(state, 'conversations', id, host), { ...previous, ...info, host, conversation_id: id });
   };
+  // The memory scope of a conversation (core/memory.mjs): the narrowest of this process's
+  // variable, the value on its connection, this start's request (a start file) and the
+  // connections of the conversations it takes over. Putting memory in, load and the tool all use it.
+  const memoryScope = ({ conversation_id, request = null, origins = [] }) =>
+    narrowestScope([
+      process.env.HEAD_CONTEXT_MEMORY,
+      connection(conversation_id)?.memory,
+      request?.memory,
+      ...origins.map((o) => connection(o.conversation_id)?.memory),
+    ]);
+  const globalMemory = () => path.join(root, 'memory.md');
+  const sessionMemory = (name) => path.join(directory(name), 'memory.md');
+  // The memory text that goes in ('' when there is none): none — nothing; session — the work
+  // session's layer only; all — both, the project's when `global`.
+  const memoryPart = ({ conversation_id, session = null, request = null, origins = [], global = true }) => {
+    const scope = memoryScope({ conversation_id, request, origins });
+    if (scope === 'none') return '';
+    return memoryBlock({
+      global: scope === 'all' && global ? readMemory(globalMemory(), MEMORY_LIMITS.global) : null,
+      session: session ? readMemory(sessionMemory(session), MEMORY_LIMITS.session) : null,
+      name: session,
+      today: today(timezone, now()),
+    });
+  };
+  const memory = ({ action, scope = 'session', text, evidence, id, conversation_id }) => {
+    const allowed = memoryScope({ conversation_id });
+    if (allowed === 'none') throw new Error('이 대화는 기억을 읽거나 고치지 않습니다(범위: none).');
+    if (scope === 'global' && allowed === 'session')
+      throw new Error('이 대화는 전체 기억을 읽거나 고치지 않습니다(범위: session).');
+    const clean = (v) =>
+      String(v ?? '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (action === 'add' && (!clean(text) || !clean(evidence)))
+      throw new Error('add에는 text(내용)와 evidence(근거)가 필요합니다.');
+    if (action === 'remove' && !(typeof id === 'string' && /^m\d+$/.test(id)))
+      throw new Error('remove에는 id(예: m3)가 필요합니다.');
+    const limits = scope === 'global' ? MEMORY_LIMITS.global : MEMORY_LIMITS.session;
+    let file, title, added;
+    if (scope === 'global') {
+      if (action !== 'list') fs.mkdirSync(root, { recursive: true });
+      [file, title, added] = [globalMemory(), '전체 기억', '전체 기억에 더했습니다'];
+    } else {
+      const name = withGraphRead(project, (g) => resolve(conversation_id, g)).session;
+      [file, title, added] = [sessionMemory(name), `작업 세션 기억: ${name}`, `작업 세션 '${name}' 기억에 더했습니다`];
+    }
+    const list = () => memoryList(readMemory(file, limits), title, limits);
+    if (action === 'add') {
+      const r = addMemory(file, limits, {
+        text: clean(text),
+        evidence: clean(evidence),
+        date: today(timezone, now()),
+      });
+      if (r.refused)
+        throw new Error(
+          `Memory Full: ${limits.label}의 ${r.refused} 상한을 넘어 쓰지 않았습니다(이 줄 ${r.length.toLocaleString('en-US')}자). 사용자에게 한 줄로 확인한 뒤 바꿀 항목을 remove하고 다시 add하세요.\n\n${list()}`,
+        );
+      return `${added}: [${r.id}]\n\n${list()}`;
+    }
+    if (action === 'remove') {
+      if (!removeMemory(file, id)) throw new Error(`[${id}]이 없습니다.\n\n${list()}`);
+      return `지웠습니다: [${id}]\n\n${list()}`;
+    }
+    if (action === 'list') return list();
+    throw new Error('action은 add/remove/list입니다.');
+  };
   return {
     connection,
-    load,
+    memoryScope,
+    memoryPart,
+    memory,
+    // The load tool's answer carries the work session's memory; the loads inside create and
+    // branch do not (it would go in again on every branch opened).
+    load: (args = {}) =>
+      [
+        load(args),
+        memoryPart({
+          conversation_id: args.conversation_id,
+          session: connection(args.conversation_id)?.session,
+          global: false,
+        }),
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
     save,
     todo,
     conversations,
@@ -759,14 +850,29 @@ export function sessions(
       return withGraphRead(project, (g) => recoveryText(g, { place, source, host, chain, calls }));
     },
     // Start hook: give the conversation its place (nothing is opened or closed here).
+    // The memory scope given at this start (info.memory: a start file's) or taken over goes on the
+    // connection, narrowing only; a conversation without a place keeps it too.
     start({ conversation_id, session_name, session_branch, origins = [], info = {} }) {
       const place = locate({ conversation_id, session_name, session_branch, origins });
-      if (!place) return null;
+      const m = recordedScope([
+        connection(conversation_id)?.memory,
+        info.memory,
+        ...origins.map((o) => connection(o.conversation_id)?.memory),
+      ]);
+      if (!place) {
+        if (m !== undefined) note(conversation_id, { memory: m });
+        return null;
+      }
       const previous = origins
         .filter((l) => l.kind === 'continued' || l.kind === 'clear')
         .map((l) => l.conversation_id)
         .filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id));
-      bind(place.session, place.stem, conversation_id, previous.length ? { ...info, previous } : info);
+      bind(
+        place.session,
+        place.stem,
+        conversation_id,
+        previous.length ? { ...info, memory: m, previous } : { ...info, memory: m },
+      );
       return place;
     },
     // The two parts of the work context for a place as the start hook sends them: the

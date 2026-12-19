@@ -211,7 +211,7 @@ test('Codex start hook: a part that fails is one line in its place; the parts be
     .filter((l) => l.startsWith('head-context: 이 훅('));
   assert.deepEqual(
     failedLines.map((l) => /이 훅\((\w+)\)/.exec(l)[1]),
-    ['session', 'context'],
+    ['session', 'memory', 'context'],
   );
   assert.ok(text(r.stdout).startsWith(core));
   assert.ok(text(r.stdout).indexOf(instructionsFor('codex')) === core.length + 2);
@@ -378,7 +378,17 @@ test('one package carries both hosts: Codex manifest, hooks and a relative tool 
   const claude = JSON.parse(fs.readFileSync('hooks/hooks.json', 'utf8')).hooks.SessionStart[0].hooks.map((h) =>
     h.args.slice(1).join(' '),
   );
-  assert.deepEqual(claude, ['core 1 2', 'core 2 2', 'session', 'context', 'recent', 'recovery', 'tf', 'tf-radar']);
+  assert.deepEqual(claude, [
+    'core 1 2',
+    'core 2 2',
+    'session',
+    'memory',
+    'context',
+    'recent',
+    'recovery',
+    'tf',
+    'tf-radar',
+  ]);
 });
 
 // Review findings (검수 B1 first branch, B2, I1, I2), each as the reviewer reproduced it.

@@ -27,6 +27,11 @@ import { startReport, endReport, pruneReports } from '../../core/self-report.mjs
 // measured on 2.1.303) and runs them side by side in no fixed order:
 //   session — the work session, context.md whole, this conversation's work branch. It
 //     gives the conversation its place and must always arrive.
+//   memory  — the short permanent memory (core/memory.mjs): the work session's layer and the
+//     project's, within this conversation's memory scope (the HEAD_CONTEXT_MEMORY variable and
+//     what its connection or the conversation it takes over holds). An output of its own, so it
+//     never shares a cap with the session part. None when there is no item, on resume or fork,
+//     and for an unconnected conversation run by a program (claude -p).
 //   context — open work branches, to-dos, the record map, this branch's newest saves;
 //     over the cap it is cut down (fewer saves, shorter bodies, a shorter map).
 //   recent  — after a compact or /clear of a conversation that works in a work session only: the last
@@ -186,6 +191,18 @@ try {
         );
       }
       out('SessionStart', [head, first].filter(Boolean).join('\n\n'));
+    } else if (part === 'memory' && !quiet) {
+      const place = store.locate(where());
+      const copy = isCopy(process.env.CLAUDE_CODE_ENTRYPOINT) && process.env.HEAD_CONTEXT_PERSON !== '1';
+      if (place || !copy)
+        out(
+          'SessionStart',
+          store.memoryPart({
+            conversation_id: input.session_id,
+            session: place?.session,
+            origins: ancestry(project, input),
+          }),
+        );
     } else if (part === 'context' && !quiet) {
       const place = store.locate(where());
       if (place) {

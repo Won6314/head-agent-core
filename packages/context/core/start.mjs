@@ -2,16 +2,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { locations, recordFile } from './storage.mjs';
 
+const MEMORY = ['all', 'session', 'none'];
+// A given memory value: a known one as it is, anything else session.
+const memoryOf = (v) => (v === undefined || v === null ? {} : { memory: MEMORY.includes(v) ? v : 'session' });
+
 // A start file: a client that opens a conversation (mobile chat) writes
 // .head/state/start/<host>-<id>.json after it has the new ID and before the first prompt:
-//   { session?, branch?, previous?, tf_slot? } — at least session or previous.
+//   { session?, branch?, previous?, tf_slot?, memory? } — at least session or previous.
 // previous is the conversation this one replaces (a /clear): the new one takes over its place
 // the way a Claude /clear does, and records it as previous. session/branch place a
 // conversation with no previous place. Only the start hook reads it; no model or tool call
 // is needed to choose this conversation's work. tf_slot ("<TF name>/<slot>") is a TF member's
 // place, the one its spawn reserved (core/tf.mjs memberStart): the start hook's tf part fills it,
 // as HEAD_CONTEXT_TF_SLOT does for a conversation started with that variable.
-// With HEAD_CONTEXT_SESSION set the conversation's place is the variable's: only tf_slot is read.
+// memory ("all" | "session" | "none") narrows what this conversation's memory is (core/memory.mjs):
+// the start hook records it on the conversation's connection. A value not known is read as
+// "session" and never refuses the file.
+// With HEAD_CONTEXT_SESSION set the conversation's place is the variable's: only tf_slot and memory are read.
 //
 // consume: read once and remove (Antigravity: one start hook). Without it the file stays
 // (Codex: several hook parts read the same file, in any order) until it is a day old.
@@ -49,13 +56,20 @@ export function readStart(project, id, host, { consume = false } = {}) {
   const SLOT = /^[^/\r\n]+\/[A-Za-z0-9_-]+$/;
   // The variable places the conversation: the file gives only a well-formed tf_slot, and is otherwise ignored.
   if (process.env.HEAD_CONTEXT_SESSION) {
-    let slot = null;
+    let slot = null,
+      memory;
     try {
-      slot = JSON.parse(text)?.tf_slot;
+      const value = JSON.parse(text);
+      slot = value?.tf_slot;
+      memory = value?.memory;
     } catch {
       /* ignored */
     }
-    return typeof slot === 'string' && SLOT.test(slot) ? { tf_slot: slot } : null;
+    const given = {
+      ...(typeof slot === 'string' && SLOT.test(slot) ? { tf_slot: slot } : {}),
+      ...memoryOf(memory),
+    };
+    return Object.keys(given).length ? given : null;
   }
   const value = JSON.parse(text);
   if (!value || typeof value !== 'object') throw new Error('시작 파일은 JSON 객체여야 합니다.');
@@ -78,5 +92,6 @@ export function readStart(project, id, host, { consume = false } = {}) {
     ...(given('branch') ? { branch: value.branch } : {}),
     ...(given('previous') ? { previous: value.previous } : {}),
     ...slot,
+    ...memoryOf(value.memory),
   };
 }

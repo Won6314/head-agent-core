@@ -8,7 +8,8 @@
       "cwd": ".",
       "env_vars": [
         "CODEX_HOME",
-        "CLAUDE_CONFIG_DIR"
+        "CLAUDE_CONFIG_DIR",
+        "HEAD_CONTEXT_MEMORY"
       ]
     }
   }

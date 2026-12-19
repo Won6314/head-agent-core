@@ -27,6 +27,9 @@ import { startReport, endReport, pruneReports } from '../../core/self-report.mjs
 //   session      — registers the conversation's folder for the tool server and, for the
 //     project, which engine runs it (presence: the list of conversations and messages to it
 //     read it); then the work session part (or the not-connected line) and the first-run guide.
+//   memory       — the short permanent memory (core/memory.mjs) within this conversation's memory
+//     scope: the HEAD_CONTEXT_MEMORY variable, the start file's memory and the connection's (the session
+//     part records the start file's there, so a compaction, which reads no start file, keeps it).
 //   context      — the work context.
 //   recovery — after a compaction, or at the start of a conversation that replaces another
 //     (a start file's previous): what to do first, this conversation's record map, and after a
@@ -62,7 +65,7 @@ const out = (text, event = 'SessionStart', tail = '') => {
 };
 // The SessionStart parts, in the order their texts go in. `start` runs them all in one process
 // (what hooks/codex-hooks.json runs); each name alone runs that part (tests, the graph run).
-const START_PARTS = ['core', 'instructions', 'session', 'context', 'recovery', 'tf'];
+const START_PARTS = ['core', 'instructions', 'session', 'memory', 'context', 'recovery', 'tf'];
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const told = (fn) => {
   try {
@@ -154,7 +157,7 @@ function startPart(name, s) {
     } catch (error) {
       console.error(`head-context: ${error.message}`);
     }
-    const place = store.start({ ...where, info: { transcript_path: input.transcript_path } });
+    const place = store.start({ ...where, info: { transcript_path: input.transcript_path, memory: request?.memory } });
     let first = '';
     try {
       refreshCore(project);
@@ -186,6 +189,11 @@ function startPart(name, s) {
       return [block, recentPart(file, { timeZone: locations(project).timezone })].filter(Boolean).join('\n\n');
     }
     return null;
+  }
+  if (name === 'memory') {
+    if (quiet || input.agent_id) return null;
+    const place = store.locate(where);
+    return store.memoryPart({ conversation_id: id, session: place?.session, request, origins: where.origins }) || null;
   }
   // context
   if (quiet) return null;

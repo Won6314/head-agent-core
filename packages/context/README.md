@@ -32,10 +32,12 @@
 - 작업 브랜치는 next 없는 저장으로만 닫힌다. 그 저장은 recap(전체 정리)이 필수이고, 메인에 합침 항목 하나를 쓰며, 저장한 대화는 메인으로 돌아온다.
   닫힌 작업 브랜치에 붙어 있던 다른 대화는 메인에 기록한다. 닫힌 작업 브랜치에 attach하면 다시 열린다. 사용자가 그만둔 일은 abandon(이유 필수).
 - 0.6의 `멈춤`(대화가 끝나 닫힌 것)은 열린 것으로 친다. 0.6 자동 이름(`branch-<시각>-<16진>`)은 짧은 이름 + 옛 이름표로 보인다.
-- 대화 안에서 도는 작업(Agent 도구의 fork·하위 에이전트, 훅이 `agent_id`를 채운 호출)은 쓰기를 거절하고 읽기만 된다. 쓰기 = load·create·save·branch·todo add/done. 시작할 때 SubagentStart 훅이 안내 한 덩어리를 넣는다(맡은 일 하나, 결과를 돌려주면 부른 대화가 확인·저장, 기록은 읽기만). 대화가 되는 복제(데스크톱 사이드 포크)에는 아무것도 넣지 않고 보통 대화처럼 저장한다. 지침에는 포크 저장 규칙을 두지 않는다.
+- 대화 안에서 도는 작업(Agent 도구의 fork·하위 에이전트, 훅이 `agent_id`를 채운 호출)은 쓰기를 거절하고 읽기만 된다. 쓰기 = load·create·save·branch·todo add/done·memory add/remove. 시작할 때 SubagentStart 훅이 안내 한 덩어리를 넣는다(맡은 일 하나, 결과를 돌려주면 부른 대화가 확인·저장, 기록은 읽기만). 대화가 되는 복제(데스크톱 사이드 포크)에는 아무것도 넣지 않고 보통 대화처럼 저장한다. 지침에는 포크 저장 규칙을 두지 않는다.
 - 프로그램이 돌리는 대화(entrypoint `sdk-cli`·`sdk-ts`·`sdk-py`, 곧 `claude -p`로 띄운 포크·워커)도 쓰기를 거절하고 읽기만 된다. 판정은 MCP 서버가 받는 `CLAUDE_CODE_ENTRYPOINT`(없으면 등록 파일). 사람이 돌리는 대화(cli·claude-desktop·편집기)는 그대로 쓴다.
 - 작업 브랜치 저장의 상대 링크(`[이름](work/…)`)는 브랜치 파일 자리에서도 열리게 `../../`을 붙여 적는다. 색인은 기록 파일 폴더 → 작업 세션 폴더 순으로 찾는다.
 - 할 일은 작업 세션의 `todo.md`(작업 브랜치가 닫혀도 남는다). 줄 형식은 앞선 도구와 같다: `- [ ] 2026-09-18 기한 2026-09-23(수) "원문"`.
+- 영구기억(`core/memory.mjs`): 작업 세션의 `sessions/<이름>/memory.md`(12항목·총 2,500자·항목당 300자)와 프로젝트의 `.head/memory.md`(8항목·총 1,200자·항목당 250자, 0건이 정상). 한 줄에 한 항목 `- [m3] 2026-12-19 · <내용> · 근거: <근거>`, 첫 줄 `<!-- head-context memory · next N -->`이 다음 번호를 든다(지운 번호는 다시 쓰지 않음). 상한은 저장된 줄 전체를 코드포인트로 센다. 형식 밖 줄과 항목당 상한을 넘는 줄은 파일에 남고 넣지도 세지도 않는다. 상한을 넘는 add는 쓰지 않고 거절한다(Memory Full, 지금 목록과 함께). 사람이 손으로 상한을 넘긴 파일은 상한 안 앞쪽만 넣고 `(상한 밖 N개 — memory list)` 한 줄을 붙이며, 상한 안으로 돌아올 때까지 add를 거절한다. 시작·압축·/clear 때 독립 부분으로 넣고(항목이 없으면 머리말도 없음), `load` 도구 답에는 세션 층만 붙인다(create·branch 답에는 없음). 연결 없는 대화의 시작에는 전체 층만, 연결 없는 `claude -p` 실행본에는 넣지 않는다. 45일이 지난 항목에는 `(N일 지남)`.
+- 영구기억 범위(`all`·`session`·`none`, 좁은 순 `none` < `session` < `all`): 환경 변수 `HEAD_CONTEXT_MEMORY`(없으면 `all`, Codex 도구 서버는 `.codex-mcp.json` `env_vars`로 받음)와 시작 파일의 `memory` 칸. 시작 훅이 시작 파일 값과 /clear로 이어받은 앞 대화의 값을 대화의 연결(`.head/state/conversations/<앱>-<ID>.json` `memory`)에 적고, 연결 값은 좁아지기만 한다. 넣기·`load` 답·도구는 환경 변수, 연결 값, 이번 시작 파일 값, 이어받은 앞 대화의 연결 값 가운데 가장 좁은 것을 쓴다. `session`이면 전체 기억을 넣지도 읽지도 고치지도 않고, `none`이면 기억을 넣지 않고 도구도 거절한다. 모르는 값은 `session`으로 본다(시작 파일의 다른 칸은 그대로 쓴다).
 
 ## 도구 (도구 서버 이름 `session`, 호스트가 conversation_id·agent_id를 채움)
 
@@ -50,6 +52,7 @@ Claude Code에서는 `mcp__plugin_head-context_session__<도구>`, Codex에서�
 | branch         | create(이름 필수)/attach/abandon(reason 필수)                                                                                                                                                                                                                                            |
 | read           | overview(둘러보기: 연결 없이 작업 맥락을 읽기 전용으로, 최근 기록은 작업 세션 전체에서)/map/recent/entry/find/files, 연결을 바꾸지 않음. files는 기록(id) 또는 작업 브랜치(branch)가 가리킨 파일과 그 파일들이 링크·백틱 경로로 가리킨 파일을 나무 모양으로(depth 1~3, 기본 2, 50개까지) |
 | todo           | add/list/done                                                                                                                                                                                                                                                                            |
+| memory         | 영구기억 add(text·evidence 필수, 날짜는 자동)/remove(id)/list. scope `session`(기본, 이 대화의 작업 세션)·`global`(프로젝트). 답에는 늘 지금 목록과 남은 용량. 다른 세션을 가리키는 인자는 없다                                                                                         |
 | conversations  | 살아 있는 대화: 작업 세션 → 작업 브랜치 → 대화, 안 붙은 대화 묶음. 대화마다 제목·주소·종류·마지막 활동·하는 일. 포크·워커는 띄운 대화가 살아 있으면 그 아래에 한 번만                                                                                                                    |
 | setup          | 첫 실행의 쓰기: setup(코어 지침 켜기와 사본 .head/core.md, .claude/settings.json), method_on(방법론 애드온), survey_done, never_ask(step=setup·method·survey)                                                                                                                                 |
 | send (Codex만) | 다른 대화에 메시지 보내기. threadId에 대화 목록의 보낼 곳(`claude:<ID>`·`codex:<ID>`), prompt에 보낼 말. Claude Code는 원래 SendMessage를 쓴다                                                                                                                                           |
@@ -116,7 +119,7 @@ Row = {conversation_id,host:'claude'|'codex',title,address,reachable,last_at,ent
 
 ## 훅
 
-`hooks/hooks.json`: SessionStart 여덟 명령(`hook.mjs core 1 2|core 2 2|session|context|recent|recovery|tf|tf-radar`, `tf`는 0.10.0: 관리 TF 관리자에게 관리자 지침, 구성원에게 구성원 안내. `tf-radar`는 관리자에게 레이더 3줄(표시 없음)을 따로 한 출력으로 넣고 본 것으로 남긴다. 둘 다 시작·/clear·압축·재개 때, 포크 제외), UserPromptSubmit 하나(`hook.mjs radar`, 0.10.8: 관리 TF 관리자에게 현황판이 바뀐 턴에만 레이더 3줄, 하위 에이전트 제외, 실패해도 출력 없이 0으로 끝남. 0.10.10부터 턴 시작을 자기 상태 보고에 남긴다), Stop·StopFailure·Interrupt 하나씩(`hook.mjs turn-end`, 0.10.10: 턴이 어떻게 끝났는지와 답 끝 꼬리표를 자기 상태 보고에 남긴다, 출력 없음), PreCompact 하나(요약 지시, 작업 세션에 연결된 대화만), SubagentStart 하나(대화 안 작업에 안내), PreToolUse 하나(`session` 서버 도구, setup 제외), 모드 하나(`hooks/conversations.mjs`: SendMessage의 `codex:`·`antigravity:`·`claude:` 대상). 하위 에이전트의 SessionStart는 건너뛴다. 파일 다시 붙이기 막기·스킬 목록 되살리기는 넣지 않았다(지금 버전에서 시험 뒤 정함).
+`hooks/hooks.json`: SessionStart 아홉 명령(`hook.mjs core 1 2|core 2 2|session|memory|context|recent|recovery|tf|tf-radar`, `memory`는 영구기억을 따로 한 출력으로(위 「동작」, 재개·포크 제외), `tf`는 0.10.0: 관리 TF 관리자에게 관리자 지침, 구성원에게 구성원 안내. `tf-radar`는 관리자에게 레이더 3줄(표시 없음)을 따로 한 출력으로 넣고 본 것으로 남긴다. 둘 다 시작·/clear·압축·재개 때, 포크 제외), UserPromptSubmit 하나(`hook.mjs radar`, 0.10.8: 관리 TF 관리자에게 현황판이 바뀐 턴에만 레이더 3줄, 하위 에이전트 제외, 실패해도 출력 없이 0으로 끝남. 0.10.10부터 턴 시작을 자기 상태 보고에 남긴다), Stop·StopFailure·Interrupt 하나씩(`hook.mjs turn-end`, 0.10.10: 턴이 어떻게 끝났는지와 답 끝 꼬리표를 자기 상태 보고에 남긴다, 출력 없음), PreCompact 하나(요약 지시, 작업 세션에 연결된 대화만), SubagentStart 하나(대화 안 작업에 안내), PreToolUse 하나(`session` 서버 도구, setup 제외), 모드 하나(`hooks/conversations.mjs`: SendMessage의 `codex:`·`antigravity:`·`claude:` 대상). 하위 에이전트의 SessionStart는 건너뛴다. 파일 다시 붙이기 막기·스킬 목록 되살리기는 넣지 않았다(지금 버전에서 시험 뒤 정함).
 
 ## 파일·색인
 
