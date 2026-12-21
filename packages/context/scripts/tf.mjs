@@ -23,6 +23,7 @@ import { line, validName } from '../core/storage.mjs';
 import { registry, registryOf } from '../hosts/claude/process.mjs';
 import { registered as codexRegistered } from '../hosts/codex/register.mjs';
 import { registered as agyRegistered } from '../hosts/antigravity/register.mjs';
+import { AGY as AGY_NAME } from '../hosts/antigravity/process.mjs';
 import { appData } from '../hosts/antigravity/wake-key.mjs';
 import * as T from '../core/tf.mjs';
 import { binOf, startNew, startWith, closeWith, heldNow } from '../core/app-turn.mjs';
@@ -34,7 +35,7 @@ const ENV_ID = {
   codex: 'CODEX_THREAD_ID',
   antigravity: 'ANTIGRAVITY_CONVERSATION_ID',
 };
-const AGY = /(?:^|[/\\])agy(?:\.exe|\.cmd|\.js|\.mjs)?$/i;
+const AGY = new RegExp(AGY_NAME.source, 'i');
 const CODEX = /(?:^|[/\\])codex(?:\.exe|\.js)?$/i;
 const CLAUDE = /(?:^|[/\\])claude(?:\.exe)?$|[/\\]claude[/\\]versions[/\\][^/\\]+$/i;
 // Which app a process is, by its program or (a script run by an interpreter) its script.

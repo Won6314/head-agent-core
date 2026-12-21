@@ -1,7 +1,10 @@
 import { processOf, processBirth, isWindows } from '../../core/platform.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
 
-const AGY = /(?:^|[/\\])agy(?:\.exe|\.cmd|\.js|\.mjs)?$/;
+// The Antigravity CLI's program name. `agy` is how it is installed on Linux and Windows; the macOS
+// Homebrew install runs as `antigravity` (`agy` there is a symlink, and the process listing shows
+// the real path — measured 2026-12-21).
+export const AGY = /(?:^|[/\\])(?:agy|antigravity)(?:\.exe|\.cmd|\.js|\.mjs)?$/;
 // Windows file names are case-insensitive (AGY.EXE, Agy.cmd).
 const AGY_WINDOWS = new RegExp(AGY.source, 'i');
 

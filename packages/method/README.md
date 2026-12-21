@@ -12,6 +12,10 @@ HEAD가 일하는 방식을 더하는 애드온 플러그인이다. 코어 플�
 
 포장은 head-context와 같다. Claude Code는 `.claude-plugin/plugin.json`, Codex는 `.codex-plugin/plugin.json`(`skills: ./skills`), Antigravity는 루트 `plugin.json`을 읽고 셋이 `skills/`를 같이 쓴다. 도구 서버와 훅은 없다.
 
+## 0.2.3에서 바뀐 것
+
+- `development/SKILL.md` · `references/change-planning.md`: 변경 흐름 검증을 저장소 E2E·통합 시나리오 중심으로 일원화하고 해당 흐름이 덮는 기존 유닛테스트를 함께 지우며, 유닛테스트는 조용히 틀리면 피해가 큰 순수 규칙(돈·쿼터·권한·데이터 무결성)에만 쓰도록 정리했다. 1단 개발 방향의 배포 순서·롤백·데이터 이관은 스키마·영속 데이터·배포 순서가 실제로 바뀔 때만 적고, 백지 계획 리뷰의 과설계 판정 대상에 불필요한 호환·방어 분기와 중복 유닛테스트를 포함했다.
+
 ## 0.2.2에서 바뀐 것
 
 - 스킬 셋(`product-planning`·`development`·`product-graph`)과 `references/` 네 문서의 본문을 영문으로 옮겼다. 규칙·조건·예외·이유는 0.2.1 한국어 본문과 같고 언어만 바뀌었다(한국어 원문과 문장 단위로 두 번 대조했다). 한국어 본문을 읽은 모델이 억지 순우리말 낱말을 따라 쓰는 일을 줄이려는 것이다.

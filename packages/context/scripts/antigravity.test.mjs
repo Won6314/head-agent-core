@@ -20,6 +20,7 @@ import { take as takeCodex } from '../hosts/codex/threads.mjs';
 import { register as registerClaudeSend } from '../hooks/conversations.mjs';
 import { locations } from '../core/storage.mjs';
 import { agyOwner } from '../hosts/antigravity/process.mjs';
+import { appOf } from './tf.mjs';
 import { processBirth } from '../core/platform.mjs';
 import { antigravityPeer } from '../hosts/antigravity/peer.mjs';
 import { claudeTree } from '../hosts/claude/tree.mjs';
@@ -161,6 +162,17 @@ test('Antigravity owner under agy acp --process-per-session: presence owner the 
   table.set(20, { argv: ['/opt/tools/agy', 'acp'], ppid: 10 });
   table.set(10, { argv: ['/opt/tools/agy', 'acp', '--process-per-session'], ppid: 5 });
   assert.deepEqual(agyOwner(30, inspect, birth, front), { pid: 20, start: 's20' });
+  // macOS Homebrew: the program runs as `antigravity`, not `agy`. Same owners, worker and front.
+  const mac = '/opt/homebrew/Caskroom/antigravity-cli/1.6.1/antigravity';
+  table.set(20, { argv: [mac, 'acp', '--worker'], ppid: 10 });
+  table.set(10, { argv: [mac, 'acp', '--process-per-session'], ppid: 5 });
+  assert.deepEqual(agyOwner(30, inspect, birth), { pid: 20, start: 's20' });
+  assert.deepEqual(agyOwner(30, inspect, birth, front), { pid: 10, start: 's10' });
+  assert.equal(appOf([mac, 'acp']), 'antigravity');
+  // A name that only contains it is not the program.
+  table.set(20, { argv: ['/usr/bin/antigravity-helper'], ppid: 10 });
+  table.set(10, { argv: ['node', 'not-agy.mjs'], ppid: 5 });
+  assert.deepEqual(agyOwner(30, inspect, birth, front), {});
 });
 test('Antigravity lists: shared owner, close removes only one, process exit removes the other; legacy and reused pid excluded, no age cutoff', async () => {
   const dir = fresh(),
