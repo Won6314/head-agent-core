@@ -14,7 +14,7 @@ When reviewing a plan before implementation (confirmed decision documents such a
 
 1. **Parent misalignment**: a conflict among the decision documents, the change patch, and the detailed change plan, or with the actual code and existing policy.
 2. **Critical omission**: a gap in the agreed main flow, failure or rollback boundary, required verification case, or measurement link that would make the behavior break.
-3. **Unnecessary over-design**: structure beyond the requested scope, a new table where an existing one serves, or an instrumentation event not tied to an observation purpose and metric definition or measurable from the database.
+3. **Unnecessary over-design**: structure beyond the requested scope, a new table where an existing one serves, an instrumentation event not tied to an observation purpose and metric definition or measurable from the database, options, compatibility layers, or defensive branches not required by the main flow, or unit tests that duplicate a flow test or restate implementation.
 
 Return pass or revise on one sheet. A pass with no findings is a normal result.
 
