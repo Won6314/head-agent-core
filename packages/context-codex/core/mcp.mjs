@@ -27,6 +27,9 @@ Todo
 - What: work to do later that stays on the work session, even when a work branch closes.
 - When: when the user says to do something later or deferred work arises (\`todo add\`); \`todo done\` when it is finished.
 
+Memory
+- When: the user corrects you or settles a preference, or an option is rejected or a pitfall found that a new conversation would get wrong: follow the memory tool.
+
 Other Conversations
 - When: to pass a message to another conversation or know what it is doing, look at the list (\`conversations\`) first, and give its recipient as it is to this app's send tool.`;
 // Per app: which of the app's own tools does what the shared instructions and the start-job
@@ -60,7 +63,14 @@ const string = { type: 'string' };
 const missing = { create: { context: CONTEXT_REQUIRED } };
 // Tools that change a record or a connection. A call made by a task running inside the
 // conversation that called it (the host fills agent_id) may read but not write.
-const WRITES = { load: true, create: true, save: true, branch: true, todo: (args) => args.action !== 'list' };
+const WRITES = {
+  load: true,
+  create: true,
+  save: true,
+  branch: true,
+  todo: (args) => args.action !== 'list',
+  memory: (args) => args.action !== 'list',
+};
 export const FORK_WRITE_REFUSED =
   'This task does not write work records (read-only). Return the result and the conversation that called it will check and save it.';
 // Said once to a task that runs inside the conversation that called it (the host's
@@ -153,6 +163,23 @@ export const DEFINITIONS = [
       due: string,
       match: string,
       name: string,
+    },
+    ['action'],
+  ],
+  [
+    'memory',
+    'Short permanent memory that goes in at start, compaction, /clear and load, so a new conversation does not repeat a mistake. Two layers: scope "session" (this work session\'s memory.md; 12 items, 2,500 characters, 300 per item) and scope "global" (the project\'s .head/memory.md; 8 items, 1,200 characters, 250 per item; empty is normal). Put in only what a new conversation starting tomorrow without searching would get wrong: the user\'s corrections and settled preferences, options reviewed and rejected with the reason, non-obvious domain or infrastructure pitfalls, and entry points to canonical files that outlive the task. Do not put in the work session\'s purpose or boundaries (context.md), general rules of conduct (instructions, skills), work not yet done (todo), the outline or progress of ongoing work (save), or code and policy structure. Writing: global only when the user has said so or approved it. Session: what the user said or corrected is added at once with their words quoted in `evidence`; an item you inferred, and replacing or removing an item when full, after a one-line confirmation from the user. `add` needs `text` and `evidence` (the user\'s "words" with who said them, a `~/` path, or a record ID); the date is added. Over a limit the write is refused (Memory Full) with the current list; nothing is cut. `remove` takes `id`; removed IDs are not reused. To replace, remove then add. Every answer shows the current list and what is left. An item that disagrees with the user\'s current instruction, the project instructions, context.md or the actual code is stale: fix or remove it.',
+    {
+      action: { type: 'string', enum: ['add', 'remove', 'list'] },
+      scope: {
+        type: 'string',
+        enum: ['session', 'global'],
+        default: 'session',
+        description: '"session" (default): this work session. "global": the whole project.',
+      },
+      text: string,
+      evidence: string,
+      id: { type: 'string', description: 'The item to remove, such as m3.' },
     },
     ['action'],
   ],
