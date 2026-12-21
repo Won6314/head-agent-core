@@ -9,30 +9,26 @@ export const INSTRUCTIONS = `Load the start-job skill first when starting work. 
 
 Work Session
 - What: a bundle of work that will be continued in the next conversation or keeps being used. Its purpose is in context.md. What the host calls a "session" is this conversation and is different from a work session.
-- When: a conversation that was told at startup that it is not connected proposes a work session to keep the work in while answering the first message. If one in the list (\`list\`) fits, give that name; if none does, give a new name. Whether the work is to be continued is decided by the user, and if the user accepts, load or create it. context.md is edited after the user agrees.
+- When: an unconnected conversation proposes one while answering the first message (start-job). Whether the work is to be continued is decided by the user; context.md is edited after the user agrees.
 
 Work Branch
-- What: one piece of work that is opened and closed inside a work session. It has a name, several can be open at the same time, and when closed it is merged into main.
-- When: when starting work whose problem, goal, and constraints have been aligned, open one if it is work to be continued. If it is work that ends quickly, one need not be opened. If the loaded working context has a work branch to continue, pick it and continue.
+- What: one piece of work opened and closed inside a work session. Several can be open at the same time; closing merges it into main.
+- When: open one when starting aligned work that is to be continued (start-job); work that ends quickly need not have one. If the loaded working context has a work branch to continue, pick it and continue.
 
 Save
-- What: one record left on a work branch. The conversation that continues this work next reads this record and knows what was done and what was decided. What to leave is decided by what that conversation will need.
-- When: leave one when a result or decision arises. If there is work to continue, write \`next\`; if it is finished, give \`recap\` without \`next\`. That save closes the work branch.
-- Referenced files: give the files a record depends on in \`save\`'s \`files\`. The next conversation finds these files from the record. Anywhere in a record, write file paths as full paths starting with \`~/\`.
+- What: one record on a work branch, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
+- When: leave one when a result or decision arises. Write file paths anywhere in a record as full paths starting with \`~/\`. \`next\`, \`recap\`, \`files\` and the living outline follow the save tool.
 - Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. Move work that has grown to work/<work name>/ and also fix the paths in the records that pointed to those files. The work/<work branch name>/ folder is where the plugin writes that work branch's record (history.md), so keep work files outside that folder and name the work differently from the work branch name. When delegating to a fork or agent, set the result file path by this rule.
-- Living outline: when the work maintains a living outline (single-doc skeleton or \`work/.../README.md\` index), update and reorganize that outline first (current conclusions, open gaps, and corrections) before calling \`save\` or starting the next sub-task, include the outline's \`~/\` path in \`save\`'s \`files\` every time so long-running work keeps it in the 3 latest entries, and note updated sections in \`history\`.
 
 Read
-- What: reads the records of a work session without changing the connection (\`read\`).
-- When: if loaded context or \`context.md\` links a living outline for the active work, read that outline first and drill down to the needed section; otherwise, when looking for current or past work (what was done, what was decided), use \`read\` first: \`read(action: find)\` with one or two words from the question, and \`read(action: recent)\` if nothing matches. Look at files and code after that. For outside facts (pricing, external docs, service status), go straight to that source.
+- When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`read(action: find)\` with one or two words from the question, then \`read(action: recent)\` if nothing matches. A living outline that the context links is read first (start-job).
 
 Todo
-- What: work to do later that stays on the work session. It stays even when a work branch closes.
-- When: leave one when the user says to do something later or when deferred work arises (\`todo add\`). When it is finished, mark it as done (\`todo done\`).
+- What: work to do later that stays on the work session, even when a work branch closes.
+- When: when the user says to do something later or deferred work arises (\`todo add\`); \`todo done\` when it is finished.
 
 Other Conversations
-- What: the conversations alive in this project, and the work session and work branch each one works on.
-- When: when you need to pass a message to another conversation or know what that conversation is doing, look at the list (\`conversations\`) first. When sending, give the recipient in the list to this app's send tool as it is.`;
+- When: to pass a message to another conversation or know what it is doing, look at the list (\`conversations\`) first, and give its recipient as it is to this app's send tool.`;
 // Per app: which of the app's own tools does what the shared instructions and the start-job
 // skill describe in the app's terms. Each app gets the shared part and its own part only.
 export const APP_INSTRUCTIONS = {
