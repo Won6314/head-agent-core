@@ -9,7 +9,8 @@ import { processOf, processBirth } from '../../core/platform.mjs';
 const presenceFile = (project, id) => recordFile(locations(project).state, 'presence', id, 'antigravity');
 export const readPresence = (project, id) => readLoose(presenceFile(project, id));
 export function writePresence(project, { conversation_id, transcript_path, said }) {
-  const owner = agyOwner();
+  // The agy that serves the conversation to its client: a pps front, not the worker running its turn.
+  const owner = agyOwner(process.ppid, processOf, processBirth, { front: true });
   // How the owner runs the conversation (process.mjs runOf); left out when its command line
   // cannot be read, and then the conversation counts as an app's (never run from the command line).
   const run = owner.pid ? runOf(processOf(owner.pid)?.argv) : null;
