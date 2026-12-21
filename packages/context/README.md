@@ -1,4 +1,4 @@
-# head-context 0.10.11 — 작업 세션·작업 브랜치·저장
+# head-context 0.10.12 — 작업 세션·작업 브랜치·저장
 
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
@@ -351,6 +351,20 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 관리자·구성원 사이 보내기는 대화 간 메시지 그대로다. 받는 쪽이 끝난 터미널 대화면 받기 갈래가 한 턴 이어 돌린다.
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
+
+## 0.10.12에서 바뀐 것
+
+- 서버 안내문 잘림 고침: Claude Code(2.1.352 실측)는 서버 안내문을 UTF-16 4,096단위 뒤에서 자른다. 0.10.9부터 공용 부분이 4,047자여서 Claude Code 앱 부분(「Tools in this app (Claude Code)」 — SendMessage·포크·에이전트 줄과 포크 권장 기준)이 모델에 닿지 않았다.
+  - 공용 부분을 2,623자로 줄였다. 도구 설명이나 `start-job`에 같은 내용이 있는 규칙은 공용에서 되풀이하지 않고 그쪽을 가리킨다(`next`·`recap` 규칙과 living outline 갱신 시점은 save 도구 설명, 목록에서 작업 세션 이름 고르기·받아들이면 load·create·바깥 사실은 출처로는 `start-job`). 앱 부분은 0.10.11 그대로다.
+  - 세 앱 길이: Claude Code 3,462 / Codex 3,177 / Antigravity 3,553자. `scripts/instructions.test.mjs`가 앱마다 `instructionsFor(앱)`이 3,800자를 넘으면 실패한다.
+- Antigravity 대화별 프로세스(`agy acp --process-per-session`)에서 presence 주인:
+  - presence `pid`는 대화마다 뜨는 worker(명령줄에 `acp`와 `--worker`가 함께 있는 agy)를 건너뛰고 그 위의 front를 적는다. 그래서 쉬는 대화의 worker가 내려가도 front가 살아 있는 동안 대화가 목록에 남고(`heldNow` 참), 보내기는 `woken_by`가 살아 있으면 `started`로 답한다. front를 찾지 못한 worker(고아)는 그 worker를 적는다.
+  - 자기 상태 보고의 턴 주인(`active.ownerPid`)은 presence 값이 아니라 가장 가까운 agy(pps에서는 그 턴을 도는 worker)다. 턴 도중 worker가 죽으면 그 턴은 `error`로 읽힌다.
+  - pps가 아닌 실행(단일 `agy acp`, `agy -p`, 터미널)은 0.10.11과 같은 값이다.
+- Antigravity 프로그램 이름: macOS Homebrew 설치는 `antigravity`로 돈다(`agy`는 symlink). presence 주인 판별(`hosts/antigravity/process.mjs` `AGY`)이 `agy`와 `antigravity`를 모두 알아보고, 관리 TF의 앱 판별(`scripts/tf.mjs`)도 같은 패턴을 쓴다. 전에는 Mac에서 presence에 pid가 없어 살아 있는 대화가 목록에서 빠졌다.
+- 진짜 앱 확인 절차 `scripts/e2e/instructions-pps/`(안내문이 실제 요청에 끝까지 들어가는지, pps presence 주인)를 더했다.
+- 0.10.11과 head-method 0.2.3을 포함한다.
+- 적용: Claude는 새 대화부터 줄인 서버 안내문을 받는다. Codex·Antigravity는 다음 시작 훅부터 받는다. presence 주인과 프로그램 이름 판별은 훅이 디스크에서 돌므로 설치본을 갱신하면 다음 훅부터 적용되고, 보내기·목록 판정은 각 대화의 도구 서버가 다시 뜰 때부터 적용된다. Codex: Codex 판 0.10.12, 업데이트 뒤 훅을 한 번 다시 신뢰한다.
 
 ## 0.10.11에서 바뀐 것
 
