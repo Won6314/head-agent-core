@@ -1,4 +1,4 @@
-# head-context 0.11.0 — 작업 세션·작업 브랜치·저장
+# head-context 0.11.1 — 작업 세션·작업 브랜치·저장
 
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
@@ -373,7 +373,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
 
-## 다음 판에서 바뀔 것 (개발 중, 판 번호 미정)
+## 0.11.1에서 바뀐 것
 
 - 이중 축 기록 그래프: 색인이 `.head/index-v7.sqlite`(`VERSION = 7`)다. `nodes`에 `conversation` 열과 `nodes_conversation`·`edges_kind` 인덱스를 더하고, 같은 대화의 기록을 작업 세션·작업 브랜치를 넘어 시간순으로 잇는 `conv_next` 간선을 바뀐 대화만 다시 잇는다. 원본은 `history.md` 그대로다.
 - `read`에 `conversation`(대화 → 거친 자리와 기록)과 `branch`(작업 브랜치 → 참여 대화와 기록, 작업 세션·`all: true` 전체 현황)를 더했다. 출력은 `limit=0`이어도 30,000자까지이고, 뺀 수를 마지막 줄에 적는다.
