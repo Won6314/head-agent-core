@@ -612,6 +612,8 @@ test('T12 the skill, the manager instructions and the board page carry no absolu
     '명령 복사',
   ])
     assert.ok(html.includes(needed), needed);
+  // What a board says is only ever put in as text.
+  assert.doesNotMatch(html, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
 });
 
 test('T-join: a connected conversation joins itself (how joined, the manager address); E26, E2, E5', () => {
@@ -685,13 +687,13 @@ test('0.10.1 board caps: short fields within their caps or refused with the cap;
   );
   assert.equal(
     refused(ask('--title', '가'.repeat(21), '--recommend', '승인')),
-    '--title: 20자 이하로 짧게 쓰세요(지금 21자). 현황판은 한눈에 보는 곳이라 긴 글은 --text에 씁니다.',
+    '--title: 20자 이하로 짧게 쓰세요(지금 21자). 핵심 설명은 --text, 선택지는 --option/--item, 상세 근거는 --ref로 분리합니다.',
   );
   assert.match(refused(ask('--title', '제목', '--recommend', '나'.repeat(13))), /^--recommend: 12자 이하로 짧게 쓰세요\(지금 13자\)/);
   const row = (...more) => tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '작업', '--status', '진행', ...more]);
   assert.equal(
     refused(row('--next', '다'.repeat(31))),
-    '--next: 30자 이하로 짧게 쓰세요(지금 31자). 현황판은 한눈에 보는 곳이라 긴 글은 --detail에 씁니다.',
+    '--next: 30자 이하로 짧게 쓰세요(지금 31자). 핵심 설명은 --detail, 선택지는 --option/--item, 상세 근거는 --ref로 분리합니다.',
   );
   assert.deepEqual(read(dir, 'tf1'), before);
   // At the cap, counted in characters (Hangul syllables, not bytes).
@@ -871,7 +873,7 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
     data = path.join(dir, '.head/tf/tfb/board.js');
   const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   const plugin = JSON.parse(fs.readFileSync(path.resolve('plugin.json'), 'utf8')).version;
-  assert.equal(T.boardVersion(asset), '0.10.10');
+  assert.equal(T.boardVersion(asset), '0.10.13');
   assert.equal(T.newerBoard(T.boardVersion(asset), plugin), false, 'the page is not newer than the plugin');
   assert.equal(fs.readFileSync(page, 'utf8'), asset);
   // An older core (no mark) drew its page: the next drawing puts this one back.
@@ -879,7 +881,8 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'goal', '--text', '하나']));
   assert.equal(fs.readFileSync(page, 'utf8'), asset);
   // A newer core's page stays; the data is written all the same.
-  const newer = asset.replace('content="0.10.4"', 'content="0.10.10"');
+  const newer = asset.replace(`content="${T.boardVersion(asset)}"`, 'content="99.0.0"');
+  assert.equal(T.boardVersion(newer), '99.0.0');
   fs.writeFileSync(page, newer);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'goal', '--text', '둘']));
   assert.equal(fs.readFileSync(page, 'utf8'), newer);
@@ -1086,13 +1089,13 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   const added = ok(tf(dir, 'claude', 'm1', ['add', '--role', '조사', '--conversation', 'claude:g1']));
   for (const said of [
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
-    '- 사용자 결정이 필요하면 관리자에게 올리고 계속한다. 올릴 때 넷을 적는다: 무엇을 정해야 하나 / 선택지와 추천 / 이 답을 기다리는 일 / 답 없이도 할 수 있는 일. 올린 뒤에는 답 없이도 할 수 있는 일을 계속한다.',
+    '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 아래 네 항목을 완결된 문장으로 정리한다: (1) 결정 사항 (2) 선택지와 추천 (3) 대기 작업 (4) 병행 가능한 작업. 상세 로그와 문서는 본문에 풀지 말고 파일 경로로 남긴다.',
     '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',
   ])
     assert.ok(added.includes(said), said);
   // The same notice at the member's start (start hook), and for one that joins itself.
   const hooked = T.hookText(dir, { host: 'claude', id: 'g1' });
-  assert.match(hooked, /관리자에게 올리고 계속한다\. 올릴 때 넷을 적는다/);
+  assert.match(hooked, /관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다\. 올릴 때는 아래 네 항목을 완결된 문장으로 정리한다/);
   assert.doesNotMatch(hooked, /사용자 결정이 필요하면 관리자를 거친다/);
   const manager = T.hookText(dir, { host: 'claude', id: 'm1', radar: false });
   assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
@@ -1320,9 +1323,8 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
       ['강도만', undefined, 'high'],
     ],
   );
-  // The page shows it on the member line (and the version it carries is this core's).
+  // The page shows it on the member line.
   const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
-  assert.equal(T.boardVersion(asset), '0.10.10');
   assert.match(asset, /function modelOf\(row\)/);
 });
 
@@ -1661,4 +1663,104 @@ test('radar hooks: Claude UserPromptSubmit radar, Codex inbox (after the message
   assert.ok(restored.some((s) => s.startsWith('# 관리 TF 관리자')));
   assert.deepEqual(radarOf(restored), ['[tf:tfg]\nask:\nmem: 다=done']);
   assert.deepEqual(radarOf(agy('PreInvocation', 6)), []);
+});
+
+// The structured ask (--option, --item, --ref) and long texts of several lines.
+const boardOf = (dir, name) =>
+  JSON.parse(/^tfBoard\((.*)\);\n$/s.exec(fs.readFileSync(path.join(dir, '.head/tf', name, 'board.js'), 'utf8'))[1]);
+const withMember = (name) => {
+  const dir = project();
+  connect(dir, 'claude', 'c1');
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', name]));
+  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:c1']));
+  const board = (part, ...more) => tf(dir, 'claude', 'm1', ['board', '--part', part, ...more]);
+  return {
+    dir,
+    board,
+    ask: (...more) => board('ask', '--key', 'q1', '--title', '제목', '--recommend', 'A', ...more),
+    row: (...more) => board('row', '--role', '작업', '--status', '진행', ...more),
+    status: (...more) => ok(tf(dir, 'claude', 'm1', ['status', ...more])),
+  };
+};
+
+test('a structured ask and long texts: from the flags to tf.json, board.js and status; written again, what is kept', () => {
+  const { dir, ask, row, board, status } = withMember('tfs');
+  const long = '긴 글 '.repeat(400).trim();
+  ok(
+    ask(
+      '--text', '\r\n첫 줄\r\n\r\n- 하나\r- 둘\n', '--must', '오늘 안에', '--waiting', long,
+      '--option', '* 지금 반영 | 5분 | 멈춤 없음', '--option', '미룬다', '--option', `${long} | ${long}`,
+      '--ref', '계획|work/a/plan.md', '--ref', 'https://example.com/x', '--ref', '|~/b.md',
+    ),
+  );
+  const first = read(dir, 'tfs').asks[0];
+  assert.equal(first.text, '첫 줄\n\n- 하나\n- 둘');
+  assert.deepEqual(first.options, [
+    { label: '지금 반영', note: '5분 | 멈춤 없음', rec: true },
+    { label: '미룬다', rec: false },
+    { label: long, note: long, rec: false },
+  ]);
+  assert.deepEqual(first.refs, [{ label: '계획', path: 'work/a/plan.md' }, { path: 'https://example.com/x' }, { path: '~/b.md' }]);
+  assert.equal(first.waiting, long);
+  assert.deepEqual(boardOf(dir, 'tfs').asks, [first]);
+  const shown = status('--key', 'q1');
+  assert.match(shown, /^\[q1\] 제목 \(추천: A\)\n  필수 확인: '오늘 안에'.*\n  내용:\n    첫 줄\n\n    - 하나\n    - 둘\n  선택지:\n    \* 지금 반영 \| 5분 \| 멈춤 없음\n    미룬다\n/);
+  assert.ok(shown.endsWith(`\n  기다리는 일: ${long}\n  근거:\n    계획|work/a/plan.md\n    https://example.com/x\n    ~/b.md\n`));
+  assert.ok(status().includes(`- ${shown.trimEnd()}\n## 구성원`));
+
+  // Written again: the new one takes its place whole; when it was first put up and its mark stay.
+  const items = ['D1 |  | 제거 | 유지', 'D2 | 연결 0 | 중지', 'D3 | 사용처\n없음 | 정리 | 유지', 'D4 | 대상 0건 | 수동 | 자동', 'D5 | 필요 | 쉴 때 | 바로'];
+  ok(ask(...items.flatMap((v) => ['--item', v])));
+  const again = read(dir, 'tfs').asks[0];
+  assert.deepEqual([again.since, again.must], [first.since, first.must]);
+  assert.deepEqual(['text', 'options', 'refs', 'waiting'].filter((k) => k in again), []);
+  assert.deepEqual(again.items.slice(0, 3), [
+    { name: 'D1', why: '', rec: '제거', alt: '유지' },
+    { name: 'D2', why: '연결 0', rec: '중지' },
+    { name: 'D3', why: '사용처 없음', rec: '정리', alt: '유지' },
+  ]);
+  // What status prints for the items and options goes back in as the same ones.
+  const printed = /  항목:\n((?: {4}.*\n)+)/.exec(status('--key', 'q1'))[1].trimEnd().split('\n').map((l) => l.slice(4));
+  assert.equal(printed[0], 'D1 |  | 제거 | 유지');
+  ok(ask(...printed.flatMap((v) => ['--item', v])));
+  assert.deepEqual(read(dir, 'tfs').asks[0].items, again.items);
+
+  // A member line: refs left out stay, given alone they are a change, given they are the whole list.
+  ok(row('--next', '구현', '--detail', '한 일\r\n- 가\n- 나', '--ref', '보고|work/r.md', '--ref', 'work/s.md'));
+  const member = () => read(dir, 'tfs').members[0];
+  assert.equal(member().detail, '한 일\n- 가\n- 나');
+  ok(row('--next', '검증'));
+  assert.deepEqual(member().refs, [{ label: '보고', path: 'work/r.md' }, { path: 'work/s.md' }]);
+  assert.match(ok(row('--ref', '보고|work/r.md', '--ref', 'work/s.md')), /바뀐 것이 없습니다/);
+  assert.match(ok(row('--ref', 'work/t.md')), /^ok\(row\)/);
+  assert.deepEqual(member().refs, [{ path: 'work/t.md' }]);
+  assert.deepEqual(boardOf(dir, 'tfs').rows[0].refs, [{ path: 'work/t.md' }]);
+  assert.equal(status('--role', '작업'), '작업 · 진행 · 다음: 검증 · claude:c1\n  상세:\n    한 일\n    - 가\n    - 나\n  근거:\n    work/t.md\n');
+  assert.match(ok(board('ask', '--key', 'q2', '--title', '둘', '--recommend', 'B', '--text', long)), /^ok\(ask\)/);
+});
+
+test('a value out of its form is refused in one line (E44-E46) and writes nothing; a tf.json without the new fields reads as before', () => {
+  const { dir, ask, row, status } = withMember('tfs');
+  ok(ask('--text', '물음 본문', '--waiting', '작업'));
+  ok(row('--next', '구현', '--detail', '상세 한 줄'));
+  const files = () => ['tf.json', 'board.js'].map((f) => fs.readFileSync(path.join(dir, '.head/tf/tfs', f), 'utf8'));
+  const before = files();
+  assert.match(refused(ask('--option', 'a', '--item', 'a | b | c')), /^한 정할 것에는 --option과 --item을 함께 쓸 수 없습니다\./);
+  const item = '"항목 \\| 핵심 이유 \\| 추천안\\[ \\| 대안\\]"으로 씁니다\\.$';
+  for (const bad of ['a | b', 'a | b | c | d | e', ' | b | c', 'a | b | ', ''])
+    assert.match(refused(ask('--item', 'a | b | c', '--item', bad)), new RegExp(`^--item 2번째 값의 꼴이 맞지 않습니다\\. ${item}`), bad);
+  for (const bad of ['', '* ', ' | 영향', '* | 영향']) assert.match(refused(ask('--option', bad)), /^--option 1번째 값의 꼴이/, bad);
+  for (const bad of ['', '라벨|']) {
+    assert.match(refused(ask('--ref', bad)), /^--ref 1번째 값의 꼴이 .*"\[라벨\|\]경로 또는 URL"/, bad);
+    assert.match(refused(row('--ref', bad)), /^--ref 1번째 값의 꼴이/, bad);
+  }
+  assert.equal(refused(ask('--text', ' \n ')), '--text은 비워 둘 수 없습니다.');
+  assert.equal(refused(row('--detail', '')), '--detail은 비워 둘 수 없습니다.');
+  assert.deepEqual(files(), before);
+  // One line each, as before the new fields.
+  assert.equal(status('--key', 'q1'), '[q1] 제목 (추천: A) — 물음 본문 (기다리는 일: 작업)\n');
+  assert.equal(status('--role', '작업'), '작업 · 진행 · 다음: 구현 · 상세: 상세 한 줄 · claude:c1\n');
+  const { asks, rows } = boardOf(dir, 'tfs');
+  assert.deepEqual(asks, read(dir, 'tfs').asks);
+  assert.deepEqual([Object.keys(asks[0]), 'refs' in rows[0]], [['key', 'title', 'recommend', 'text', 'waiting', 'at', 'since'], false]);
 });
