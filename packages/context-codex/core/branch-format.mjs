@@ -1,17 +1,43 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { validName, line } from './storage.mjs';
-const BRANCH_MARKER = '<!-- head-context branch:1 -->';
+import { validName, line, noSymlink } from './storage.mjs';
+import { BRANCH_MARKER, branchBlocks } from './history.mjs';
 const RECAP_HEADING = '## 지금까지 요약';
-// work/ holds both the branch records (work/<branch>/history.md) and the work files, whose
-// month folders are work/YYYY-MM/. A new branch may not take a month-shaped name. A folder
-// is read as a branch only when its history.md starts with the branch marker, so a month
-// folder's files are never one, and a month-named branch made before this still is.
-export const WORK_MONTH = /^\d{4}-\d{2}$/;
+// Where versions before the single history.md kept a work branch: read, never written.
 export function branchPath(dir, name) {
   return path.join(dir, 'work', validName(name), 'history.md');
 }
-// A branch file: marker, name, the header fields, then — when the last save had no
-// next — the recap of everything done on this branch, then its own checkpoints.
+const startsWithMarker = (file) => {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch (e) {
+    if (e.code === 'ENOENT') return false;
+    throw e;
+  }
+  try {
+    const want = Buffer.from(BRANCH_MARKER + '\n'),
+      got = Buffer.alloc(want.length);
+    return fs.readSync(fd, got, 0, want.length, 0) === want.length && got.equals(want);
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+// The work branches of a session folder still in their own files ([{name, file}]): the
+// work/<name>/history.md that start with the branch marker. A month folder's files are none.
+export function legacyBranches(dir) {
+  const work = noSymlink(path.join(dir, 'work'));
+  if (!fs.existsSync(work)) return [];
+  return fs
+    .readdirSync(work, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => ({ name: e.name, file: path.join(work, e.name, 'history.md') }))
+    .filter(({ file }) => !fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() && startsWithMarker(file))
+    .map((b) => ({ ...b, name: validName(b.name) }))
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+// A work branch's declaration: marker, name, the header fields, then — once a save closed
+// it — the recap of everything done on this branch.
 // 이름표 is the label; 주제 is the field earlier versions wrote and is still read.
 export function branchText({ name, label, session, parent, anchor, anchorId, started = new Date().toISOString() }) {
   return `${BRANCH_MARKER}\n# ${name}\n\n이름표: ${line(label, 'label')}\n시작: ${started}\n갈래: ${session}/${parent === 'main' ? '메인' : parent}@${anchor || '없음'}\n갈래-ID: ${anchorId || ''}\n상태: 열림\n`;
@@ -48,14 +74,14 @@ export function branchHeader(text) {
     end,
   };
 }
-// Header edits keep the checkpoints untouched: only the field value or the recap block
-// is replaced, so the file stays the record and the index re-reads it unchanged.
-export const withStatus = (text, status) => text.replace(/^상태: .*$/m, `상태: ${status}`);
-export function withRecap(text, recap) {
-  const body = String(recap).trim(),
-    heading = text.match(/^##[ \t]+\d{4}-\d{2}-\d{2}/m),
-    end = heading?.index ?? text.length;
-  const start = text.indexOf(`\n${RECAP_HEADING}`);
-  const header = (start < 0 ? text.slice(0, end) : text.slice(0, start + 1)).replace(/\n+$/, '\n');
-  return `${header}\n${RECAP_HEADING}\n\n${body}\n\n${text.slice(end).replace(/^\n+/, '')}`;
+// Edits of one declaration: only the field value or the recap is replaced.
+export const withStatus = (block, status) => block.replace(/^상태: .*$/m, () => `상태: ${status}`);
+export const withRecap = (block, recap) =>
+  `${block.slice(0, fieldEnd(block)).trimEnd()}\n\n${RECAP_HEADING}\n\n${String(recap).trim()}\n`;
+// The history.md text with one work branch's declaration edited; every other byte stays.
+export function editBlock(text, name, edit) {
+  const block = branchBlocks(text).find((b) => b.name === name);
+  if (!block) throw new Error(`작업 브랜치 선언을 읽지 못했습니다: ${name}`);
+  const gap = /\s*$/.exec(block.body)[0] || '\n';
+  return text.slice(0, block.start) + edit(block.body).trimEnd() + gap + text.slice(block.end);
 }

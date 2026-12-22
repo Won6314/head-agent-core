@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { BRANCH_MARKER, stemSuffix } from './history.mjs';
 export function validName(value) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9가-힣._-]+$/.test(value) || value.includes('..') || value === '.')
     throw new Error('이름은 영문·숫자·한글·._-만 허용하며 ..와 경로 구분자는 금지합니다.');
@@ -192,8 +193,8 @@ export function line(value, label) {
 // A checkpoint is time, summary, an optional 참조파일 line (the files it refers to, as
 // backtick paths the graph follows), body and an optional next line. Only branch
 // close/abandon entries carry the tool-written marker lines (status/branch/record/reason)
-// that the graph turns into merge edges and the map shows as one higher-level event, and
-// only a main-line index entry carries the tool-written 이름표/본문 line.
+// that the graph turns into merge edges and the map shows as one higher-level event.
+// `stem` is the work branch the record belongs to, named at the end of its heading (none: main).
 export function entry({
   summary,
   history = '',
@@ -202,9 +203,9 @@ export function entry({
   branch,
   record,
   reason,
-  index,
   conversation,
   files = [],
+  stem = 'main',
   timestamp = new Date().toISOString(),
 }) {
   summary = line(summary, 'summary');
@@ -221,9 +222,11 @@ export function entry({
     /^##[ \t]+\d{4}-\d{2}-\d{2}|^(요약:|상태:|다음:|브랜치:|기록:|이유:|이름표:|참조파일:)/m.test(history)
   )
     throw new Error('본문에 기록 제목 또는 예약 줄을 넣을 수 없습니다. 참조파일은 files로 줍니다.');
-  // The main line keeps one index line per save: the label and the file holding the body.
-  const marker = `${status ? `상태: ${status}\n${branch ? `브랜치: ${validName(branch)}\n` : ''}${record ? `기록: ${record}\n` : ''}${reason ? `이유: ${line(reason, 'reason')}\n` : ''}` : ''}${index ? `이름표: ${line(index.label, 'label')} · 본문: ${index.record}\n` : ''}`;
+  if (history.split('\n').some((l) => l.startsWith(BRANCH_MARKER)))
+    throw new Error(`본문에 작업 브랜치 표지 줄(${BRANCH_MARKER})을 넣을 수 없습니다.`);
+  if (stem !== 'main') validName(stem);
+  const marker = `${status ? `상태: ${status}\n${branch ? `브랜치: ${validName(branch)}\n` : ''}${record ? `기록: ${record}\n` : ''}${reason ? `이유: ${line(reason, 'reason')}\n` : ''}` : ''}`;
   const refs = files.length ? `참조파일: ${files.map((f) => `\`${f}\``).join(', ')}\n` : '';
   const conversationLine = conversation ? `대화: ${conversation}\n` : '';
-  return `\n\n## ${timestamp}\n\n요약: ${summary}\n${marker}${conversationLine}${refs}\n${history.trim()}\n${next ? `\n다음: ${next}\n` : ''}\n`;
+  return `\n\n## ${timestamp}${stemSuffix(stem)}\n\n요약: ${summary}\n${marker}${conversationLine}${refs}\n${history.trim()}\n${next ? `\n다음: ${next}\n` : ''}\n`;
 }

@@ -22,7 +22,7 @@ When loaded context or `context.md` already links a living outline for the activ
 ## 3. Align Problem, Goal, and Constraints
 - Show the problem (what does not work or is lacking), the goal (what should become possible), and the constraints (what is already decided, the scope to keep) as short bullets and align them with the user. Write what is already agreed as agreed.
 - If they are aligned but a conversation that falls under "First Message in an Unconnected Conversation" at the top is still not connected, propose a work session to keep the work in, as that section says.
-- When starting the aligned work, if it is work to be continued, open a work branch and leave the aligned problem, goal, and constraints as the first record. If it is work that ends quickly, a work branch need not be opened.
+- When starting the aligned work, if it is work to be continued, leave the aligned problem, goal, and constraints as the first record with `save`, giving a new `branch` name and its aim as `goal`; that opens the work branch. If it is work that ends quickly, a work branch need not be opened, and its record goes to main (`branch: null`).
 
 ### Classify the Work Before Executing
 After aligning the problem, goal, and constraints, and before touching anything, classify the nature of the work.

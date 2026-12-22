@@ -198,7 +198,8 @@ function startPart(name, s) {
   // context
   if (quiet) return null;
   const place = store.locate(where);
-  return place ? store.parts(place, { budget: HOOK_BUDGET }).context : null;
+  const starts = [{ id, transcript: input.transcript_path }, ...(request?.previous ? [{ id: request.previous }] : [])];
+  return place ? store.parts(place, { budget: HOOK_BUDGET, starts }).context : null;
 }
 let event = null;
 try {

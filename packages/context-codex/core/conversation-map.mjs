@@ -1,6 +1,6 @@
 import { mapSummary } from './history.mjs';
 import { clock } from './map-view.mjs';
-import { branchTitle } from './recovery.mjs';
+import { branchTitle, lastOwn } from './recovery.mjs';
 import { isOpen } from './lifecycle.mjs';
 
 export function conversationKey(host, id) {
@@ -71,7 +71,15 @@ const cut = (text, n) => {
   return chars.length > n ? chars.slice(0, n).join('') + '…' : text;
 };
 
-export function renderConversationMap(g, records, { session }) {
+// The work branches of `trail` are one line each in the work context (core/trail.mjs), so their
+// records are left out here and counted; the branch the conversation is on (stem) stays.
+export function renderConversationMap(g, all, { session, stem, trail = [] }) {
+  const folded = new Set(
+    trail
+      .filter((p) => p.stem !== 'main' && !(p.session === session && p.stem === stem) && g.header(p.session, p.stem))
+      .map((p) => `${p.session}\0${p.stem}`),
+  );
+  const records = all.filter((r) => !folded.has(`${r.session}\0${r.stem}`));
   const lines = [
     '## 이 대화가 남긴 기록 (최신이 위)',
     '이 대화와 /clear·이어짐으로 이어진 앞 대화가 저장한 기록이다. 본문은 `read entry <짧은 ID>`로 읽는다(다른 작업 세션의 줄은 name도 준다).',
@@ -93,8 +101,12 @@ export function renderConversationMap(g, records, { session }) {
       ),
     );
   }
-  if (!records.length) lines.push('(이 대화가 저장한 기록은 아직 없다)');
+  if (!all.length) lines.push('(이 대화가 저장한 기록은 아직 없다)');
   if (records.length > 15) lines.push(`(그 앞 ${records.length - 15}개 — 흐름 지도에 있다)`);
+  if (all.length > records.length)
+    lines.push(
+      `(거쳐 온 다른 작업 브랜치의 기록 ${all.length - records.length}개는 뺐다 — 「이 대화가 거쳐 온 작업 브랜치」)`,
+    );
   return lines;
 }
 
@@ -119,13 +131,15 @@ export function recoveryBlock(g, place, source) {
   else {
     const rows = g.own(place.session, place.stem),
       first = rows[0],
-      next = rows.length ? g.detail(rows.at(-1)).next : '';
+      next = lastOwn(g, place.session, place.stem)?.next || '';
     lines.push(
       first
         ? `1. 최초 목적: \`read entry ${g.shortIds(place.session).get(first.id)}\`로 이 작업 브랜치를 시작한 목적(문제·목표·조건)을 읽는다. 첫 기록 요약: ${mapSummary(g.detail(first)).text}`
         : '1. 최초 목적: 이 작업 브랜치에는 아직 기록이 없다. 최근 대화에서 사용자가 정한 일을 찾는다.',
       ...(first
-        ? ['2. 최근 경과: `read recent`로 이 작업 브랜치의 최근 기록 본문을 읽는다. 무엇을 했고 무엇이 정해졌는지 거기 있다.']
+        ? [
+            '2. 최근 경과: `read recent`로 이 작업 브랜치의 최근 기록 본문을 읽는다. 무엇을 했고 무엇이 정해졌는지 거기 있다.',
+          ]
         : []),
       next
         ? `${first ? 3 : 2}. 지금 할 일: 마지막 기록의 다음 — ${next}. 이 다음은 기록을 남긴 대화가 적은 계획이다. 사용자가 정한 일인지 최근 대화에서 확인한 뒤 잇는다.`
@@ -135,10 +149,10 @@ export function recoveryBlock(g, place, source) {
   return lines.join('\n');
 }
 
-export function recoveryText(g, { place, source, host, chain, calls }) {
+export function recoveryText(g, { place, source, host, chain, calls, trail = [] }) {
   const block = recoveryBlock(g, place, source);
   if (!block) return '';
   const records = conversationRecords(g, { host, chain, calls });
-  const map = renderConversationMap(g, records, { session: place.session }).join('\n');
+  const map = renderConversationMap(g, records, { ...place, trail }).join('\n');
   return [block, map].filter(Boolean).join('\n\n');
 }
