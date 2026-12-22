@@ -1,124 +1,61 @@
 ---
 name: development
-description: Read before writing or modifying code, before planning or delegating development, and when reviewing a dev plan or a release candidate. Defines what to build, what to agree on upfront, where to record reasons, what proves completion, and how dev planning, plan review, and implementation are split across risk/complexity Tiers 0/1/2.
+description: Read before writing or modifying code, before planning or delegating development, and when reviewing a dev plan or a release candidate. Explains what to build, what to agree on upfront, where to record decisions, how real-environment execution differs from repository test code, and how dev planning, review, and implementation scale across Tiers 0/1/2 by the cost of reversing mistakes.
 ---
 
 # Development
 
-Build only what is needed, in a structure that is easy to read, and finish by checking evidence from actually running it. The standards below are shared by the planner, the implementer, and the reviewer. Project conventions such as repository layout, tools, and commands follow the project docs; design, implementation, verification, and review follow this skill. When delegating implementation or review, have the receiving agent read this skill too, and where the skill cannot be read, put the needed sections into the brief.
+Build what the task needs in a structure that is easy to read, and confirm completion with direct evidence from running it in the real environment. The principles below are shared by the planner (HEAD), the dev planner, the implementer, and the reviewer. Repository layout, tools, and commands follow the project docs, while design, implementation, verification, and review follow this skill. When delegating implementation or review, have the receiving agent read this skill too, or include the relevant sections in the brief where the skill file is unavailable.
 
-## 1. Build Only What Is Needed
+## 1. Build Only What Is Needed and Follow Existing Code Selectively
 
-**Rationale**
-Every piece of added code is more to read, maintain, and change together later. Options or extension structures built ahead of use only add maintenance burden. An existing code pattern may also have been shaped by the circumstances of its time, so do not copy it just because it is in the existing code.
+Every line of added code is more to read, maintain, and change together later. Options, extension points, or compatibility layers built before anything uses them add maintenance cost without solving a current problem. Keep the scope to the requested behavior and the existing behavior that must continue to hold, adding pieces where the flow would fail without them. Report unrelated improvements separately instead of folding them into the current change (when cleanup or refactoring itself was requested, that cleanup is the main scope).
 
-**Rules**
-- Scope is the requested behavior plus the existing behavior that must still hold after the change.
-- Read the related existing implementation first, and if code already does the same job, use it.
-- Follow an existing convention when it fits the requirement and the standards of this skill. When it conflicts significantly, tell the planner about the difference and do as decided.
-- When adding something, you must be able to say what fails without it. Leave unrelated improvements out of this change and report them separately.
-
-**Scope**: All code changes. If cleanup or refactoring was requested, that cleanup is the requested behavior.
+Read the related existing implementation first and reuse code that already does the job. At the same time, a model strongly tends to copy the shape of nearby files it just read. Match the structures and interfaces that must connect with existing code (surfacing significant conflicts with the requirement or this skill to the planner), while realizing that older unit tests or extra scaffolding in a neighboring file need not be copied into this task. Judge what to add by what this change actually requires rather than by the shape of adjacent files.
 
 ## 2. Handle Each Business Rule and Check in One Place
 
-**Rationale**
-When the same rule or check is implemented separately in several places, the copies drift apart over time and one is easily missed during a fix. When several responsibilities are mixed in one module, changing one requires understanding the rest.
+When the same business rule or check is written separately in several places, the copies drift apart over time and fixes easily miss one. Conversely, mixing unrelated responsibilities inside one module forces every change to untangle the rest.
 
-**Rules**
-- Handle each business rule and each input, permission, or state check in the one place responsible for it. For a condition already verified upstream, use that result. Check again, however, when the trust boundary changes (e.g., client to server) or the state has changed in between.
-- Build each module so it can be used knowing only its inputs, outputs, and state changes. Keep the overall processing order visible at a glance in the code responsible for the flow.
-- Add a new layer or abstraction only when it makes responsibilities or dependencies clearer.
-- When an error occurs, hand it to the already defined error-handling path. Add retries or fallback behavior only when the required failure handling needs them.
+Put each business rule and each input, permission, or state check in the single place responsible for it. Downstream code within the same trust boundary uses that verified result directly, while checks run again when crossing a trust boundary (such as client to server) or when state may have changed in between. Structure each module so callers need only its inputs, outputs, and state changes, and keep the overall processing order readable at a glance in the code that owns the flow. Introduce a new layer or retry/fallback path only when responsibility boundaries or required failure handling call for it, handing other errors to the existing error-handling path.
 
-**Scope**: Adding, changing, or moving modules, functions, business rules, or checks. Not for a fix that touches no business rule and stays inside one module.
+## 3. Store Each Piece of Data in One Place
 
-## 3. Store the Same Data in One Place Only
+Stored data outlives code and is expensive to repair once copies diverge. Storing the same fact in two places, or letting several modules mutate it independently, eventually produces conflicting values with no clear source of truth.
 
-**Rationale**
-Once data accumulates it outlives code and is hard to fix. When the same data is stored in two places, or several pieces of code each modify it, the two values eventually diverge and no one can tell which is right.
+Check whether the same data is already stored before proposing a new table or column, and reuse existing storage when it fits. Creating a new table is costly to undo, so state clearly why existing tables cannot hold the data and get human approval first. Keep responsibility for mutating a given piece of data in one module or service, store distinct meanings in separate columns, and settle upfront when the data is deleted (such as account deletion or expiration). Compute values derivable from other data (sums, counts, status summaries) when needed; if one is stored separately for speed, record why and where it updates alongside the source data, while point-in-time records such as history stay as recorded even when source data later changes.
 
-**Rules**
-- Before creating a new table or column, check whether the same data is already stored. If it is, use it.
-- Create a new table only after stating a clear reason why existing tables cannot hold it and getting human approval.
-- Put the responsibility for changing a given piece of data in one place (a module or service).
-- Compute values that can be derived from other data (sums, counts, status summaries) when needed. If one must be stored separately for speed, record the reason and where it is updated together when the source data changes. Data that keeps the value at a point in time, such as history, stays as it is even when the source data changes.
-- Store data with different meanings in separate columns.
-- Decide at the start when the data is deleted (account deletion, expiration, and so on).
+## 4. Record Decisions and Deferred Work in the Canonical Source, Not in Comments
 
-**Scope**: Adding or changing tables, columns, storage files, or caches. Not for changes that do not touch the storage structure.
+A model reads a comment right beside code as the closest example to follow. Leaving notes about temporary workarounds or deferred fixes in code comments makes a stopgap look like an intended pattern for the next change to copy. By contrast, external constraints such as a third-party API limit or a library bug cannot be inferred from our code alone, so a short comment with its source URL beside the affected call is what keeps that constraint visible.
 
-## 4. Record Decisions and Reasons for Deferral in the Canonical Source, Not in Comments
+Record our own product and design decisions in the canonical spec, policy, or decision record (or in commit messages and the work log when a project has no separate docs), cross-referencing locations between the canonical source and the commit or code, and register deferred root-cause fixes in the todo list. Express internal technical preconditions (such as calling a function inside an open transaction) through types, checks, or names first, leaving only the condition itself in a short comment when code alone cannot express it. Check existing comments against actual behavior and canonical docs, treating actual behavior as the current fact and having the planner settle any gap with canonical docs.
 
-**Rationale**
-An agent reads the comment right next to code as the closest instruction. A comment like "left this way temporarily" or "fix later" makes a stopgap look like an acceptable approach, so the next one to work there follows it. External constraints such as an external API's rate limit or a library bug, by contrast, cannot be known from the code alone, so they must be left as a comment next to the relevant code.
+## 5. Catch Recurring Mistakes with Automated Checks or Code Structure
 
-**Rules**
-- Record the decisions we made in the spec, policy, or decision record, and deferred work in the todo list. Where something was handled with a stopgap, record the work of fixing the root cause separately in the todo list. In a project without such documents, record them in commit messages and the work log.
-- Write the related code location in the canonical source and the location of the canonical source in the commit message, so each can be found from the other.
-- Write an external constraint as a short comment next to the relevant code and attach its source (issue or document URL).
-- A technical condition that must hold inside our own code (e.g., this function is called after taking the lock) is first expressed in the code through types, checks, or names. Only when that is not possible, write the condition as a short comment, without the reason or the circumstances of a deferral.
-- Before trusting an existing comment, compare it with actual behavior and the canonical docs. When a comment and actual behavior differ, take actual behavior as the standard. When actual behavior and the canonical source differ, the planner confirms whether it is a bug or the canonical source has changed.
+Adding more lines to a written guideline rarely stops a mistake that has already recurred in app code, because long documents are easy to overlook and hard to check by hand. When logs, reviews, or user feedback show the same kind of code mistake recurring, check first whether types, lint rules, automated tests (with an error message stating the problem and how to fix the root cause), or module structure can catch new occurrences automatically regardless of who edits the code. Register building that check and cleaning up existing occurrences as a separate task (reporting it to the planner if found during implementation). When a recurring issue is a planning or judgment criterion that automated checks cannot catch, rewrite the higher-level principle so its behavior naturally covers that case instead of appending per-case exception lines.
 
-**Scope**: When writing or modifying code, and when finding out why code is the way it is. Not for comments used by the language or tools (API doc comments, type annotations, lint directives, license headers).
+## 6. Running It in the Real Environment and Writing Test Code
 
-## 5. Block Recurring Mistakes with Automated Checks or Structure
+Whether a feature actually works can only be known by running it end to end with real input in the real environment (a dev server, database, and browser configured like the live service) all the way to where its result is used. Results from mocks or a fake DOM only show that the code behaves as the author assumed, which is not evidence that it works in the real environment. Set the path and items to check before editing (in the dev direction, or in the work log for a small direct fix), run that path like a user on completion, and record pass, fail, or could not verify with direct evidence (screens, outputs, logs). The recipient inspects the evidence directly rather than report prose, decides whether any unverified item blocks completion, and brings anything that changes product behavior or the agreed result to the user.
 
-**Rationale**
-Guidelines written in documents are easy to miss, and checking one by one whether they were followed is hard. Turned into automated checks such as lint, types, and tests, or into a code structure that makes the mistake hard to make, they block the same mistake every time no matter who writes the code.
+Test code kept in the repository fixes a behavior in place so future changes fail if they alter it. Parts that are already settled and cause high damage when broken — money, billing, permissions, data integrity, and settled core flows — have high value as repository test code (removing older unit tests that a real flow test now covers). By contrast, attaching test code to screens, copy, or detailed behaviors that are still being refined means every plan change requires rewriting tests as well, multiplying the cost of modification. Decide whether to leave test code by whether this change is settled and high-damage if broken rather than by the tests sitting in neighboring files; for behavior that is still fluid, verifying it once in the real environment is the better choice.
 
-**Rules**
-- When you learn that the same kind of mistake has already been fixed before (from the work log, a review finding, or what the user said), see whether an automated check or structure can block it before adding one more guideline line. If it is a judgment or planning criterion that automated checks cannot block, do not append exception or prohibition lines; rewrite the higher-level criterion as a behavior statement that covers that case too.
-- If it can be blocked, register it as a separate task instead of mixing it into the current work. If the implementer found it, the implementer tells the planner.
-- In a check's error message, write what the problem is and how to fix the root cause.
-- Block new occurrences first, then clean up the ones that already exist.
+## 7. Match Dev Planning Depth to the Cost of Reversing Mistakes
 
-**Scope**: When the same kind of mistake recurs in app code. Not for a one-time mistake or a design choice that needs judgment case by case.
+Writing a separate dev plan and running a review before coding exists to align decisions that are expensive to reverse once built — database schemas, billing, permissions, and external contracts. Putting an easily reversible screen or single-feature change through heavy dev planning and pre-implementation review pushes the planner to invent unsettled edge details and test tables just to leave no blanks, and the implementer spends more effort on those extras and tests than on the main code. Scale upfront planning and review to the damage when broken and the cost of reversing a mistake, rather than urgency:
 
-## 6. Use It in the Real Environment and Confirm Completion by Evidence
+- **Tier 0 (simple)**: a 1–2 file change unrelated to DB, money, permissions, or state transitions (copy, config, simple bug). Record what changes and the real-environment check path (Section 6) in the work log, fix it directly without separate dev planning or plan review, and confirm with real-environment evidence (Section 6) and the pre-deploy diff (Section 8).
+- **Tier 1 (standard)**: a regular feature, screen, or single API inside the existing structure. Write a short main-line dev plan (around 10–20 lines, with no mandatory permanent-test slot) in a fresh context, go straight to implementation (`Developer`) without a pre-implementation plan review, and verify in the real environment (Section 6) and at the pre-deploy diff (Section 8).
+- **Tier 2 (high-risk)**: DB schema changes, money/credits, permissions, complex state transitions, or multi-module/external integrations. Run formal dev planning in a fresh context -> one blind plan review (Section 8 Gate 1) -> zero-discretion implementation (`Coder`, returning at zero lines on anything undecided or conflicting) -> real-environment verification (Section 6) and the pre-deploy diff (Section 8).
 
-**Rationale**
-Reading the code, or a report that tests passed, is not enough to be sure it actually works. Behavior is confirmed only by putting in real input and running it all the way to the place where the final result is used. With evidence such as screens and output, the recipient can judge from the evidence without rereading the code.
+If higher-tier risk (such as a schema change) surfaces mid-work, raise the tier immediately and run the skipped steps. Tier 1 and Tier 2 dev planning and delegation follow [references/change-planning.md](references/change-planning.md). At every tier, agree with the user before coding on changes to data meaning, external contracts, major responsibility boundaries, permissions, billing, or major external dependencies with reasons stated (specifying execution order and atomic unit boundaries where errors or concurrency could affect money, integrity, or permissions), while leaving local function splitting, naming, and internal structure inside the agreed scope to the implementer. When an upstream gap or code conflict appears during planning or implementation, stop and surface it to the planner instead of guessing.
 
-**Rules**
-- Before working, decide the path to run, the items to check, and the test scope. If the work has a dev direction, write them there; for a small fix done without a dev direction, write them in the work log before changing the code.
-- On completion, run that path in the real environment (such as a dev server configured like the real service), the way a user would use it.
-- For each item, record one of pass, fail, or could not verify, together with the evidence (screen, output, log). Report an item that could not be verified with the reason; whether to treat the work as complete anyway is decided by whoever receives the result. If the problem affects product behavior or the agreed result, the user decides.
-- Verify changed flows end-to-end in the repository's E2E or integration suite (or by real-environment execution when no runner exists), and delete touched unit tests that the flow test already covers. Use unit tests only for pure rules where a silent error causes high damage (money, quotas, permissions, data integrity).
-- The implementer follows the decided test scope and, if it seems insufficient, tells the planner so.
-- The recipient looks at the evidence directly, not at the report's sentences.
+## 8. Place Independent Review on High-Cost Plans and Before Deploy
 
-**Scope**: When finishing work that changed running code (including refactoring that must preserve behavior), and when receiving delegated development. Not for work that changes only documents or comments.
+Running adversarial reviews repeatedly at every stage pushes reviewers to ask for hypothetical exceptions, defensive branches, and extra tests, inflating code and cost without proving real behavior. Implementation completion is verified more accurately by Section 6 real-environment evidence and automated checks (lint, types, existing tests, boundary checks). Independent review in a fresh context without the preceding conversation is therefore concentrated at two points and judged against Sections 1–7 and primary sources (code, graph, documents) rather than personal design preference:
 
-## 7. Set Up Dev Planning to Match the Risk/Complexity Tier
+1. **One blind plan review before implementation (Gate 1, Tier 2)**: a reviewer (plus any storage/event auditor when DB or tracking events change) receives only the confirmed decision documents (PRD, dev direction), the canonical change record (`graph patch`), and the formal change plan, and checks three things against actual code: (a) mismatch with upstream decisions, actual code, or downstream consumers, (b) critical omissions that break the agreed main flow or failure/rollback boundary, and (c) unnecessary over-design — a new table where existing tables suffice, tracking events unlinked to an observation purpose and metric or already countable from DB, options/compatibility/defensive branches unneeded by the main flow, or tests for fluid UI/copy/details, fake-DOM or mock-heavy tautological tests, and unit tests duplicating a real flow test. Minor supplements are confirmed by the planner without re-review; re-review runs when structure or an upstream decision changes.
+2. **One pre-deploy diff of the canonical change record against candidate code (Gate 2, all tiers including Tier 0)**: mechanically extracted candidate changes (including DB and tracking events) and a code-only change summary written by a fresh context not handed the canonical change record are compared against this release's canonical change record. When screens, guidance, or user activities change, another fresh context given neither the code nor the canonical change record uses the changed flow on the dev server from the user's position, and what was seen there is compared against code and policy before human deploy approval (following `product-graph` for apps with a product graph).
 
-**Rationale**
-Putting the same weight of process on every change slows small fixes, and putting a light process on a large change lets the implementer fill the gaps in the plan arbitrarily. So tiers are divided not by urgency but by the damage when it breaks and by structural complexity, and the depth of what is decided in advance is matched to each tier. The meaning of data, external contracts, permissions, billing, and external dependencies are hard to change later and directly affect product behavior, so at any tier they are agreed on before implementation.
-
-**Rules**
-- Decide the tier before starting.
-  - **Tier 0 (simple)**: a change to 1–2 files unrelated to DB, money, permissions, or state transitions (copy, config, simple bug). Without dev planning or plan review, first write only what will change and the path to run and items to check (Section 6) in the work log, then fix it directly. The Section 6 runtime evidence and the pre-deploy diff (Section 8) still apply.
-  - **Tier 1 (standard)**: a regular feature, screen, or single API inside the existing structure. Independent dev planning -> one plan review -> an implementer who understands the dev planning implements it. The detailed change plan is kept in short form.
-  - **Tier 2 (high-risk)**: DB schema changes, money/credits, permissions, complex state transitions, or multiple modules or external integrations. Independent dev planning -> one plan review -> an implementer who implements only a confirmed spec implements it (on anything undecided or conflicting, it refuses at zero lines of code). The detailed change plan is confirmed in full, in formal form.
-- If a higher tier's risk (such as a DB schema change) surfaces mid-work, raise the tier on the spot and go through the steps that were skipped.
-- Tiers 1 and 2 are not implemented straight from a confirmed plan. For the standards of dev planning, plan review, and delegating implementation, read and follow [references/change-planning.md](references/change-planning.md).
-- The dev direction settles only what must be agreed on in advance. Changing data meaning, external contracts, major responsibility boundaries, permissions, billing, or major external dependencies is agreed on with the user before implementation, with the reason stated (the same holds when HEAD implements directly); and when an error or concurrent execution could cause a problem with amounts, data integrity, or permissions, write the execution order and the scope to be handled as one unit. Function splitting, naming, and internal algorithms inside the agreed scope are left to the implementer.
-- If something new to agree on, or a gap in the upstream plan, comes up during implementation, the implementer does not fill it arbitrarily but stops and tells the planner. The planner fixes the dev direction — or, if it is in the scope of human decisions, the plan (decision document) first — and then has the work continue.
-
-**Scope**: Before starting or delegating a code change.
-
-## 8. Concentrate Independent Review in Two Gates
-
-**Rationale**
-Running adversarial reviews several times at every step makes reviewers demand hypothetical exceptions and defensive code, which only inflates code and cost. Whether the implementation works is shown more accurately by actual runtime evidence than by review. And when review uses criteria different from those used in planning and implementation, problems that must be fixed get mixed with personal preference.
-
-**Rules**
-- Confirm implementation completion with the Section 6 runtime evidence and automated checks (lint, types, tests, boundary checks). Do not repeat independent review on the same result.
-- Independent review by someone who does not know the preceding conversation is concentrated in two gates.
-  1. **One blind plan review right before implementation** (Tier 1 and above): a reviewer (including any data/event auditor when storage or events change) who received only the confirmed decision documents (PRD, dev direction), the canonical change record (graph patch), and the detailed change plan judges only three things: (a) mismatch with upstream decisions, the actual code, or downstream consumers, (b) critical omissions that break behavior, (c) unnecessary over-design (including a new table where existing tables suffice, tracking events not linked to an observation purpose or metric, options, compatibility layers, or defensive branches not required by the main flow, and unit tests that duplicate a flow test or restate implementation). It does not demand hypothetical exception scenarios or added defensive behavior. For minor supplements, the planner confirms they were applied and moves on; review again after fixing only when the structure or an upstream decision changes.
-  2. **One pre-deploy diff of the canonical change record against the candidate code** (including Tier 0): the changes extracted mechanically from the candidate code (including DB and tracking event changes), and a change summary written from the code alone by a party that did not receive the canonical change record, are set against the scope of this release's canonical change record to confirm they match. If the release changes screens, guidance, or user activities, a fresh context that received neither the code nor the canonical change record uses the changed flow on the dev server from the user's position, and that result is also compared with the code and policy to confirm any mismatch, before human deploy approval is obtained. For an app with a product graph, the comparison procedure follows the `product-graph` skill.
-- The reviewer judges against Sections 1–7 above, not against the design they consider ideal. When a fact needs checking, they open the actual code, graph, and documents themselves.
-- If the same finding appears in the work log or previous review results, write it down as well as something to block with an automated check (Section 5).
-- Write down only what was found. A review with no findings is also a normal result.
-
-**Scope**: When reviewing a dev plan or a release candidate. Reviews of specs and screen mockups use their own criteria.
+A review with no findings is a normal pass. When a finding repeats a mistake seen in work logs or earlier reviews, note it as a candidate for an automated check (Section 5) as well.
