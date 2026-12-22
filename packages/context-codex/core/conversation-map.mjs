@@ -1,7 +1,7 @@
 import { mapSummary } from './history.mjs';
 import { clock } from './map-view.mjs';
 import { branchTitle, lastOwn } from './recovery.mjs';
-import { isOpen } from './lifecycle.mjs';
+import { isOpen, isMerge } from './lifecycle.mjs';
 
 export function conversationKey(host, id) {
   if (
@@ -72,14 +72,16 @@ const cut = (text, n) => {
 };
 
 // The work branches of `trail` are one line each in the work context (core/trail.mjs), so their
-// records are left out here and counted; the branch the conversation is on (stem) stays.
+// records are left out here and counted; the branch the conversation is on (stem) stays. What a
+// close or an abandon left on the branch above is no record of its own: neither listed nor counted.
 export function renderConversationMap(g, all, { session, stem, trail = [] }) {
   const folded = new Set(
     trail
       .filter((p) => p.stem !== 'main' && !(p.session === session && p.stem === stem) && g.header(p.session, p.stem))
       .map((p) => `${p.session}\0${p.stem}`),
   );
-  const records = all.filter((r) => !folded.has(`${r.session}\0${r.stem}`));
+  const ownAll = all.filter((r) => !isMerge(r)),
+    records = ownAll.filter((r) => !folded.has(`${r.session}\0${r.stem}`));
   const lines = [
     '## 이 대화가 남긴 기록 (최신이 위)',
     '이 대화와 /clear·이어짐으로 이어진 앞 대화가 저장한 기록이다. 본문은 `read entry <짧은 ID>`로 읽는다(다른 작업 세션의 줄은 name도 준다).',
@@ -101,11 +103,11 @@ export function renderConversationMap(g, all, { session, stem, trail = [] }) {
       ),
     );
   }
-  if (!all.length) lines.push('(이 대화가 저장한 기록은 아직 없다)');
+  if (!ownAll.length) lines.push('(이 대화가 저장한 기록은 아직 없다)');
   if (records.length > 15) lines.push(`(그 앞 ${records.length - 15}개 — 흐름 지도에 있다)`);
-  if (all.length > records.length)
+  if (ownAll.length > records.length)
     lines.push(
-      `(거쳐 온 다른 작업 브랜치의 기록 ${all.length - records.length}개는 뺐다 — 「이 대화가 거쳐 온 작업 브랜치」)`,
+      `(거쳐 온 다른 작업 브랜치의 기록 ${ownAll.length - records.length}개는 뺐다 — 「이 대화가 거쳐 온 작업 브랜치」)`,
     );
   return lines;
 }
