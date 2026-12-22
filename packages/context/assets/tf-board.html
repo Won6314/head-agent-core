@@ -104,12 +104,13 @@
   .mem-head { padding: 9px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
   .mem-head:hover { background: var(--surface); }
   .mem-top { display: flex; align-items: flex-start; gap: 7px; }
-  .mem-top > .badge { margin-top: 1px; }
   .mem-role { font-size: 14px; font-weight: 700; line-height: 1.4; }
   .mem-spin { font-size: 11.5px; font-weight: 600; color: var(--wait); display: inline-flex; align-items: center; gap: 4px; flex: none; }
   .mem-spin::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--wait); }
   .go { color: var(--mute); font-size: 13px; flex: none; }
-  .mem-next { font-size: 13px; color: var(--soft); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .mem-state { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .mem-state > .badge { font-size: 11px; padding: 1px 6px; line-height: 1.3; }
+  .mem-next { flex: 1; min-width: 0; font-size: 12.5px; color: var(--soft); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .report { font-size: 12px; color: var(--mute); background: var(--surface); border-radius: 6px; padding: 3px 8px; }
   .report b { color: var(--soft); font-weight: 600; }
   .mem-head .report { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -414,11 +415,13 @@
       var next = r.pending ? '띄우는 중' : r.next;
       var head = group('div', 'mem-head', [
         group('div', 'mem-top', [
-          text('span', r.status, 'badge ' + (BADGE[r.status] || 'done')),
           named(text('span', r.role, 'mem-role'), mustTags(r.must, since).concat(r.running ? text('span', '도는 중', 'mem-spin') : null)),
           text('span', '›', 'go')
         ]),
-        next ? text('div', next, 'mem-next') : null,
+        group('div', 'mem-state', [
+          text('span', r.status, 'badge ' + (BADGE[r.status] || 'done')),
+          next ? text('span', next, 'mem-next') : null
+        ]),
         opened ? null : reportLine(r.report)
       ]);
       head.title = [where(r), modelOf(r), r.detail].filter(Boolean).join('\n');

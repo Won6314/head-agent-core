@@ -687,13 +687,13 @@ test('0.10.1 board caps: short fields within their caps or refused with the cap;
   );
   assert.equal(
     refused(ask('--title', '가'.repeat(21), '--recommend', '승인')),
-    '--title: 20자 이하로 짧게 쓰세요(지금 21자). 현황판은 한눈에 보는 곳이라 긴 글은 --text에 씁니다.',
+    '--title: 20자 이하로 짧게 쓰세요(지금 21자). 핵심 설명은 --text, 선택지는 --option/--item, 상세 근거는 --ref로 분리합니다.',
   );
   assert.match(refused(ask('--title', '제목', '--recommend', '나'.repeat(13))), /^--recommend: 12자 이하로 짧게 쓰세요\(지금 13자\)/);
   const row = (...more) => tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '작업', '--status', '진행', ...more]);
   assert.equal(
     refused(row('--next', '다'.repeat(31))),
-    '--next: 30자 이하로 짧게 쓰세요(지금 31자). 현황판은 한눈에 보는 곳이라 긴 글은 --detail에 씁니다.',
+    '--next: 30자 이하로 짧게 쓰세요(지금 31자). 핵심 설명은 --detail, 선택지는 --option/--item, 상세 근거는 --ref로 분리합니다.',
   );
   assert.deepEqual(read(dir, 'tf1'), before);
   // At the cap, counted in characters (Hangul syllables, not bytes).
@@ -1089,13 +1089,13 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   const added = ok(tf(dir, 'claude', 'm1', ['add', '--role', '조사', '--conversation', 'claude:g1']));
   for (const said of [
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
-    '- 사용자 결정이 필요하면 관리자에게 올리고 계속한다. 올릴 때 넷을 적는다: 무엇을 정해야 하나 / 선택지와 추천 / 이 답을 기다리는 일 / 답 없이도 할 수 있는 일. 올린 뒤에는 답 없이도 할 수 있는 일을 계속한다.',
+    '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 아래 네 항목을 완결된 문장으로 정리한다: (1) 결정 사항 (2) 선택지와 추천 (3) 대기 작업 (4) 병행 가능한 작업. 상세 로그와 문서는 본문에 풀지 말고 파일 경로로 남긴다.',
     '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',
   ])
     assert.ok(added.includes(said), said);
   // The same notice at the member's start (start hook), and for one that joins itself.
   const hooked = T.hookText(dir, { host: 'claude', id: 'g1' });
-  assert.match(hooked, /관리자에게 올리고 계속한다\. 올릴 때 넷을 적는다/);
+  assert.match(hooked, /관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다\. 올릴 때는 아래 네 항목을 완결된 문장으로 정리한다/);
   assert.doesNotMatch(hooked, /사용자 결정이 필요하면 관리자를 거친다/);
   const manager = T.hookText(dir, { host: 'claude', id: 'm1', radar: false });
   assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
