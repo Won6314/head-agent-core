@@ -13,7 +13,7 @@ For the release candidate commit that has finished QA runtime evidence, do the f
 3. **Independent observation not biased by the patch or the code** *(task condition)*:
    - **Code change analysis**: a worker in a fresh context that received only the machine change list from step 2 and the actual code diff summarizes, on the basis of the code, what changed and how. During this task, do not hand the worker this release's `graph patch` or the PRD. The comparison is meaningful only when the summary is independent and not pulled along by the patch.
    - **Check of the changed screens and flows from the user's position** *(when screens, guidance, or user activities are affected)*: when step 2 reached screens, screen elements, or user activities (including off-screen notification and email touchpoints), a fresh context not handed the code, the patch, or the PRD (the view of a user arriving for the first time) uses the changed flow directly on the dev server and records the visible copy, behavior, and guidance, the requests actually sent and their results, and the points that were confusing or blocked (omitted for purely internal or backend changes).
-4. **Comparison verdict table**: the lead (HEAD) sets this release's `graph patch` scope, the code change analysis, and the user-position check result against one another and judges on two axes.
+4. **Comparison verdict table**: a reviewer the lead (HEAD) assigns sets this release's `graph patch` scope, the code change analysis, and the user-position check result against one another and fills the table on two axes; the lead judges from the table.
 
    - **Patch ↔ code comparison**:
 

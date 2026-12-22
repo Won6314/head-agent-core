@@ -19,15 +19,10 @@ Fix each applicable decision before dispatch:
 - intended mutations and preservation boundaries
 - representative acceptance result
 
-Specify processing rules as well as external behavior. Code-expression details may remain open; choosing another algorithm, processing order, validation policy, or state rule does not belong to coder. A known missing decision returns to the specification author before dispatch.
+Specify processing rules as well as external behavior. Code-expression details may stay open; the algorithm, processing order, validation policy, and state rules are fixed in the specification. A known missing decision goes back to the specification author before dispatch.
 
-The dispatch names `context.md` and the runtime handoff, without adding another behavioral brief. Corrections are authored by HEAD, not amendments by coder.
+The dispatch names `context.md` and the runtime handoff, without another behavioral brief. HEAD authors any correction to `context.md`.
 
-## Worker preflight
+## Worker Readiness
 
-The [Coder Core](../../../agents/coder/CODER_CORE.md) governs this check before implementation or test mutation:
-
-1. Read `context.md` and its exact inputs, including the specified processing rules, boundaries, and verification.
-2. Determine whether implementation requires a behavior, state, or processing decision not settled there, or whether the actual target conflicts with the specification.
-3. If so, make no implementation or test mutation. Return `contract_conflict` with the required decision and source evidence rather than filling the gap.
-4. Otherwise translate the specified rules into code and perform the specified verification.
+Coder runs the readiness check of [Coder Core](../../../agents/coder/CODER_CORE.md) before any implementation or test change, and refuses with `contract_conflict` and no code changed when a decision is open or the target conflicts with the specification. HEAD answers a refusal by correcting `context.md`, returning to change planning when the plan itself changes, and dispatching again.

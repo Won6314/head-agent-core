@@ -8,16 +8,34 @@ description: >
 
 Use this workflow only after HEAD has directly established and retained the whole-outcome context and selected one decided kind of work. Choose a fresh agent or fork using [start-job](../../context/skills/start-job/SKILL.md); a bounded result alone is not a reason to fork.
 
+## Choosing the Worker
+
+Choose by how much HEAD has already decided and how costly it is when the worker fills a gap wrongly.
+
+| When | Worker | What it gets |
+|---|---|---|
+| The decision or criteria are fully set, and a wrongly filled gap is costly | Tight: `coder`, `investigator`, `reviewer`, `evaluator`, and a project's dedicated auditor such as `db_event_auditor` | One decided task. It returns a gap instead of filling it. |
+| The direction is set, and details the worker settles are caught by review or execution evidence | Loose: `developer`, `designer` | One kind of work with room to settle details inside the brief. |
+| A whole result that HEAD cannot cut into decided pieces in advance | Loosest: `head` worker | One result. It investigates, judges, and may delegate one level down. |
+
+Among the tight workers that judge, choose by what is looked at:
+
+- `reviewer` compares a change (a plan, code, a release candidate) with the confirmed canon and returns pass or revise. This includes the pre-release code-only change summary and the comparison table, as separate runs.
+- Where the project has a dedicated auditor for part of a change (`db_event_auditor`: storage schema and instrumentation events, pass or block), that part goes to the auditor and `reviewer` judges the rest.
+- `evaluator` measures the quality of an output (AI replies, characters, screens and screenshots, content) against a rubric, from the supplied packet only, and returns scores or paired comparisons. Options are compared here when a rubric exists; without one, the question goes to a `head` worker.
+
+Between `developer` and `coder`, the risk tiers of the head-method [development skill](../../method/skills/development/SKILL.md), section 7, decide.
+
 ## One Kind of Work per Delegation
 
-- Give each worker one kind of work: investigation, design, implementation, or review.
+- Give each tight or loose worker one kind of work: investigation, design, implementation, or review. Give a `head` worker one whole result with its acceptance boundary; it sequences the kinds of work inside that result itself.
 - If investigation is needed, delegate only investigation and have the findings returned.
 - Whether to delegate an investigation, and whether to one worker or several independent ones, follows the [research skill](../../context/skills/research/SKILL.md).
 - When delegating investigation, have each finding returned with the location it was read from (file:line, page and paragraph).
 - HEAD reviews the findings, decides what to change and how, then delegates implementation separately.
 - If the assigned work requires a new decision, the worker returns the findings and decision needed to HEAD instead of proceeding to the next stage.
 
-The worker performs one decided task. It does not choose and execute the next task.
+A tight or loose worker performs one decided task. It does not choose and execute the next task.
 
 ## Entry Contract
 
