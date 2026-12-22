@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { sessions } from '../core/sessions.mjs';
 import { withGraph, withGraphRead, checkpointId, stemId } from '../core/graph.mjs';
-import { branchText, branchHeader } from '../core/branch-format.mjs';
+import { branchText } from '../core/branch-format.mjs';
+import { branchBlocks } from '../core/history.mjs';
 import { entry } from '../core/storage.mjs';
 import { sqlite } from '../core/platform.mjs';
 
@@ -132,13 +133,13 @@ test('v4 diff: duplicate occurrence shifts, seq changes, exact body/hash and unc
 
 test('v4 raw reads need no md access after sync; header recap, context and detail retain their contracts', () => {
   const { project, s, base } = fixture();
-  s.save({ summary: 'parent', history: '원문🙂', conversation_id: 'a' });
+  s.save({ branch: null, files: [], summary: 'parent', history: '원문🙂', conversation_id: 'a' });
   s.branch({ action: 'create', branch: 'branch', conversation_id: 'a' });
-  s.save({ summary: 'child', history: '본문', recap: '정리🙂', conversation_id: 'a' });
+  s.save({ branch: 'branch', files: [], summary: 'child', history: '본문', recap: '정리🙂', conversation_id: 'a' });
   withGraph(project, (g) => {
     const row = g.db.prepare('SELECT * FROM nodes WHERE id=?').get(stemId('A', 'branch'));
-    const text = fs.readFileSync(path.join(base, 'work/branch/history.md'), 'utf8');
-    assert.equal(row.body, text.slice(0, branchHeader(text).end));
+    const [block] = branchBlocks(fs.readFileSync(path.join(base, 'history.md'), 'utf8'));
+    assert.equal(row.body, block.body.trimEnd());
     assert.equal(row.hash, createHash('sha256').update(row.body).digest('hex'));
     const before = { session: g.session('A'), header: g.header('A', 'branch'), find: g.find({ query: '본문' }) };
     const prepare = g.db.prepare.bind(g.db),
@@ -385,7 +386,7 @@ test('v4 stability exhaustion is four reads; commit failure rolls back without r
     proto.exec = exec;
   }
   assert.equal(callbacks, 1);
-  const db = new (sqlite().DatabaseSync)(path.join(project, '.head/index-v5.sqlite'));
+  const db = new (sqlite().DatabaseSync)(path.join(project, '.head/index-v6.sqlite'));
   assert.equal(db.prepare("SELECT count(*) n FROM nodes WHERE kind='checkpoint'").get().n, 1);
   db.close();
   assert.equal(
@@ -414,7 +415,7 @@ test('v4 D2: source enumeration failure for an own changed session propagates th
   } finally {
     fs.readdirSync = readdir;
   }
-  const db = new (sqlite().DatabaseSync)(path.join(project, '.head/index-v5.sqlite'));
+  const db = new (sqlite().DatabaseSync)(path.join(project, '.head/index-v6.sqlite'));
   assert.equal(
     db.prepare("SELECT body FROM nodes WHERE session='A' AND kind='checkpoint'").get().body,
     before.nodes.find((r) => r.kind === 'checkpoint').body,
@@ -451,7 +452,7 @@ test('v4 D2 file savepoint restores partial SQL changes and files stat; own fail
   fs.writeFileSync(file, rec('good-A'));
   fs.writeFileSync(other, rec('reject-token'));
   assert.throws(() => withGraph(project, () => {}, [file, other]), /reject-body/);
-  const db = new (sqlite().DatabaseSync)(path.join(project, '.head/index-v5.sqlite'));
+  const db = new (sqlite().DatabaseSync)(path.join(project, '.head/index-v6.sqlite'));
   assert.equal(
     db.prepare("SELECT body FROM nodes WHERE session='A' AND kind='checkpoint'").get().body,
     before.a.nodes.find((r) => r.kind === 'checkpoint').body,
@@ -528,12 +529,12 @@ test('v4 forced stat bypass and D4 deterministic find tie order/limits', () => {
 
 test('v4 D1: schema rebuilds and corruption restore md; v3 sentinel is untouched, old/new processes coexist', () => {
   const { project, s } = fixture();
-  s.save({ summary: 'record', history: '본문', conversation_id: 'a' });
+  s.save({ branch: null, files: [], summary: 'record', history: '본문', conversation_id: 'a' });
   const sentinel = path.join(project, '.head/index.sqlite');
   fs.writeFileSync(sentinel, 'v3 sentinel');
   const stat = fs.statSync(sentinel);
   const expected = s.inspect({ name: 'A', action: 'map' });
-  const file = path.join(project, '.head/index-v5.sqlite');
+  const file = path.join(project, '.head/index-v6.sqlite');
   fs.unlinkSync(file);
   assert.equal(s.inspect({ name: 'A', action: 'map' }), expected);
   for (const sql of ['PRAGMA user_version=99', 'ALTER TABLE nodes ADD COLUMN wrong TEXT']) {

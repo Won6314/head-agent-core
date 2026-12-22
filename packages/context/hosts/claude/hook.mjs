@@ -95,6 +95,11 @@ try {
     session_name: process.env.HEAD_CONTEXT_SESSION,
     origins: store.connection(input.session_id) ? [] : ancestry(project, input),
   });
+  // This conversation and the ones it goes on from, for what it saved and where it worked.
+  const startsOf = ({ origins }) => [
+    { id: input.session_id, transcript: input.transcript_path },
+    ...origins.filter((l) => l.kind === 'continued' || l.kind === 'clear').map((l) => ({ id: l.conversation_id })),
+  ];
   if (event === 'UserPromptSubmit') {
     if (part === 'radar' && !input.agent_id) {
       told(() => {
@@ -204,10 +209,11 @@ try {
           }),
         );
     } else if (part === 'context' && !quiet) {
-      const place = store.locate(where());
+      const w = where(),
+        place = store.locate(w);
       if (place) {
         // Cut down in order to fit; the open branches, the to-dos and the last next stay.
-        out('SessionStart', store.parts(place, { budget: HOOK_BUDGET }).context);
+        out('SessionStart', store.parts(place, { budget: HOOK_BUDGET, starts: startsOf(w) }).context);
       }
     } else if (part === 'core' && (!quiet || (source === 'resume' && !heldCore(input.transcript_path)))) {
       const index = Number(process.argv[3]) || 1,
@@ -227,12 +233,7 @@ try {
       if (!copy) {
         const w = where();
         const place = store.locate(w);
-        const starts = [
-          { id: input.session_id, transcript: input.transcript_path },
-          ...w.origins
-            .filter((l) => l.kind === 'continued' || l.kind === 'clear')
-            .map((l) => ({ id: l.conversation_id })),
-        ];
+        const starts = startsOf(w);
         const dir = input.transcript_path ? path.dirname(input.transcript_path) : null;
         const read = (id, transcript) => claudeSaves(transcript || (dir ? path.join(dir, `${id}.jsonl`) : null), id);
         out('SessionStart', store.recovery({ place, source, starts, read }));

@@ -60,7 +60,7 @@ const fixture = () => {
 
 for (const branch of ['', 'shared'])
   test(
-    `v5 processes: 4x8 ${branch ? 'branch+main' : 'main'} writers, four IPC readers, fixed timestamps and cross-host visibility`,
+    `v5 processes: 4x8 ${branch ? 'branch' : 'main'} writers, four IPC readers, fixed timestamps and cross-host visibility`,
     { timeout: 60000 },
     async (t) => {
       const { project, api } = fixture();
@@ -97,7 +97,7 @@ for (const branch of ['', 'shared'])
         const rows = g.own('A', branch || 'main');
         assert.equal(rows.length, 32);
         assert.equal(new Set(rows.map((r) => r.id)).size, 32);
-        if (branch) assert.equal(g.own('A', 'main').length, 32);
+        if (branch) assert.equal(g.own('A', 'main').length, 0);
       });
     },
   );
@@ -159,12 +159,12 @@ test('v5 concurrency evidence: latency differs from actual mkdir wait/hold; all 
     lockHoldMs: stats(events.filter((e) => e.event === 'release').map((e) => e.hold)),
     timeouts: events.filter((e) => /잠금을 얻지/.test(e.error || '')).length,
   };
-  assert.ok(events.some((e) => e.event === 'acquire' && e.file.endsWith('index-v5.sqlite.lock')));
+  assert.ok(events.some((e) => e.event === 'acquire' && e.file.endsWith('index-v6.sqlite.lock')));
   for (const pid of new Set(events.map((e) => e.pid))) {
     let count = null;
     for (const e of events.filter((e) => e.pid === pid)) {
       if (e.event === 'start' && e.method === 'verify') count = 0;
-      if (count !== null && e.event === 'acquire' && e.file.endsWith('index-v5.sqlite.lock')) count++;
+      if (count !== null && e.event === 'acquire' && e.file.endsWith('index-v6.sqlite.lock')) count++;
       if (e.event === 'verified') {
         assert.ok(count >= 4, 'every inspect read must acquire the index lock');
         count = null;

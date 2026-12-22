@@ -51,7 +51,7 @@ test('v5 edges: each incremental edit equals a fresh index (all edges and non-fi
         capture,
         [main, b, c].filter((f) => fs.existsSync(f)),
       );
-      fs.unlinkSync(path.join(project, '.head/index-v5.sqlite'));
+      fs.unlinkSync(path.join(project, '.head/index-v6.sqlite'));
       const fresh = withGraph(project, capture);
       assert.deepEqual(comparable(incremental), comparable(fresh));
       for (const file of oldFiles) assert.equal(fs.readFileSync(file, 'utf8'), 'older index sentinel');
@@ -190,7 +190,7 @@ test('v5 cumulative edits: all edges and non-file nodes equal one final rebuild,
   sync(b);
   fs.appendFileSync(c, rec(3));
   const incremental = sync(c);
-  fs.unlinkSync(path.join(project, '.head/index-v5.sqlite'));
+  fs.unlinkSync(path.join(project, '.head/index-v6.sqlite'));
   const fresh = withGraph(project, capture);
   assert.deepEqual(comparable(incremental), comparable(fresh));
   console.log(
@@ -237,12 +237,11 @@ test('v5 append: one node and one next pair, no reread of the main line', () => 
     assert.equal(writes.length, 2);
     assert.match(writes[0].sql, /^INSERT INTO nodes/);
     assert.equal(writes[1].args[2], 'next');
-    const priorQueries = queries.filter((sql) => sql.includes("FROM nodes WHERE file=? AND kind<>'file'"));
+    const priorQueries = queries.filter((sql) => /FROM nodes WHERE session=\? AND stem=\? AND kind IN/.test(sql));
     assert.deepEqual(priorQueries, [
-      "SELECT id,kind,session,stem,stamp,file,hash,seq,branch,record,status FROM nodes WHERE file=? AND kind<>'file'",
+      "SELECT id,kind,session,stem,stamp,file,hash,seq,branch,record,status FROM nodes WHERE session=? AND stem=? AND kind IN ('checkpoint','branch')",
     ]);
-    assert.ok(!queries.some((sql) => /SELECT.*FROM nodes WHERE.*stem=/.test(sql)));
-    assert.equal(g.db.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.equal(g.db.prepare('PRAGMA user_version').get().user_version, 6);
     assert.ok(
       g.db
         .prepare('PRAGMA index_list(nodes)')
@@ -304,7 +303,7 @@ test('v5 points: unchanged record with appearing/disappearing target explicitly 
   fs.writeFileSync(file, first);
   withGraph(project, () => {});
   const rebuild = () => {
-    fs.unlinkSync(path.join(project, '.head/index-v5.sqlite'));
+    fs.unlinkSync(path.join(project, '.head/index-v6.sqlite'));
     return withGraph(project, capture);
   };
   const points = (snapshot) => snapshot.edges.filter((e) => e.kind === 'points').map((e) => ({ ...e }));

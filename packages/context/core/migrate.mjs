@@ -3,7 +3,7 @@ import path from 'node:path';
 import { locations, records, optionalRead, readState, atomicText, atomicJSON } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { withGraph, withGraphRead } from './graph.mjs';
-import { branchPath, branchHeader } from './branch-format.mjs';
+import { branchPath, branchHeader, legacyBranches } from './branch-format.mjs';
 import { isOpen } from './lifecycle.mjs';
 // One-time move of a 0.6 project to 0.7. Nothing is deleted: what 0.7 no longer reads is
 // moved under .head/state/_0.6/ so it can be put back.
@@ -37,8 +37,11 @@ export function migrate(project, { apply = false } = {}) {
     const empty = [],
       labels = [];
     for (const session of g.names()) {
-      const branches = g.branches(session);
+      const branches = g.branches(session),
+        // Only branches in files of their own: one declared in history.md has no folder to move.
+        own = new Set(legacyBranches(path.join(topics, session)).map((b) => b.name));
       for (const b of branches) {
+        if (!own.has(b.name)) continue;
         if (AUTO.test(b.name) && isOpen(b.status) && !g.own(session, b.name).length) {
           if (branches.some((x) => x.parent === b.name)) continue;
           const folder = path.join(topics, session, 'work', b.name),

@@ -231,7 +231,7 @@ test('Antigravity start file: same head/context and connection as env, per conve
   const store = sessions(dir, { host: 'antigravity' });
   store.create({ name: 'demo', context: 'START PURPOSE', conversation_id: 'seed' });
   store.branch({ action: 'create', branch: 'proof', conversation_id: 'seed' });
-  store.save({ summary: 'saved', history: 'START HISTORY', next: 'START NEXT', conversation_id: 'seed' });
+  store.save({ branch: 'proof', files: [], summary: 'saved', history: 'START HISTORY', next: 'START NEXT', conversation_id: 'seed' });
   const startDir = path.join(locations(dir).state, 'start');
   fs.mkdirSync(startDir, { recursive: true });
   const file = path.join(startDir, 'antigravity-c1.json');
@@ -244,8 +244,9 @@ test('Antigravity start file: same head/context and connection as env, per conve
   assert.ok(!fs.existsSync(file));
   const fromEnv = hook(dir, data, { ...input, conversationId: 'env' }, { HEAD_CONTEXT_SESSION: 'demo' });
   assert.deepEqual(fromFile, fromEnv);
-  const { bound_at: fileAt, ...fileConnection } = store.connection('c1');
-  const { bound_at: envAt, ...envConnection } = store.connection('env');
+  const timeless = ({ moves, ...c }) => ({ ...c, moves: moves.map(({ at: _at, ...m }) => m) });
+  const { bound_at: fileAt, ...fileConnection } = timeless(store.connection('c1'));
+  const { bound_at: envAt, ...envConnection } = timeless(store.connection('env'));
   assert.ok(fileAt && envAt);
   assert.deepEqual(fileConnection, { ...envConnection, conversation_id: 'c1' });
   assert.match(fromFile.join('\n'), /START PURPOSE/);
@@ -313,7 +314,7 @@ test('Antigravity: /compact instruction and new CHECKPOINT recovery once, across
   const store = sessions(dir, { host: 'antigravity' });
   store.create({ name: 'demo', context: 'AGY PURPOSE', conversation_id: 'c1' });
   store.branch({ action: 'create', branch: 'proof', conversation_id: 'c1' });
-  store.save({ summary: 'saved', history: 'saved body', next: 'continue', conversation_id: 'c1' });
+  store.save({ branch: 'proof', files: [], summary: 'saved', history: 'saved body', next: 'continue', conversation_id: 'c1' });
   const rows = [];
   const row = (type, content, source = 'SYSTEM') => ({
     step_index: rows.length,
@@ -382,7 +383,7 @@ test('Antigravity MCP: authoritative meta, registration, shared records and chil
   assert.match(sessions(dir, { host: 'claude' }).inspect({ action: 'overview', name: 'proof' }), /AGY MCP/);
   const child = { ...meta, 'antigravity.google/conversation_id': 'child' };
   assert.deepEqual(callerOf({ params: { _meta: child } }), { conversation: 'c1', agent: 'child' });
-  assert.equal(run(child, 'save', { summary: 'forbidden', history: 'no' }).isError, true);
+  assert.equal(run(child, 'save', { branch: null, summary: 'forbidden', history: 'no', files: [] }).isError, true);
   assert.equal(run(child, 'read', { action: 'overview', name: 'proof' }).isError, undefined);
   assert.equal(run({}, 'list', {}).isError, true);
 });

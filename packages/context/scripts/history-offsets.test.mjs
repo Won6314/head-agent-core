@@ -47,6 +47,7 @@ function referenceParseHistory(text) {
     const index = lines.map((l) => /^이름표: (.*) · 본문: (\S+)$/.exec(l)).find(Boolean);
     return {
       conversation: '',
+      stem: 'main',
       timestamp: tokens[0],
       label: index?.[1] || '',
       source: index?.[2] || '',

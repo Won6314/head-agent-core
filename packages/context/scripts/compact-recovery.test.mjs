@@ -82,14 +82,14 @@ for (const host of ['claude', 'codex'])
         );
       }
       assert.ok(start('person').parts.recovery.startsWith(main));
-      s.save({
+      s.save({ branch: null, files: [],
         summary: 'main is not the purpose',
         history: 'main body',
         next: 'main next',
         conversation_id: 'person',
       });
       s.branch({ action: 'create', branch: 'parent', conversation_id: 'person' });
-      s.save({
+      s.save({ branch: 'parent', files: [],
         summary: 'inherited is not the purpose',
         history: 'parent body',
         next: 'parent next',
@@ -102,8 +102,8 @@ for (const host of ['claude', 'codex'])
             '1. 최초 목적: 이 작업 브랜치에는 아직 기록이 없다. 최근 대화에서 사용자가 정한 일을 찾는다.\n2. 지금 할 일: 최근 대화에서 사용자가 마지막으로 정한 일을 찾는다.',
         ),
       );
-      s.save({ summary: '첫 목적 요약', history: '처음 문제와 목표', next: 'old next', conversation_id: 'person' });
-      s.save({ summary: '마지막 요약', history: '진행', next: '실제 다음 할 일', conversation_id: 'person' });
+      s.save({ branch: 'job', files: [], summary: '첫 목적 요약', history: '처음 문제와 목표', next: 'old next', conversation_id: 'person' });
+      s.save({ branch: 'job', files: [], summary: '마지막 요약', history: '진행', next: '실제 다음 할 일', conversation_id: 'person' });
       const map = s.inspect({ action: 'map', conversation_id: 'person' });
       const id = /([0-9a-f]{5,})[^\n]*첫 목적 요약/.exec(map)[1];
       assert.match(s.inspect({ action: 'entry', id, conversation_id: 'person' }), /처음 문제와 목표/);
@@ -138,7 +138,7 @@ for (const host of ['claude', 'codex'])
       }
       assert.ok(!start('person', 'compact', {}, { agent_id: 'child' }).text.includes(title));
       // An older, still-open branch can have a last record without a next.
-      const file = path.join(dir, '.head/sessions/demo/work/job/history.md');
+      const file = path.join(dir, '.head/sessions/demo/history.md');
       fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('다음: 실제 다음 할 일', ''));
       const noNext = start('person').parts.recovery;
       assert.ok(noNext.includes(`read entry ${id}`));

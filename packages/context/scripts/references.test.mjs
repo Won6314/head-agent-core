@@ -24,6 +24,7 @@ const setup = () => {
 test('0.9.7: a main save writes its files as one 참조파일 line of `~/` paths, and find/files follow them', () => {
   const { dir, s, folder, work, tilde } = setup();
   const answer = s.save({
+    branch: null,
     summary: '참조 있음',
     history: '본문',
     files: [
@@ -57,50 +58,55 @@ test('0.9.7: a main save writes its files as one 참조파일 line of `~/` paths
 
 test('0.9.7: no files, no line; a body cannot carry the line itself; files must be a list of strings', () => {
   const { s, folder } = setup();
-  s.save({ summary: '없음', history: '본문', files: [], conversation_id: 'a' });
-  s.save({ summary: '생략', history: '본문', conversation_id: 'a' });
+  s.save({ branch: null, summary: '없음', history: '본문', files: [], conversation_id: 'a' });
+  s.save({ branch: null, files: [' '], summary: '빈 경로', history: '본문', conversation_id: 'a' });
   assert.doesNotMatch(fs.readFileSync(path.join(folder, 'history.md'), 'utf8'), /참조파일:/);
   assert.throws(
-    () => s.save({ summary: 'x', history: '참조파일: `~/a`', conversation_id: 'a' }),
+    () => s.save({ branch: null, files: [], summary: 'x', history: '참조파일: `~/a`', conversation_id: 'a' }),
     /참조파일은 files로 줍니다/,
   );
-  assert.throws(() => s.save({ summary: 'x', history: 'y', files: ['a`b'], conversation_id: 'a' }), /백틱/);
   assert.throws(
-    () => callTool(s, 'save', { summary: 'x', history: 'y', files: 'a.md' }, 'a'),
+    () => s.save({ branch: null, summary: 'x', history: 'y', files: ['a`b'], conversation_id: 'a' }),
+    /백틱/,
+  );
+  assert.throws(
+    () => callTool(s, 'save', { branch: null, summary: 'x', history: 'y', files: 'a.md' }, 'a'),
     /유효하지 않은 인자: files/,
   );
   assert.throws(
-    () => callTool(s, 'save', { summary: 'x', history: 'y', files: [1] }, 'a'),
+    () => callTool(s, 'save', { branch: null, summary: 'x', history: 'y', files: [1] }, 'a'),
     /유효하지 않은 인자: files/,
   );
   assert.match(
-    callTool(s, 'save', { summary: 'ok', history: 'y', files: ['work/2026-11/a.md'] }, 'a'),
+    callTool(s, 'save', { branch: null, summary: 'ok', history: 'y', files: ['work/2026-11/a.md'] }, 'a'),
     /메인에 기록했습니다/,
   );
 });
 
-test('0.9.7: a branch save resolves files from its own folder too; the 참조파일 line is not rewritten', () => {
+test('0.9.7: a branch save keeps its links as written and its 참조파일 line; closing with files keeps both', () => {
   const { s, folder, work, tilde } = setup();
-  s.branch({ action: 'create', branch: 'docs', conversation_id: 'a' });
   s.save({
+    branch: 'docs',
     summary: 'one',
     history: 'See [a](work/2026-11/a.md).',
-    files: ['../../work/2026-11/a.md', 'work/2026-11/a.md'],
+    files: ['work/2026-11/a.md'],
     next: 'n',
     conversation_id: 'a',
   });
-  const text = fs.readFileSync(path.join(folder, 'work/docs/history.md'), 'utf8');
-  const a = tilde(path.join(work, 'a.md'));
-  assert.ok(text.includes(`참조파일: \`${a}\`\n`), text);
-  assert.match(text, /\[a\]\(\.\.\/\.\.\/work\/2026-11\/a\.md\)/);
-  // The main line keeps only its index line.
-  assert.doesNotMatch(fs.readFileSync(path.join(folder, 'history.md'), 'utf8'), /참조파일:/);
+  const read = () => fs.readFileSync(path.join(folder, 'history.md'), 'utf8');
+  assert.ok(read().includes(`참조파일: \`${tilde(path.join(work, 'a.md'))}\`\n\nSee [a](work/2026-11/a.md).`), read());
   assert.equal(
     s.inspect({ action: 'files', branch: 'docs', depth: 1, conversation_id: 'a' }),
     '# 파일: 작업 브랜치 docs (기록 1개)\n- work/2026-11/a.md',
   );
-  // Closing with files: the closing save keeps its line, and the branch merges as before.
-  const closed = s.save({ summary: '끝', history: '마침', recap: '정리', files: ['nope.md'], conversation_id: 'a' });
+  const closed = s.save({
+    branch: 'docs',
+    summary: '끝',
+    history: '마침',
+    recap: '정리',
+    files: ['nope.md'],
+    conversation_id: 'a',
+  });
   assert.match(closed, /작업 브랜치를 닫아 메인에 합쳤습니다[\s\S]*찾지 못한 경로\(적은 그대로 남김\): nope\.md/);
-  assert.match(fs.readFileSync(path.join(folder, 'work/docs/history.md'), 'utf8'), /참조파일: `nope\.md`\n\n마침/);
+  assert.match(read(), /참조파일: `nope\.md`\n\n마침/);
 });

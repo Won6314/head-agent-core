@@ -15,17 +15,36 @@ function headerRange(lines) {
   while (end < lines.length && lines[end].trim() !== '') end++;
   return [start, end];
 }
+// One history.md holds main and every work branch of a session. Two kinds of line start a new
+// part: a checkpoint heading (`## <time>`, on a work branch ending in ` · 작업 브랜치: <name>`)
+// and the marker line a work branch's declaration starts with.
+export const BRANCH_MARKER = '<!-- head-context branch:1 -->';
+// Date-only descriptive headings inside a checkpoint are Markdown body, not records.
+const MARKS =
+  /^##[ \t]+\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})[^\n]*|(?:[ \t]+(?:work:|run:|· 작업 브랜치:)[^\n]*)?[ \t]*\r?$)|^<!-- head-context branch:1 -->[ \t]*\r?$/gm;
+const STEM = /[ \t]· 작업 브랜치: (\S+)[ \t]*\r?$/;
+// The heading a checkpoint of `stem` carries.
+export const stemSuffix = (stem) => (stem && stem !== 'main' ? ` · 작업 브랜치: ${stem}` : '');
+const parts = (text) => {
+  const marks = [...text.matchAll(MARKS)];
+  return marks.map((m, i) => ({ m, end: marks[i + 1]?.index ?? text.length }));
+};
+const isHeading = ({ m }) => m[0].startsWith('##');
+// The work branch declarations of a history.md: from the marker line to the next part.
+export function branchBlocks(text) {
+  return parts(text)
+    .filter((p) => !isHeading(p))
+    .map(({ m, end }) => {
+      const body = text.slice(m.index, end);
+      return { name: /^# (\S+)[ \t]*\r?$/m.exec(body)?.[1] || '', start: m.index, end, body };
+    });
+}
 export function parseHistory(text) {
-  // Date-only descriptive headings inside a checkpoint are Markdown body, not records.
-  const matches = [
-    ...text.matchAll(
-      /^##[ \t]+\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})[^\n]*|(?:[ \t]+(?:work:|run:)[^\n]*)?[ \t]*\r?$)/gm,
-    ),
-  ];
+  const matches = parts(text).filter(isHeading);
   let position = 0;
   let bytes = 0;
-  return matches.map((m, i) => {
-    const body = text.slice(m.index, matches[i + 1]?.index ?? text.length).trimEnd();
+  return matches.map(({ m, end: stop }) => {
+    const body = text.slice(m.index, stop).trimEnd();
     const tokens = m[0]
       .replace(/^##\s+/, '')
       .trim()
@@ -66,6 +85,7 @@ export function parseHistory(text) {
         .trim() || '';
     return {
       conversation,
+      stem: STEM.exec(m[0])?.[1] || 'main',
       timestamp: tokens[0],
       label: index?.[1] || '',
       source: index?.[2] || '',

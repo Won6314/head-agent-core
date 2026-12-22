@@ -158,7 +158,14 @@ test('guide rides with the work session part, also when the work context is over
   assert.match(small, /초기설정 해도 될까요/);
   s.branch({ action: 'create', branch: 'big', conversation_id: 'seed' });
   for (let i = 0; i < 5; i++)
-    s.save({ summary: 'BIG-' + i, history: '긴 본문 '.repeat(800), next: '더', conversation_id: 'seed' });
+    s.save({
+      branch: 'big',
+      files: [],
+      summary: 'BIG-' + i,
+      history: '긴 본문 '.repeat(800),
+      next: '더',
+      conversation_id: 'seed',
+    });
   // The conversation on the branch with the big records is the one whose context runs over the cap.
   const { parts } = runStart(
     { session_id: 'seed', source: 'startup', cwd: dir },

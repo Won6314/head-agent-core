@@ -27,6 +27,7 @@ const SOURCE = 'packages/context',
   RECORD = 'packages/context-codex.source.json';
 // What Codex starts by path (manifest, hooks, tool server; threads.mjs spawns query.mjs) and what
 // it or the code reads as files. Every relative import of the entries comes along.
+// The converter to the single history.md is run by the user (core/sessions.mjs names its path).
 // The TF script and the command-line turn runner are started by path too (the tf-manager skill,
 // the send tool's receive branch); the manager instructions and the board page are read as files.
 const ENTRIES = [
@@ -35,6 +36,7 @@ const ENTRIES = [
   'hosts/codex/query.mjs',
   'scripts/tf.mjs',
   'scripts/app-turn.mjs',
+  'scripts/migrate-single-history.mjs',
 ];
 const FIXED = [
   '.codex-plugin/plugin.json',

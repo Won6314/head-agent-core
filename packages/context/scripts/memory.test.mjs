@@ -384,7 +384,7 @@ test('start texts: Claude memory output whole within the cap, the session output
   const data = fs.mkdtempSync(path.join(root, 'memory-codex-'));
   const seed = store(dir);
   seed.branch({ action: 'create', branch: 'work', conversation_id: 'seed' });
-  seed.save({ summary: 'S1', history: 'B1', next: 'N1', conversation_id: 'seed' });
+  seed.save({ branch: 'work', files: [], summary: 'S1', history: 'B1', next: 'N1', conversation_id: 'seed' });
   startFile(dir, 'codex', 'k1', { session: 's1', branch: 'work' });
   const whole = codexStart(dir, data, 'k1', 'startup');
   const at = (re) => whole.search(re);

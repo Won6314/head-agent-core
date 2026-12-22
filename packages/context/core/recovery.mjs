@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { mapSummary, contentBody } from './history.mjs';
 import { renderMap, clock, shortStem, branchIndexLines } from './map-view.mjs';
-import { isOpen } from './lifecycle.mjs';
+import { isOpen, isMerge } from './lifecycle.mjs';
+import { trailLines, TRAIL_COUNT } from './trail.mjs';
 import { todoLine, dueSoon } from './todo.mjs';
 export const RECENT_COUNT = 3;
 export const SUMMARY_LIMIT = 30;
@@ -9,10 +10,7 @@ export const TODO_COUNT = 3;
 // How long a conversation that cannot be told alive (a desktop app's) is shown in the list.
 export const RECENT_DAYS = 7;
 export const HOOK_BUDGET = 9000; // characters of one hook output; the host cuts each output at 10,000 (measured on 2.1.303).
-const marker = (e) =>
-  e.branch
-    ? `브랜치 ${e.branch} ${e.status}${e.reason ? ` · 이유: ${e.reason}` : ''}${e.record ? ` · 기록: ${e.record}` : ''}`
-    : '';
+const marker = (e) => (e.branch ? `브랜치 ${e.branch} ${e.status}${e.reason ? ` · 이유: ${e.reason}` : ''}` : '');
 const cut = (text, n) => {
   const a = Array.from(String(text));
   return a.length > n ? a.slice(0, n).join('') + '…' : String(text);
@@ -23,14 +21,23 @@ export function branchTitle(b) {
   const short = shortStem(b.name);
   return short === b.name ? b.name : `${short} ${b.label || ''}`.trim();
 }
+// The last save a stem made itself: not the entry a branch merged into it left there, nor an
+// index line earlier versions wrote on main for a branch save.
+export function lastOwn(g, session, stem) {
+  const rows = g.own(session, stem);
+  for (let i = rows.length - 1; i >= 0 && i >= rows.length - 200; i--) {
+    const e = g.detail(rows[i]);
+    if (!isMerge(e) && !e.source) return e;
+  }
+  return null;
+}
 // The open work branches of a session, newest activity first, each with its last save.
 export function openBranches(g, name) {
   return g
     .branches(name)
     .filter((b) => isOpen(b.status))
     .map((b) => {
-      const last = g.own(name, b.name).at(-1),
-        e = last ? g.detail(last) : null;
+      const e = lastOwn(g, name, b.name);
       return {
         ...b,
         title: branchTitle(b),
@@ -46,7 +53,8 @@ export function openBranches(g, name) {
 //   sessionPart — the work session's name, context.md whole, and the work branch this
 //     conversation is on.
 //   contextPart — the open work branches and their next, the open to-dos, the record map
-//     (git-shaped), and this conversation's branch: its recap and newest saves.
+//     (git-shaped), the work branches this conversation went through, and this conversation's
+//     branch: its recap and newest saves.
 // Data only — what the parts mean is in the server instructions. load returns
 // both, the start hook sends them as separate outputs.
 export function sessionPart(g, { name, stem, conversation = true }) {
@@ -69,6 +77,8 @@ function saves(g, name, rows, { bodyChars = null, lineChars = null } = {}) {
     ids = g.shortIds(name),
     lines = [],
     fit = (text, n = lineChars) => (lineChars === null ? text : cut(text, n));
+  // When the newest entry is one a branch merged in, the next is the one of the last own save.
+  const nextOf = (e) => (isMerge(e) ? lastOwn(g, name, e.stem)?.next : e.next);
   rows.forEach((row, i) => {
     const e = g.detail(row),
       last = i === rows.length - 1,
@@ -83,13 +93,13 @@ function saves(g, name, rows, { bodyChars = null, lineChars = null } = {}) {
       fit(`### ${id} ${time(row.stamp)} ${mapSummary(e).text}`),
       ...(marker(e) ? [fit(marker(e))] : []),
       shown,
-      ...(last && e.next ? ['', `다음: ${fit(e.next, lineChars * 5)}`] : []),
+      ...(last && nextOf(e) ? ['', `다음: ${fit(nextOf(e), lineChars * 5)}`] : []),
     );
   });
   return lines;
 }
-// The newest saves of a whole session, whatever line they are on. A branch save also
-// leaves an index line on main; the save itself stands for it.
+// The newest saves of a whole session, whatever line they are on, without the index lines
+// earlier versions left on main.
 function sessionSaves(g, name, count) {
   const rows = g.checkpoints(name),
     hidden = branchIndexLines(g, name, rows);
@@ -106,6 +116,9 @@ export function contextPart(
     today = '',
     bodyChars = null,
     overview = false,
+    // The places this conversation went through (trailOf), at most trailCount branches shown.
+    trail = [],
+    trailCount = TRAIL_COUNT,
     // Only for fitting (fittedContext): each line to its first lineChars characters, at
     // most branchCount open branches and soonCount due to-dos, the map left out (map:false).
     lineChars = null,
@@ -147,6 +160,8 @@ export function contextPart(
     );
     if (todos.length > soon.length + rest.length) lines.push('(전체: todo list)');
   }
+  const walked = overview ? [] : trailLines(g, trail, { session: name, stem, count: trailCount, lineChars });
+  if (walked.length) lines.push(...(lines.length ? [''] : []), ...walked);
   if (withMap) {
     const { lines: map, omitted } = renderMap(g, name, { limit, current: overview ? undefined : stem });
     if (map.length) {
@@ -178,8 +193,9 @@ export function contextPart(
 }
 // The work context compressed to fit one hook output, never cut off, in this order: fewer
 // newest saves (3, 2, 1), each body to its first part with a pointer to the whole, the map
-// to 15 then 5 lines, then each line shortened and the map left out, then fewer open
-// branches (this conversation's stays) and due to-dos with a pointer to the rest. The open
+// to 15 then 5 lines, then each line shortened with fewer of the branches gone through and
+// the map left out, then fewer open branches (this conversation's stays) and due to-dos with a
+// pointer to the rest. The open
 // work branches, the to-dos and the last next always stay. The last step is bounded by
 // its counts and line lengths, so it fits any budget the hooks use.
 export const FIT_STEPS = [
@@ -191,11 +207,11 @@ export const FIT_STEPS = [
   { count: 1, bodyChars: 500, limit: 15 },
   { count: 1, bodyChars: 0, limit: 15 },
   { count: 1, bodyChars: 0, limit: 5 },
-  { count: 1, bodyChars: 0, limit: 5, lineChars: 300 },
-  { count: 1, bodyChars: 0, map: false, lineChars: 200 },
-  { count: 1, bodyChars: 0, map: false, lineChars: 150, branchCount: 30, soonCount: 10 },
-  { count: 1, bodyChars: 0, map: false, lineChars: 150, branchCount: 10, soonCount: 5 },
-  { count: 1, bodyChars: 0, map: false, lineChars: 100, branchCount: 3, soonCount: 3 },
+  { count: 1, bodyChars: 0, limit: 5, lineChars: 300, trailCount: 12 },
+  { count: 1, bodyChars: 0, map: false, lineChars: 200, trailCount: 12 },
+  { count: 1, bodyChars: 0, map: false, lineChars: 150, branchCount: 30, soonCount: 10, trailCount: 8 },
+  { count: 1, bodyChars: 0, map: false, lineChars: 150, branchCount: 10, soonCount: 5, trailCount: 5 },
+  { count: 1, bodyChars: 0, map: false, lineChars: 100, branchCount: 3, soonCount: 3, trailCount: 3 },
 ];
 export function fittedContext(g, options, budget) {
   let text = '';
@@ -219,7 +235,7 @@ export function overview(g, options) {
     .join('\n\n');
 }
 // Work session list (list): name, the first sentence of context.md, the newest
-// main summary, and how many work branches are open; most recently recorded first.
+// record summary of the whole session, and how many work branches are open; most recently recorded first.
 export const UNCONNECTED = '이 대화는 아직 작업 세션에 연결되지 않았습니다.';
 export function topicLine(context) {
   const line =
@@ -233,7 +249,7 @@ export function topicList(g) {
   const rows = g
     .names()
     .map((name) => {
-      const last = g.own(name, 'main').at(-1),
+      const last = g.checkpoints(name).at(-1),
         e = last ? g.detail(last) : null;
       return {
         name,

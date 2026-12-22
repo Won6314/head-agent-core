@@ -18,12 +18,13 @@ test('the host boundary isolates equal native IDs: each host has its own connect
     a.branch({ action: 'create', branch: 'A', conversation_id: 'same' });
     b.load({ name: 'demo', conversation_id: 'same' });
     b.branch({ action: 'create', branch: 'B', conversation_id: 'same' });
-    a.save({ summary: 'A', history: 'A body', next: 'A next', conversation_id: 'same' });
-    b.save({ summary: 'B', history: 'B body', next: 'B next', conversation_id: 'same' });
+    a.save({ branch: 'A', files: [], summary: 'A', history: 'A body', next: 'A next', conversation_id: 'same' });
+    b.save({ branch: 'B', files: [], summary: 'B', history: 'B body', next: 'B next', conversation_id: 'same' });
     assert.equal(a.connection('same').branch, 'A');
     assert.equal(b.connection('same').branch, 'B');
-    assert.match(fs.readFileSync(path.join(root, '.head/sessions/demo/work/A/history.md'), 'utf8'), /A body/);
-    assert.doesNotMatch(fs.readFileSync(path.join(root, '.head/sessions/demo/work/A/history.md'), 'utf8'), /B body/);
+    const records = (branch) => a.inspect({ action: 'recent', name: 'demo', branch, count: 0 });
+    assert.match(records('A'), /A body/);
+    assert.doesNotMatch(records('A'), /B body/);
     assert.ok(fs.existsSync(path.join(root, '.head/state/conversations/alpha-same.json')));
     assert.ok(fs.existsSync(path.join(root, '.head/state/conversations/bravo-same.json')));
   } finally {

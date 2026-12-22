@@ -109,7 +109,7 @@ test('record links stay refused: .head, record folders/files, connection files a
     setupTool(f.project, { action: 'setup' });
     const store = sessions(f.project);
     store.create({ name: 'demo', context: 'SAFE', conversation_id: 'seed' });
-    store.save({ summary: 'SAFE', history: 'SAFE BODY', conversation_id: 'seed' });
+    store.save({ branch: null, files: [], summary: 'SAFE', history: 'SAFE BODY', conversation_id: 'seed' });
     const source = path.join(f.real, target),
       outside = path.join(f.base, 'outside');
     if (target === 'records') {
@@ -121,7 +121,8 @@ test('record links stay refused: .head, record folders/files, connection files a
     assert.throws(() => noSymlink(source), /심볼릭 링크는 허용하지 않습니다/);
     // A linked session directory is omitted from the graph rather than followed.
     assert.throws(
-      () => sessions(f.project).save({ summary: 'NO', history: 'NO', conversation_id: 'seed' }),
+      () =>
+        sessions(f.project).save({ branch: null, files: [], summary: 'NO', history: 'NO', conversation_id: 'seed' }),
       /심볼릭 링크는 허용하지 않습니다|연결|없습니다/,
     );
     assert.equal(fs.statSync(outside).mtimeMs, before);

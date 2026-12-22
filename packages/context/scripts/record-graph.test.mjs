@@ -8,7 +8,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { sessions } from '../core/sessions.mjs';
 import { withGraph } from '../core/graph.mjs';
-import { parseHistory } from '../core/history.mjs';
+import { parseHistory, branchBlocks } from '../core/history.mjs';
+import { entry } from '../core/storage.mjs';
 import { callTool } from '../core/mcp.mjs';
 import { runStart } from './hook-run.mjs';
 const root = process.env.HEAD_CONTEXT_TEST_ROOT;
@@ -22,13 +23,22 @@ const fixture = ({ main = true } = {}) => {
   return { dir, s, base: path.join(dir, '.head/sessions/demo') };
 };
 const save = (s, text, id = 'c') =>
-  s.save({ summary: text, history: 'BODY_SECRET_37 ' + text, next: 'CURSOR_SECRET_58 ' + text, conversation_id: id });
+  s.save({
+    branch: s.connection(id).branch,
+    summary: text,
+    history: 'BODY_SECRET_37 ' + text,
+    next: 'CURSOR_SECRET_58 ' + text,
+    files: [],
+    conversation_id: id,
+  });
+const declaration = (base, name) =>
+  branchBlocks(fs.readFileSync(path.join(base, 'history.md'), 'utf8')).find((b) => b.name === name).body;
 
 test('a branch keeps only its own records, the graph keeps the ancestry and the fork point stays frozen', () => {
   const { dir, s, base } = fixture();
   save(s, 'main-one');
   s.branch({ action: 'create', branch: 'A', conversation_id: 'c' });
-  assert.doesNotMatch(fs.readFileSync(path.join(base, 'work/A/history.md'), 'utf8'), /main-one|여기까지/);
+  assert.doesNotMatch(declaration(base, 'A'), /main-one|여기까지/);
   save(s, 'A-one');
   s.branch({ action: 'create', branch: 'B', conversation_id: 'c' });
   save(s, 'B-one');
@@ -58,11 +68,18 @@ test('a branch keeps only its own records, the graph keeps the ancestry and the 
   assert.throws(() => s.inspect({ action: 'entry', id: 'zz-not', conversation_id: 'c' }), /짧은 ID/);
   assert.doesNotMatch(fs.readFileSync(path.join(base, 'history.md'), 'utf8'), /work:/);
 });
-test('closing squashes one entry with its pointer and merge, is idempotent, and abandonment keeps the reason', () => {
+test('closing squashes one entry with its merge, is idempotent, and abandonment keeps the reason', () => {
   const { s, base } = fixture();
   save(s, 'parent');
   s.branch({ action: 'create', branch: 'done', conversation_id: 'c' });
-  s.save({ summary: 'branch-result', history: 'BODY_SECRET_37', recap: 'RECAP_SECRET_61', conversation_id: 'c' });
+  s.save({
+    branch: 'done',
+    files: [],
+    summary: 'branch-result',
+    history: 'BODY_SECRET_37',
+    recap: 'RECAP_SECRET_61',
+    conversation_id: 'c',
+  });
   assert.equal(s.connection('c').branch, null);
   assert.throws(
     () => s.branch({ action: 'abandon', branch: 'done', reason: 'late', conversation_id: 'c' }),
@@ -70,7 +87,8 @@ test('closing squashes one entry with its pointer and merge, is idempotent, and 
   ); // already closed: no second entry
   const main = fs.readFileSync(path.join(base, 'history.md'), 'utf8');
   assert.equal(parseHistory(main).filter((e) => e.branch === 'done').length, 1);
-  assert.match(main, /브랜치: done\n기록: work\/done\/history.md/);
+  assert.match(main, /상태: 끝남\n브랜치: done\n\nRECAP_SECRET_61/);
+  assert.equal(fs.existsSync(path.join(base, 'work')), false);
   assert.doesNotMatch(main, /work:/);
   assert.match(
     s.inspect({ action: 'map', conversation_id: 'c' }),
@@ -82,7 +100,7 @@ test('closing squashes one entry with its pointer and merge, is idempotent, and 
   s.branch({ action: 'abandon', reason: 'User stopped this direction.', conversation_id: 'c' });
   assert.match(fs.readFileSync(path.join(base, 'history.md'), 'utf8'), /상태: 중단[\s\S]+이유: User stopped/);
   assert.equal(s.connection('c').branch, null);
-  assert.match(fs.readFileSync(path.join(base, 'work', 'later', 'history.md'), 'utf8'), /상태: 중단/);
+  assert.match(declaration(base, 'later'), /상태: 중단/);
   assert.match(
     s.inspect({ action: 'map', conversation_id: 'c' }),
     / Abandon branch 'later': User stopped this direction\. \(main\)\n/,
@@ -91,8 +109,9 @@ test('closing squashes one entry with its pointer and merge, is idempotent, and 
 test('no parent checkpoints, branch-of-empty-branch, branch name safety', () => {
   const { s, base } = fixture();
   s.branch({ action: 'create', branch: 'empty', conversation_id: 'c' });
-  assert.match(fs.readFileSync(path.join(base, 'work/empty/history.md'), 'utf8'), /갈래: demo\/메인@없음/);
+  assert.match(declaration(base, 'empty'), /갈래: demo\/메인@없음/);
   s.branch({ action: 'create', branch: 'child', conversation_id: 'c' });
+  assert.match(declaration(base, 'child'), /갈래: demo\/empty@없음/); // the real parent, though it has no record
   save(s, 'child-first');
   const orphan = s.inspect({ action: 'map', conversation_id: 'c' });
   assert.match(orphan, /child-first \(child\)/);
@@ -106,6 +125,8 @@ test('graph caches record text with identifiers and relationships; md stays the 
   fs.writeFileSync(path.join(base, 'other.txt'), 'other');
   fs.writeFileSync(path.join(base, 'plain.md'), 'named only');
   s.save({
+    branch: null,
+    files: [],
     summary: 'SUMMARY_SECRET_93',
     history: 'BODY_SECRET_37 [reference](doc.md) and `other.txt` and missing.md, and plain.md only named.',
     next: 'CURSOR_SECRET_58',
@@ -130,7 +151,7 @@ test('graph caches record text with identifiers and relationships; md stays the 
   assert.equal(checkpoint.body, parseHistory(fs.readFileSync(path.join(base, 'history.md'), 'utf8'))[0].body);
   for (const row of data.nodes)
     assert.equal(row.hash, row.kind === 'file' ? '' : createHash('sha256').update(row.body).digest('hex'));
-  const bytes = fs.readFileSync(path.join(dir, '.head/index-v5.sqlite')).toString();
+  const bytes = fs.readFileSync(path.join(dir, '.head/index-v6.sqlite')).toString();
   assert.ok(bytes.includes('BODY_SECRET_37'));
   assert.ok(bytes.includes('DIRECTION_SECRET_19'));
   assert.ok(data.edges.some((e) => e.kind === 'points'));
@@ -154,11 +175,11 @@ test('delete/version/corrupt index rebuild, external append, unchanged files not
   save(s, 'one');
   save(s, 'two');
   const map = s.inspect({ action: 'map', conversation_id: 'c' });
-  fs.unlinkSync(path.join(dir, '.head/index-v5.sqlite'));
+  fs.unlinkSync(path.join(dir, '.head/index-v6.sqlite'));
   assert.equal(s.inspect({ action: 'map', conversation_id: 'c' }), map);
   withGraph(dir, (g) => g.db.exec('PRAGMA user_version=99'));
   assert.equal(s.inspect({ action: 'map', conversation_id: 'c' }), map);
-  fs.writeFileSync(path.join(dir, '.head/index-v5.sqlite'), 'not a database');
+  fs.writeFileSync(path.join(dir, '.head/index-v6.sqlite'), 'not a database');
   assert.equal(s.inspect({ action: 'map', conversation_id: 'c' }), map);
   const file = path.join(base, 'history.md');
   fs.appendFileSync(
@@ -183,6 +204,8 @@ test('legacy labels/fallback/connection and actual old 0.3 store append read as 
   );
   const { sessions: oldSessions } = await import(new URL('../core/sessions.mjs', import.meta.url).href);
   oldSessions(dir, { host: 'claude' }).save({
+    branch: null,
+    files: [],
     summary: 'old MCP append',
     history: 'old resident code',
     next: 'cursor',
@@ -199,6 +222,8 @@ test('legacy labels/fallback/connection and actual old 0.3 store append read as 
           name: 'save',
           arguments: {
             conversation_id: 'c',
+            branch: null,
+            files: [],
             summary: 'real old MCP',
             history: 'stdio old process body',
             next: 'old cursor',
@@ -219,7 +244,7 @@ test('legacy labels/fallback/connection and actual old 0.3 store append read as 
     0,
   );
   assert.throws(
-    () => callTool(s, 'save', { summary: 'x', history: 'y', work: 'old' }, 'c'),
+    () => callTool(s, 'save', { branch: null, summary: 'x', history: 'y', files: [], work: 'old' }, 'c'),
     /유효하지 않은 인자: work/,
   );
   // A record from before branches existed keeps its session and works on main.
@@ -252,7 +277,7 @@ test('other-session map does not rebind, load returns direction/map/body, MCP su
 test('concurrent processes write the same file and index without losing or duplicating records', async () => {
   const { dir, s } = fixture();
   const module = path.resolve('core/sessions.mjs');
-  const code = `import {sessions} from ${JSON.stringify('file://' + module)};const s=sessions(process.argv[1],{host:'claude'});s.load({name:'demo',conversation_id:process.argv[2]});for(let i=0;i<8;i++)s.save({summary:process.argv[2]+'-'+i,history:'concurrent',next:'next',conversation_id:process.argv[2]});`;
+  const code = `import {sessions} from ${JSON.stringify('file://' + module)};const s=sessions(process.argv[1],{host:'claude'});s.load({name:'demo',conversation_id:process.argv[2]});for(let i=0;i<8;i++)s.save({branch:null,files:[],summary:process.argv[2]+'-'+i,history:'concurrent',next:'next',conversation_id:process.argv[2]});`;
   await Promise.all(
     Array.from(
       { length: 4 },
@@ -273,7 +298,7 @@ test('concurrent processes write the same file and index without losing or dupli
     32,
   );
   assert.equal(new Set(withGraph(dir, (g) => g.recent('demo', 'main', 0).map((e) => e.id))).size, 32);
-  assert.match(s.inspect({ action: 'map', conversation_id: 'c', limit: 4 }), /그 앞 28개/); // 32 records; the 32 index lines they left on main are not drawn
+  assert.match(s.inspect({ action: 'map', conversation_id: 'c', limit: 4 }), /그 앞 28개/);
 });
 test('files: a record’s files and the files they link, as a tree — each once, depth 1–3, cached by time and size, 50 at most', () => {
   const { dir, s, base } = fixture();
@@ -296,6 +321,8 @@ test('files: a record’s files and the files they link, as a tree — each once
   fs.writeFileSync(path.join(w, 'bin.dat'), Buffer.from([0, 1, 2, ...Buffer.from('[e](e.md)')]));
   put('f.md', '[big](big.md) [bin](bin.dat)');
   s.save({
+    branch: null,
+    files: [],
     summary: 'with files',
     history: 'See [a](work/2026-10/a.md) and [f](work/2026-10/f.md).',
     conversation_id: 'c',
@@ -342,8 +369,22 @@ test('files: a record’s files and the files they link, as a tree — each once
   );
   // A work branch: every record of it.
   s.branch({ action: 'create', branch: 'docs', conversation_id: 'c' });
-  s.save({ summary: 'one', history: '[c](work/2026-10/c.md)', next: 'n', conversation_id: 'c' });
-  s.save({ summary: 'two', history: '[d](work/2026-10/d.md) [c](work/2026-10/c.md)', next: 'n', conversation_id: 'c' });
+  s.save({
+    branch: 'docs',
+    files: [],
+    summary: 'one',
+    history: '[c](work/2026-10/c.md)',
+    next: 'n',
+    conversation_id: 'c',
+  });
+  s.save({
+    branch: 'docs',
+    files: [],
+    summary: 'two',
+    history: '[d](work/2026-10/d.md) [c](work/2026-10/c.md)',
+    next: 'n',
+    conversation_id: 'c',
+  });
   assert.equal(
     s.inspect({ action: 'files', branch: 'docs', depth: 1, conversation_id: 'c' }),
     '# 파일: 작업 브랜치 docs (기록 2개)\n- work/2026-10/c.md\n- work/2026-10/d.md',
@@ -351,6 +392,8 @@ test('files: a record’s files and the files they link, as a tree — each once
   // At most 50 files, the rest counted.
   for (let i = 0; i < 60; i++) put(`m${i}.md`, 'x');
   s.save({
+    branch: 'docs',
+    files: [],
     summary: 'many',
     history: Array.from({ length: 60 }, (_, i) => `[m${i}](work/2026-10/m${i}.md)`).join(' '),
     next: 'n',
@@ -374,9 +417,16 @@ test('find matches every query word in any case, leads each line with the ID ent
   const s = sessions(dir, { host: 'claude', now: () => time });
   s.create({ name: 'demo', context: 'demo', conversation_id: 'c' });
   s.load({ branch: 'main', conversation_id: 'c' });
-  s.save({ summary: 'first', history: 'Alpha line here\nbeta elsewhere', next: 'n', conversation_id: 'c' });
+  s.save({
+    branch: null,
+    files: [],
+    summary: 'first',
+    history: 'Alpha line here\nbeta elsewhere',
+    next: 'n',
+    conversation_id: 'c',
+  });
   time += 60000;
-  s.save({ summary: 'second', history: 'only alpha', next: 'n', conversation_id: 'c' });
+  s.save({ branch: null, files: [], summary: 'second', history: 'only alpha', next: 'n', conversation_id: 'c' });
   const rows = withGraph(dir, (g) => g.recent('demo', 'main', 0));
   // Words apart in the body still match; one word finds what it found before; case is ignored.
   const lines = s.inspect({ action: 'find', query: 'BETA alpha', conversation_id: 'c' }).split('\n');
@@ -393,7 +443,7 @@ test('find matches every query word in any case, leads each line with the ID ent
   // Another session: nothing here names where the words are; nowhere is (없음).
   s.create({ name: 'other', context: 'other', conversation_id: 'd' });
   s.load({ branch: 'main', conversation_id: 'd' });
-  s.save({ summary: 'third', history: 'gamma words', next: 'n', conversation_id: 'd' });
+  s.save({ branch: null, files: [], summary: 'third', history: 'gamma words', next: 'n', conversation_id: 'd' });
   assert.equal(
     s.inspect({ action: 'find', query: 'gamma', conversation_id: 'c' }),
     '(없음: 작업 세션 demo) 다른 작업 세션에 있음: other 1건 — read find에 name=<작업 세션>을 주어 다시 찾으세요.',
@@ -408,23 +458,28 @@ test('find matches every query word in any case, leads each line with the ID ent
   assert.equal(s.inspect({ action: 'entry', id: cross, conversation_id: 'd' }), rows[0].body);
   assert.match(s.inspect({ action: 'find', query: 'gamma' }), /^other\/[0-9a-f]{5} /);
 });
-test('entry opens a time alone, branch@time, an encoded or plain full ID; a time skips the index line on main', () => {
+test('entry opens a time alone, branch@time, an encoded or plain full ID', () => {
   const dir = fs.mkdtempSync(path.join(root, 'entry-'));
   let time = Date.parse('2026-12-01T00:00:00.000Z');
   const s = sessions(dir, { host: 'claude', now: () => time });
   s.create({ name: 'demo', context: 'demo', conversation_id: 'c' });
   s.load({ branch: 'main', conversation_id: 'c' });
-  s.save({ summary: 'on main', history: 'MAIN_BODY', next: 'n', conversation_id: 'c' });
+  s.save({ branch: null, files: [], summary: 'on main', history: 'MAIN_BODY', next: 'n', conversation_id: 'c' });
   const mainAt = new Date(time).toISOString();
   time += 60000;
   s.branch({ action: 'create', branch: '무료답', conversation_id: 'c' });
-  s.save({ summary: 'on branch', history: 'BRANCH_BODY', next: 'n', conversation_id: 'c' });
+  s.save({
+    branch: '무료답',
+    files: [],
+    summary: 'on branch',
+    history: 'BRANCH_BODY',
+    next: 'n',
+    conversation_id: 'c',
+  });
   const at = new Date(time).toISOString();
   const open = (args) => s.inspect({ action: 'entry', ...args });
   assert.match(open({ id: mainAt, name: 'demo' }), /MAIN_BODY/);
   assert.match(open({ id: `main@${mainAt}`, name: 'demo' }), /MAIN_BODY/);
-  // The branch save and its index line on main share the time: the time opens the branch save.
-  assert.ok(withGraph(dir, (g) => g.checkpoints('demo').filter((r) => r.stamp === at).length) === 2);
   assert.match(open({ id: at, conversation_id: 'c' }), /BRANCH_BODY/);
   assert.match(open({ id: `${encodeURIComponent('무료답')}@${at}`, name: 'demo' }), /BRANCH_BODY/);
   assert.match(open({ id: `demo/무료답@${at}` }), /BRANCH_BODY/);
@@ -432,7 +487,10 @@ test('entry opens a time alone, branch@time, an encoded or plain full ID; a time
   // The same time on two branches: the candidates, unless branch narrows it.
   s.load({ branch: 'main', conversation_id: 'c' });
   s.branch({ action: 'create', branch: 'second', conversation_id: 'c' });
-  s.save({ summary: 'also then', history: 'SECOND_BODY', next: 'n', conversation_id: 'c' });
+  fs.appendFileSync(
+    path.join(dir, '.head/sessions/demo/history.md'),
+    entry({ summary: 'also then', history: 'SECOND_BODY', next: 'n', stem: 'second', timestamp: at }),
+  );
   assert.throws(() => open({ id: at, name: 'demo' }), /여럿입니다: [0-9a-f]{5}\((무료답|second)\), [0-9a-f]{5}\(/);
   assert.match(open({ id: at, name: 'demo', branch: 'second' }), /SECOND_BODY/);
   assert.match(open({ id: at, name: 'demo', branch: '무료답' }), /BRANCH_BODY/);

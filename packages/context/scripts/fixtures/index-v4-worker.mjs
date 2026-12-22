@@ -23,10 +23,10 @@ function installLockInstrumentation() {
   };
   fs.mkdirSync = function (p, ...args) {
     if (!String(p).endsWith('.lock')) return mkdir(p, ...args);
-    const index = String(p).endsWith('index-v5.sqlite.lock');
-    if (index && [...held.keys()].some((f) => !f.endsWith('index-v5.sqlite.lock')))
+    const index = String(p).endsWith('index-v6.sqlite.lock');
+    if (index && [...held.keys()].some((f) => !f.endsWith('index-v6.sqlite.lock')))
       throw new Error('history -> index nesting');
-    if (!index && [...held.keys()].some((f) => f.endsWith('index-v5.sqlite.lock')))
+    if (!index && [...held.keys()].some((f) => f.endsWith('index-v6.sqlite.lock')))
       throw new Error('index -> history nesting');
     const start = waiting.get(p) ?? performance.now();
     waiting.set(p, start);
@@ -51,7 +51,7 @@ function installLockInstrumentation() {
     if (held.has(p)) {
       emit({ event: 'release', file: p, hold: performance.now() - held.get(p) });
       held.delete(p);
-      if (barrier && appended && !held.size && !String(p).endsWith('index-v5.sqlite.lock')) {
+      if (barrier && appended && !held.size && !String(p).endsWith('index-v6.sqlite.lock')) {
         appended = false;
         emit({ event: 'paused' });
         while (!fs.existsSync(barrier)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
@@ -95,9 +95,7 @@ function verify({ token, request, returned }) {
     if (!api.inspect({ action: 'entry', name: 'A', id }).includes(token)) throw new Error('entry missing');
     if (branch)
       withGraphRead(project, (g) => {
-        for (const stem of ['main', branch])
-          if (!g.own('A', stem).some((r) => g.detail(r).summary === token))
-            throw new Error('branch/main snapshot mismatch');
+        if (!g.own('A', branch).some((r) => g.detail(r).summary === token)) throw new Error('branch snapshot mismatch');
       });
     emit({ event: 'verified', request, token, ms: performance.now() - start });
   } catch (e) {
@@ -127,7 +125,14 @@ function runWriter() {
     const token = 'token-' + id + '-' + i;
     const t = performance.now();
     emit({ event: 'start', method: 'save', token });
-    api.save({ summary: token, history: 'body ' + token, next: 'next', conversation_id: 'w' + id });
+    api.save({
+      branch: branch || null,
+      summary: token,
+      history: 'body ' + token,
+      next: 'next',
+      files: [],
+      conversation_id: 'w' + id,
+    });
     emit({ event: 'saved', token, returned: Date.now(), ms: performance.now() - t });
   }
   process.disconnect();

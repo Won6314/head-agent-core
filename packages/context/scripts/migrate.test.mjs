@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { sessions } from '../core/sessions.mjs';
 import { migrate, describe } from '../core/migrate.mjs';
+import { migrate as migrateSingleHistory } from './migrate-single-history.mjs';
 const root = process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir();
 const branch = (dir, name, { label, status = '열림', parent = '메인', save } = {}) => {
   const f = path.join(dir, '.head/sessions/demo/work', name, 'history.md');
@@ -64,4 +65,18 @@ test('0.6 → 0.7: old state files and empty automatic branches move under .head
   const again = migrate(dir);
   assert.deepEqual([again.state, again.branches, again.labels, again.connections], [[], [], [], 0]);
   assert.match(s.load({ name: 'demo', conversation_id: 'c' }), /## 열린 작업 브랜치 \(4\)/); // kept, parent, child-work, named-empty
+});
+test('0.6 → 0.7 after the conversion to one history.md: branches declared there have no folder and are left alone', () => {
+  const dir = fs.mkdtempSync(path.join(root, 'migrate-')),
+    s = sessions(dir),
+    stem = 'branch-20261019T112907-810396ac';
+  s.create({ name: 'demo', context: 'D', conversation_id: 'c' });
+  branch(dir, stem, { label: '빈 자동 브랜치 (fork) (fork)' });
+  assert.equal(migrate(dir).branches.length, 1);
+  migrateSingleHistory(dir, { log: () => {} });
+  const file = path.join(dir, '.head/sessions/demo/history.md'),
+    text = fs.readFileSync(file, 'utf8');
+  const report = migrate(dir, { apply: true });
+  assert.deepEqual([report.branches, report.labels, report.skipped], [[], [], []]);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
 });

@@ -105,6 +105,7 @@ test('Codex folder: only what Codex runs or reads — no README, Claude manifest
     'hosts/codex/trust.mjs',
     'scripts/tf.mjs',
     'scripts/app-turn.mjs',
+    'scripts/migrate-single-history.mjs',
     'instructions/TF_MANAGER.md',
     'assets/tf-board.html',
     'skills/tf-manager/SKILL.md',

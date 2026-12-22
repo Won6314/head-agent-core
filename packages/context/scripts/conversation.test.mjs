@@ -101,7 +101,10 @@ test('a new conversation is not placed on its own; a named session puts it on ma
   assert.equal(compact.stem, 'job');
   assert.match(s.identity({ conversation_id: 'new2' }), /이 대화의 작업 브랜치: job/);
   assert.equal(begin(s, st, 'new2', { source: 'resume', lines: null }).stem, 'job');
-  assert.equal(fs.readdirSync(path.join(st.dir, '.head/sessions/demo/work')).length, 1);
+  assert.deepEqual(
+    s.view('demo').branches.map((b) => b.name),
+    ['job'],
+  );
 });
 test('the host is remembered on the connection: app id, pid, title, entrypoint', (t) => {
   t.after(after);
@@ -278,7 +281,7 @@ test('alive conversations: a running process anywhere, a desktop conversation ac
   assert.match(s.conversations({ name: 'demo' }), /## demo/);
   assert.doesNotMatch(s.conversations({ name: 'demo' }), /작업 세션 없음/);
   // After the branch closes its conversations show under the session.
-  s.save({ summary: '끝', history: 'x', recap: 'r', conversation_id: 'cli-on' });
+  s.save({ branch: 'job', files: [], summary: '끝', history: 'x', recap: 'r', conversation_id: 'cli-on' });
   assert.match(s.conversations({}), /## demo\n- 메인\n  - 이름 name-cli-on/);
 });
 test('a start is never blocked by a registry that is missing, empty or in another shape', (t) => {
@@ -334,7 +337,7 @@ test('the three start parts: the work session always, the work context, and afte
     conversation_id: 'c',
   });
   s.branch({ action: 'create', branch: 'job', conversation_id: 'c' });
-  s.save({ summary: 'job 1', history: 'JOB-BODY', next: 'job next', conversation_id: 'c' });
+  s.save({ branch: 'job', files: [], summary: 'job 1', history: 'JOB-BODY', next: 'job next', conversation_id: 'c' });
   s.todo({ action: 'add', text: 'TODO-ONE', conversation_id: 'c' });
   const at = (i) => `2026-10-19T0${i}:00:00.000Z`;
   const lines = [said('c', 'EARLY-WORDS', at(0)), shown('c', 'early answer')];
@@ -559,10 +562,10 @@ test('0.7.1: a copy run by a program sits once, under the live conversation that
     s = api(st.dir);
   const user = (text) => ({ type: 'user', message: { role: 'user', content: text } });
   s.create({ name: 'demo', context: 'D', conversation_id: 'a' });
-  s.save({ summary: 'MAIN-OWN', history: 'm', conversation_id: 'a' });
+  s.save({ branch: null, files: [], summary: 'MAIN-OWN', history: 'm', conversation_id: 'a' });
   s.load({ name: 'demo', conversation_id: 'b' });
   s.branch({ action: 'create', branch: 'job', conversation_id: 'b' });
-  s.save({ summary: 'JOB-LAST', history: 'j', next: 'n', conversation_id: 'b' }); // also leaves an index line on main
+  s.save({ branch: 'job', files: [], summary: 'JOB-LAST', history: 'j', next: 'n', conversation_id: 'b' });
   st.running(process.pid, 'a', { name: 'head-a', messagingSocketPath: '/run/x/a.sock' });
   st.running(process.ppid, 'b', { name: 'head-b', messagingSocketPath: '/run/x/b.sock' });
   const k1 = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)']),
@@ -679,36 +682,12 @@ test('0.7.1: a conversation run by claude -p reads records but its writes are re
     );
     return JSON.parse(r.stdout).result;
   };
-  const refused = call('sdk-cli', 'save', { summary: 'x', history: 'y' });
+  const refused = call('sdk-cli', 'save', { branch: null, summary: 'x', history: 'y', files: [] });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /read-only/i);
   assert.equal(call('sdk-cli', 'todo', { action: 'add', text: 't' }).isError, true);
   assert.equal(call('sdk-cli', 'list', {}).isError, undefined);
   assert.equal(call('sdk-cli', 'todo', { action: 'list' }).isError, undefined);
-  assert.equal(call('cli', 'save', { summary: 'x', history: 'y' }).isError, undefined);
-  assert.equal(call('claude-vscode', 'save', { summary: 'x2', history: 'y' }).isError, undefined);
-});
-test('0.7.1: a branch save climbs back up in its links, and its files still resolve', (t) => {
-  t.after(after);
-  const st = stage(),
-    s = api(st.dir);
-  s.create({ name: 'demo', context: 'D', conversation_id: 'c' });
-  const w = path.join(st.dir, '.head/sessions/demo/work/2026-10');
-  fs.mkdirSync(w, { recursive: true });
-  fs.writeFileSync(path.join(w, 'a.md'), 'a');
-  s.branch({ action: 'create', branch: 'docs', conversation_id: 'c' });
-  s.save({
-    summary: 'one',
-    history: 'See [a](work/2026-10/a.md) and [web](https://x.y) and `work/2026-10/a.md`.',
-    next: 'n',
-    conversation_id: 'c',
-  });
-  const text = fs.readFileSync(path.join(st.dir, '.head/sessions/demo/work/docs/history.md'), 'utf8');
-  assert.match(text, /\[a\]\(\.\.\/\.\.\/work\/2026-10\/a\.md\)/);
-  assert.match(text, /\[web\]\(https:\/\/x\.y\)/);
-  assert.ok(fs.existsSync(path.resolve(path.join(st.dir, '.head/sessions/demo/work/docs'), '../../work/2026-10/a.md')));
-  assert.equal(
-    s.inspect({ action: 'files', branch: 'docs', depth: 1, conversation_id: 'c' }),
-    '# 파일: 작업 브랜치 docs (기록 1개)\n- work/2026-10/a.md',
-  );
+  assert.equal(call('cli', 'save', { branch: null, summary: 'x', history: 'y', files: [] }).isError, undefined);
+  assert.equal(call('claude-vscode', 'save', { branch: null, summary: 'x2', history: 'y', files: [] }).isError, undefined);
 });

@@ -48,7 +48,7 @@ const project = () => {
   callTool(sessions(dir), 'setup', { action: 'setup' }, undefined, dir);
   const s = sessions(dir);
   s.create({ name: 'demo', context: '# demo\n\n방향', conversation_id: 'c1' });
-  s.save({ summary: '한 일', history: '본문', conversation_id: 'c1' });
+  s.save({ branch: null, files: [], summary: '한 일', history: '본문', conversation_id: 'c1' });
   const transcript = path.join(dir, 'c1.jsonl');
   const lines = [];
   for (let i = 1; i <= 3; i++)
@@ -66,7 +66,7 @@ const project = () => {
       },
     );
   fs.writeFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
-  const index = path.join(dir, '.head/index-v5.sqlite');
+  const index = path.join(dir, '.head/index-v6.sqlite');
   const sum = () => crypto.createHash('md5').update(fs.readFileSync(index)).digest('hex');
   return { dir, transcript, sum };
 };

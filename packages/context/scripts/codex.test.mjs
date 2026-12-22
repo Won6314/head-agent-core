@@ -131,7 +131,7 @@ test('Codex start: core whole, the server instructions, the work session and con
   const s = sessions(dir, { host: 'codex' });
   s.create({ name: 'demo', context: 'CODEX DIRECTION', conversation_id: 'seed' });
   s.branch({ action: 'create', branch: 'work', conversation_id: 'seed' });
-  s.save({ summary: 'S1', history: 'B1', next: 'N1', conversation_id: 'seed' });
+  s.save({ branch: 'work', files: [], summary: 'S1', history: 'B1', next: 'N1', conversation_id: 'seed' });
   const first = codexStart(dir, { id: 't1', data });
   assert.equal(first.core, core);
   assert.equal(first.instructions, instructionsFor('codex'));
@@ -161,7 +161,14 @@ test('Codex start hook: one process gives core, instructions, session, context, 
   const s = sessions(dir, { host: 'codex' });
   s.create({ name: 'demo', context: 'START DIRECTION', conversation_id: 'seed' });
   s.branch({ action: 'create', branch: 'work', conversation_id: 'seed' });
-  s.save({ summary: 'START S1', history: 'START B1', next: 'START N1', conversation_id: 'seed' });
+  s.save({
+    branch: 'work',
+    files: [],
+    summary: 'START S1',
+    history: 'START B1',
+    next: 'START N1',
+    conversation_id: 'seed',
+  });
   codexStart(dir, { id: 'seed', data });
   // startup placed by a start file, twin conversations in the same state: the parts alone, then start.
   for (const [a, b] of [
@@ -297,7 +304,7 @@ test('Codex subagent: a thread the conversation spawned reads through its conver
       call(1, 'load', { name: 'demo' }, 'root1'),
       sub(2, 'read', { action: 'overview', name: 'demo' }),
       sub(3, 'todo', { action: 'list', name: 'demo' }),
-      sub(4, 'save', { summary: 's', history: 'h' }),
+      sub(4, 'save', { branch: null, summary: 's', history: 'h', files: [] }),
       sub(5, 'setup', { action: 'setup' }),
     ],
     { HEAD_CONTEXT_CODEX_DATA: data },

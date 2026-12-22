@@ -12,13 +12,13 @@ Work Session
 - When: an unconnected conversation proposes one while answering the first message (start-job). Whether the work is to be continued is decided by the user; context.md is edited after the user agrees.
 
 Work Branch
-- What: one piece of work opened and closed inside a work session. Several can be open at the same time; closing merges it into main.
-- When: open one when starting aligned work that is to be continued (start-job); work that ends quickly need not have one. If the loaded working context has a work branch to continue, pick it and continue.
+- What: one piece of work opened and closed inside a work session. Several can be open at the same time; closing merges it into the branch it was opened from (main if none) and returns this conversation there.
+- When: open one when starting aligned work that is to be continued (start-job): \`save\` with a new \`branch\` name; work that ends quickly need not have one. If the loaded working context has a work branch to continue, pick it and continue.
 
 Save
-- What: one record on a work branch, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
-- When: leave one when a result or decision arises. Write file paths anywhere in a record as full paths starting with \`~/\`. \`next\`, \`recap\`, \`files\` and the living outline follow the save tool.
-- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. Move work that has grown to work/<work name>/ and also fix the paths in the records that pointed to those files. The work/<work branch name>/ folder is where the plugin writes that work branch's record (history.md), so keep work files outside that folder and name the work differently from the work branch name. When delegating to a fork or agent, set the result file path by this rule.
+- What: one record on a work branch or main, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
+- When: leave one when a result or decision arises. Write file paths anywhere in a record as full paths starting with \`~/\`. Every save names its \`branch\` (null only for main) and \`files\` ([] only when none). \`next\`, \`recap\` and the living outline follow the save tool.
+- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. Move work that has grown to work/<work name>/ and also fix the paths in the records that pointed to those files. When delegating to a fork or agent, set the result file path by this rule.
 
 Read
 - When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`read(action: find)\` with one or two words from the question, then \`read(action: recent)\` if nothing matches. A living outline that the context links is read first (start-job).
@@ -60,7 +60,23 @@ const manifest = ['../.claude-plugin/plugin.json', '../.codex-plugin/plugin.json
 export const VERSION = JSON.parse(fs.readFileSync(manifest, 'utf8')).version;
 const string = { type: 'string' };
 // 필수 인자가 빠졌을 때 이유까지 알리는 문구. 없으면 일반 문구를 쓴다.
-const missing = { create: { context: CONTEXT_REQUIRED } };
+const missing = {
+  create: { context: CONTEXT_REQUIRED },
+  save: {
+    branch:
+      '필수 인자: branch. 기록할 작업 브랜치 이름을 주세요(없는 이름이면 새로 열립니다). 작업 브랜치 없이 메인에 남길 기록만 branch: null입니다. 기록하지 않았습니다.',
+    files:
+      '필수 인자: files. 이 기록이 참조하거나 고친 파일을 ~/ 전체 경로로 주세요. 없을 때만 []입니다. 기록하지 않았습니다.',
+  },
+};
+// Whether a value is of one JSON Schema type the tools use (arrays are lists of strings).
+const IS = {
+  string: (v) => typeof v === 'string',
+  boolean: (v) => typeof v === 'boolean',
+  null: (v) => v === null,
+  array: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  integer: (v) => Number.isInteger(v),
+};
 // Tools that change a record or a connection. A call made by a task running inside the
 // conversation that called it (the host fills agent_id) may read but not write.
 const WRITES = {
@@ -81,13 +97,13 @@ export const SUBAGENT_NOTICE =
 export const DEFINITIONS = [
   [
     'list',
-    'Reads the list of work sessions: name, the first sentence of context.md, the latest summary on main, and the number of open work branches, in order of most recent record. The record map is `read map`.',
+    'Reads the list of work sessions: name, the first sentence of context.md, the latest record summary of the work session, and the number of open work branches, in order of most recent record. The record map is `read map`.',
     {},
     [],
   ],
   [
     'load',
-    'Loads a work session, connects this conversation to it, and returns the working context: context.md, the work branch of this conversation (recent records and next), open work branches, todos, and the flow map (git-graph shape, newest on top). If `branch` is given, that work branch is continued (a closed one is reopened). `branch=main` works on main. If omitted, it is the work branch that was in use in this work session, or main the first time.',
+    'Loads a work session, connects this conversation to it, and returns the working context: context.md, the work branch of this conversation (recent records and next), open work branches, todos, the work branches this conversation went through, and the flow map (git-graph shape, newest on top). If `branch` is given, that work branch is continued (a closed one is reopened). `branch=main` works on main. If omitted, it is the work branch that was in use in this work session (the nearest open one above it when it was closed), or main the first time.',
     {
       name: string,
       branch: string,
@@ -110,10 +126,16 @@ export const DEFINITIONS = [
   ],
   [
     'save',
-    'Leaves one record on the work branch this conversation works on (main if none). The conversation that continues this work next reads this record. `summary` is a one-line summary, and only this line appears in the flow map. `history` is the body. Give `next` as one line only when there is work to continue. `files` is the list of files this record depends on, given as full paths starting with `~/`. The plugin writes them into the record as a referenced-files line (참조파일), rewriting absolute paths under home and paths relative to the work session folder as `~/` paths. A path that is not found is left as written and reported in the answer. When writing a file in the body too, write the full `~/` path as a link ([name](path)) or in backticks (`path`). `read` find and files follow the referenced files and the files written this way. When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save so long-running work keeps it in view, and note changed sections in `history`. The working context shows the 3 most recent records of the current work branch with their bodies, and older records only as one summary line each in the flow map. Saving on a work branch without `next` requires `recap` (an overall summary of what was done on that work branch), and that save closes the work branch and merges it into main. `next` and `recap` cannot be given together.',
+    'Leaves one record. The conversation that continues this work next reads it. `branch` says where, on every save: a work branch name, or null only when the record belongs to no work branch (main). This conversation moves there. A new name opens that work branch with this record, under the work branch this conversation is on (main if none); give its aim in one line as `goal`. An existing name continues that branch (a closed one is reopened, an abandoned one is refused). `summary` is a one-line summary, and only this line appears in the flow map. `history` is the body. Give `next` as one line only when there is work to continue. `files` is required: every file this record depends on or changed, as full paths starting with `~/`; [] only when there is none. The plugin writes them into the record as a referenced-files line (참조파일), rewriting absolute paths under home and paths relative to the work session folder as `~/` paths. A path that is not found is left as written and reported in the answer. When writing a file in the body too, write the full `~/` path as a link ([name](path)) or in backticks (`path`). `read` find and files follow the referenced files and the files written this way. When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save so long-running work keeps it in view, and note changed sections in `history`. The working context shows the 3 most recent records of the current work branch with their bodies, the other work branches this conversation went through as one line each, and older records only in the flow map. Saving on a work branch without `next` requires `recap` (an overall summary of what was done on that work branch); that save closes the branch, merges it into the branch it was opened from (the nearest open one above, or main), and returns this conversation there. `next` and `recap` cannot be given together.',
     {
       summary: string,
       history: string,
+      branch: {
+        type: ['string', 'null'],
+        description:
+          'Work branch name (a new name opens it). null only when the record belongs to no work branch (main).',
+      },
+      goal: { type: 'string', description: 'Only when `branch` is a new name: its aim in one line.' },
       next: string,
       recap: {
         type: 'string',
@@ -122,25 +144,27 @@ export const DEFINITIONS = [
       files: {
         type: 'array',
         items: string,
-        description: 'The files this record depends on. Full paths starting with `~/`. Omit if there are none.',
+        description:
+          'Every file this record depends on or changed. Full paths starting with `~/`. [] only when there is none.',
       },
     },
-    ['summary', 'history'],
+    ['summary', 'history', 'branch', 'files'],
   ],
   [
     'branch',
-    'Handles work branches. `create` opens a new work branch under the `branch` name (required; a short name that stands for the work) and places this conversation on it (omitting `parent` means the work branch of this conversation, or main if none). `attach` continues an existing work branch (another conversation may be on the same work branch). `abandon` stops, with `reason`, a work branch the user has given up. Moving to another work branch leaves the branch you left open.',
+    'Handles work branches without leaving a record; opening or switching with a record is `save` with `branch`. `create` opens a new work branch under the `branch` name (a short name that stands for the work; `goal` is its aim in one line) and places this conversation on it: use it when it must start under another `parent` (`main` for main) than the work branch of this conversation. `attach` continues an existing work branch (another conversation may be on the same one). `abandon` stops, with `reason`, a work branch the user has given up, and leaves that on the branch it was opened from. Moving to another work branch leaves the branch you left open.',
     {
       action: { type: 'string', enum: ['create', 'attach', 'abandon'] },
       branch: string,
       parent: string,
+      goal: { type: 'string', description: 'Only for create: the aim of the new work branch in one line.' },
       reason: string,
     },
     ['action'],
   ],
   [
     'read',
-    `Reads records without changing the connection: overview (a look around: the same working context as when loading — the full context.md, open work branches and their next, todos, the flow map, and the recent records of the whole work session — without connecting) / map (the flow map. Whatever \`limit\` is, only up to ${MAP_CHARS.toLocaleString('en-US')} characters are shown; beyond that the older side is cut and noted on the last line) / recent (recent bodies) / entry (the body of the record \`id\`. Give \`id\` as the short ID shown by find or the map, or as work-session/short-ID, as it is; a full ID, a time, and branch@time are also accepted. If only a time is given, it can be narrowed with \`branch\`) / find (\`file\` is the records that point to that file. \`query\` is the records whose body contains all of the words separated by spaces, case-insensitive. Without \`name\`, only the work session of this conversation is searched, and if nothing is there the number of hits in other work sessions is reported. Give the ID at the front of a result line as the \`id\` of entry; the indented lines below it are the matching passages) / files (the files pointed to by the record \`id\`, or by all the records of the work branch \`branch\`, and the files those files point to by link or backtick path, as a tree. \`depth\` 1–3, default 2, up to 50 files). \`name\` is another work session, \`branch\` is that work branch (including its parents). \`limit\` is the number of map lines or results (the default 30 is usually enough), 0 is all (for the map, up to the character limit).`,
+    `Reads records without changing the connection: overview (a look around: the same working context as when loading — the full context.md, open work branches and their next, todos, the flow map, and the recent records of the whole work session — without connecting) / map (the flow map. Whatever \`limit\` is, only up to ${MAP_CHARS.toLocaleString('en-US')} characters are shown; beyond that the older side is cut and noted on the last line) / recent (recent bodies) / entry (the body of the record \`id\`. Give \`id\` as the short ID shown by find or the map, or as work-session/short-ID, as it is; a full ID, a time, and branch@time are also accepted. If only a time is given, it can be narrowed with \`branch\`) / find (\`file\` is the records that point to that file. \`query\` is the records whose body contains all of the words separated by spaces, case-insensitive. Without \`name\`, only the work session of this conversation is searched, and if nothing is there the number of hits in other work sessions is reported. Give the ID at the front of a result line as the \`id\` of entry; the indented lines below it are the matching passages) / files (the files pointed to by the record \`id\`, or by all the records of the work branch \`branch\`, and the files those files point to by link or backtick path, as a tree. \`depth\` 1–3, default 2, up to 50 files). \`name\` is another work session; \`branch\` filters \`recent\` to that work branch (including its parents), \`files\` to that work branch's own records, and \`map\` to that work branch's lineage, descendants, and work branches this conversation went through. \`limit\` is the number of map lines or results (the default 30 is usually enough), 0 is all (for the map, up to the character limit).`,
     {
       action: { type: 'string', enum: ['overview', 'map', 'recent', 'entry', 'find', 'files'] },
       name: string,
@@ -232,13 +256,7 @@ export function callTool(store, name, args, conversation_id, project, readOnly =
     const schema = tool.inputSchema.properties[key];
     if (
       !schema ||
-      (schema.type === 'string'
-        ? typeof value !== 'string'
-        : schema.type === 'boolean'
-          ? typeof value !== 'boolean'
-          : schema.type === 'array'
-            ? !Array.isArray(value) || value.some((v) => typeof v !== 'string')
-            : !Number.isInteger(value)) ||
+      ![].concat(schema.type).some((type) => IS[type](value)) ||
       (schema.enum && !schema.enum.includes(value)) ||
       (schema.minimum !== undefined && value < schema.minimum)
     )

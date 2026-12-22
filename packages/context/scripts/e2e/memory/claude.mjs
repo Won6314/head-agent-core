@@ -101,7 +101,7 @@ const longContext = process.env.E2E_LONG_CONTEXT;
 const context = longContext && fs.existsSync(longContext) ? fs.readFileSync(longContext, 'utf8') : `# s1\n\n${'긴 맥락 줄입니다. '.repeat(400)}`;
 const s4 = await L.project(pkg, p4, { context, firstRun: true });
 s4.branch({ action: 'create', branch: 'long-work', conversation_id: 'e2e-seed' });
-s4.save({ summary: '긴 맥락 시험', history: '긴 맥락 시험 본문', next: '이어서', conversation_id: 'e2e-seed' });
+s4.save({ branch: 'long-work', files: [], summary: '긴 맥락 시험', history: '긴 맥락 시험 본문', next: '이어서', conversation_id: 'e2e-seed' });
 const old = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
 const fill = (n, total, per) => {
   const lines = [];

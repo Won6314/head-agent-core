@@ -128,7 +128,10 @@ const fixture = (host = 'claude') => {
   s.create({ name: 'demo', context: 'DIRECTION', conversation_id: 'A' });
   return { dir, s, main: path.join(locations(dir).topics, 'demo/history.md') };
 };
-const save = (s, id, summary, extra = {}) => s.save({ conversation_id: id, summary, history: '본문', ...extra });
+// A save where the conversation is now.
+const here = (s, id) => s.connection(id)?.branch ?? null;
+const save = (s, id, summary, extra = {}) =>
+  s.save({ conversation_id: id, branch: here(s, id), summary, history: '본문', files: [], ...extra });
 const tool = (id, summary, time, extra = {}) => ({
   type: 'assistant',
   sessionId: id,
@@ -182,9 +185,8 @@ for (const host of ['claude', 'codex', 'antigravity'])
     save(s, 'A', 'job', { next: 'continue' });
     save(s, 'A', 'closed', { recap: 'all work' });
     const rows = parseHistory(fs.readFileSync(main, 'utf8'));
-    assert.ok(rows.filter((r) => r.source || r.record).every((r) => !r.conversation));
-    const branch = path.join(locations(dir).topics, 'demo/work/job/history.md');
-    assert.ok(parseHistory(fs.readFileSync(branch, 'utf8')).every((r) => r.conversation === `${host}:A`));
+    assert.ok(rows.filter((r) => r.branch).every((r) => !r.conversation));
+    assert.ok(rows.filter((r) => r.stem === 'job').every((r) => r.conversation === `${host}:A`));
     s.branch({ action: 'create', branch: 'drop', conversation_id: 'A' });
     save(s, 'A', 'drop', { next: 'later' });
     s.branch({ action: 'abandon', reason: 'stop', conversation_id: 'A' });
@@ -380,13 +382,18 @@ test('map rendering: latest 15, summary/line caps, cross-session labels, closed 
   const text = claude(dir, 'A');
   const lines = mapLines(text);
   assert.equal(lines.length, 15);
-  assert.ok(text.endsWith('(그 앞 2개 — 흐름 지도에 있다)'));
+  // The records on the branches it went through are counted, not listed: those branches are one line each.
+  const folded = (n) => `(거쳐 온 다른 작업 브랜치의 기록 ${n}개는 뺐다 — 「이 대화가 거쳐 온 작업 브랜치」)`;
+  assert.ok(text.endsWith(folded(2)));
   assert.ok(lines[0].endsWith('😀'.repeat(120) + '…'));
-  assert.ok(lines.some((l) => l.includes('[demo] closed (끝남)')));
-  assert.ok(lines.some((l) => l.includes('[demo] dropped (중단)')));
+  const context = claude(dir, 'A', 'compact', { part: 'context' });
+  assert.match(context, /\n- \[demo\] closed · 끝남 · 결론: done\n- \[demo\] dropped · 중단 · 이유: stop\n/);
   withGraphRead(dir, (g) => {
     const records = conversationRecords(g, { host: 'claude', chain: [{ id: 'A' }], calls: [] });
     const loose = renderConversationMap(g, records, {});
+    assert.ok(loose.some((l) => l.includes('[demo] closed (끝남)')));
+    assert.ok(loose.some((l) => l.includes('[demo] dropped (중단)')));
+    assert.equal(loose.at(-1), '(그 앞 2개 — 흐름 지도에 있다)');
     assert.ok(loose.slice(2, -1).every((l) => /\[(demo|other)\]/.test(l)));
     const huge = { ...records[0], stem: 'x'.repeat(400) };
     assert.equal(Array.from(renderConversationMap(g, [huge], {})[2]).length, 301);
@@ -529,23 +536,23 @@ test('Antigravity clear: history predecessor joins place, map and previous excha
   assert.ok(!requested.some((p) => p.startsWith(clearTitle)));
 });
 
-test('old record matching never takes a merge or abandon entry: a retried save stays one line, another conversation’s abandon stays out', () => {
+test('old record matching never takes a merge or abandon entry: a retried save counts once, another conversation’s abandon stays out', () => {
   for (const scenario of ['retry-close', 'abandon-by-B']) {
     const { dir, s } = fixture();
     s.load({ name: 'demo', conversation_id: 'B' });
     s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
     const summary = scenario === 'retry-close' ? '마무리' : '중간';
     const file = jsonl(path.join(dir, `${scenario}.jsonl`), [tool('A', summary, at), tool('A', summary, at + 1)]);
-    if (scenario === 'retry-close') s.save({ conversation_id: 'A', summary, history: 'b', recap: '정리' });
+    if (scenario === 'retry-close') save(s, 'A', summary, { recap: '정리' });
     else {
-      s.save({ conversation_id: 'A', summary, history: 'b', next: '계속' });
+      save(s, 'A', summary, { next: '계속' });
       s.branch({ action: 'abandon', branch: 'job', reason: 'B가 멈춤', conversation_id: 'B' });
     }
-    const lines = mapLines(claude(dir, 'A', 'compact', { transcript_path: file }));
-    assert.deepEqual(
-      lines.map((l) => l.replace(/^- \S+ \S+ \S+ /, '')),
-      [`job (${scenario === 'retry-close' ? '끝남' : '중단'}) · ${summary}`],
-    );
+    // The branch is behind the conversation now: its one record is counted, the entry it left is not.
+    const text = claude(dir, 'A', 'compact', { transcript_path: file });
+    assert.deepEqual(mapLines(text), []);
+    assert.ok(text.includes('(거쳐 온 다른 작업 브랜치의 기록 1개는 뺐다'), text);
+    assert.ok(!text.includes('아직 없다'));
   }
 });
 

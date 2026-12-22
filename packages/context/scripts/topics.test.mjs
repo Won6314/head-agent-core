@@ -21,7 +21,14 @@ test('unconnected conversation gets one line; list gives name, first sentence, n
     context: '# login-fix\n\n로그인이 가끔 풀리는 문제를 고친다. 둘째 문장은 목록에 안 나간다.\n\n## 범위\n- 웹만',
     conversation_id: 'a',
   });
-  api.save({ summary: '세션 만료 시간을 찾음', history: '본문', next: '고칠 자리 찾기', conversation_id: 'a' });
+  api.save({
+    branch: null,
+    files: [],
+    summary: '세션 만료 시간을 찾음',
+    history: '본문',
+    next: '고칠 자리 찾기',
+    conversation_id: 'a',
+  });
   api.create({ name: 'docs', context: '# docs\n\n## 작업 주제\n\n사용자 문서를 정리한다.', conversation_id: 'b' });
   const out = api.list();
   assert.match(out, /- login-fix — 로그인이 가끔 풀리는 문제를 고친다\. \(최근: 세션 만료 시간을 찾음\)/);

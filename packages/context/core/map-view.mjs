@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { mapSummary } from './history.mjs';
 // The record map drawn the way `git log --graph --date-order` draws commits: one save per
@@ -6,7 +7,7 @@ import { mapSummary } from './history.mjs';
 // saves and the index are unchanged.
 const SHORT_LENGTH = 5;
 const ENDED = ['끝남', '멈춤', '중단'];
-const hex = (id) => createHash('sha1').update(id).digest('hex');
+export const hex = (id) => createHash('sha1').update(id).digest('hex');
 // Short ID: the first five hex digits of the full checkpoint ID's hash. Where two of a
 // session's checkpoints share a prefix, only those grow one digit at a time.
 export function shortIds(ids) {
@@ -28,10 +29,16 @@ export function shortIds(ids) {
 }
 // The checkpoints of one session a short ID (or any longer prefix of the hash) points at.
 export const matchShort = (ids, value) => ids.filter((id) => hex(id).startsWith(value.toLowerCase()));
-// A branch save also leaves one index line on main, naming the branch's own history file;
-// the branch's record stands for it. The IDs of those lines among `rows` of one session.
+// Versions before the single history.md left one index line on main for each branch save, naming
+// the branch's own history file; the branch's record stands for it. The IDs of those lines
+// among `rows` of one session: only for branches still in their own files.
 export function branchIndexLines(g, session, rows, detail = (row) => g.detail(row)) {
-  const names = new Set(g.branches(session).map((b) => b.name));
+  const names = new Set(
+    g
+      .branches(session)
+      .filter((b) => b.file === path.join(g.topics, session, 'work', b.name, 'history.md'))
+      .map((b) => b.name),
+  );
   if (!names.size) return new Set();
   return new Set(
     rows
@@ -94,10 +101,11 @@ export function clock(timeZone) {
     return `${p.month}-${p.day} ${p.hour}:${p.minute}`;
   };
 }
-// One session's map. `stem` keeps main and that branch's own ancestry; `current` marks
-// the place the reader sits on. Returns the drawn lines and how many saves are older
+// One session's map. `stem` keeps main, the whole line of that branch (from its topmost
+// ancestor down to every descendant) and the branches of `also` with their descendants;
+// `current` marks the place the reader sits on. Returns the drawn lines and how many saves are older
 // than the window.
-export function renderMap(g, session, { stem, limit = 30, current } = {}) {
+export function renderMap(g, session, { stem, limit = 30, current, also = [] } = {}) {
   if (!Number.isInteger(limit) || limit < 0) throw new Error('limit는 0 이상의 정수입니다.');
   const branches = g.branches(session),
     byName = new Map(branches.map((b) => [b.name, b]));
@@ -115,10 +123,13 @@ export function renderMap(g, session, { stem, limit = 30, current } = {}) {
   let allowed = null;
   if (stem && stem !== 'main') {
     if (!byName.has(stem)) throw new Error(`브랜치가 없습니다: ${stem}`);
-    allowed = new Set(['main']);
-    for (let s = stem, n = 0; s && s !== 'main' && n < 64; n++) {
-      allowed.add(s);
-      s = byName.get(s)?.parent;
+    let top = stem;
+    for (const seen = new Set([stem]); byName.has(byName.get(top).parent) && !seen.has(byName.get(top).parent);)
+      seen.add((top = byName.get(top).parent));
+    allowed = new Set(['main', top, ...also.filter((s) => byName.has(s))]);
+    for (let size = 0; size !== allowed.size;) {
+      size = allowed.size;
+      for (const b of branches) if (b.parent !== 'main' && allowed.has(b.parent)) allowed.add(b.name);
     }
   }
   const visible = rows.filter((r) => !hidden.has(r.id) && (!allowed || allowed.has(r.stem)));
@@ -129,10 +140,9 @@ export function renderMap(g, session, { stem, limit = 30, current } = {}) {
   const idx = (id) => (at.has(id) ? at.get(id) : Infinity); // not shown = older than the window
   const own = new Map();
   for (const r of rows) if (r.stem !== 'main') own.set(r.stem, [...(own.get(r.stem) || []), r]);
-  // Merge lines: the main entry a closing branch left, and the branch save it closes over.
+  // Merge lines: the entry a closing branch left on the branch above it, and the branch save it closes over.
   const merges = new Map();
   for (const r of order) {
-    if (r.stem !== 'main') continue;
     const src = g.db.prepare("SELECT src FROM edges WHERE dst=? AND kind='merge'").get(r.id)?.src;
     if (!src) continue;
     const b = decodeURIComponent(src.split('/').at(-1)),

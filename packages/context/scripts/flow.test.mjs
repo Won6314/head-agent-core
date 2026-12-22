@@ -14,7 +14,14 @@ const fixture = () => {
   const dir = fs.mkdtempSync(path.join(root, 'flow-')),
     s = sessions(dir);
   s.create({ name: 'demo', context: 'FLOW DIRECTION', conversation_id: 'seed' });
-  s.save({ summary: 'MAIN SUMMARY', history: 'MAIN FULL BODY', next: 'main cursor', conversation_id: 'seed' });
+  s.save({
+    branch: null,
+    files: [],
+    summary: 'MAIN SUMMARY',
+    history: 'MAIN FULL BODY',
+    next: 'main cursor',
+    conversation_id: 'seed',
+  });
   return { dir, s };
 };
 
@@ -46,7 +53,14 @@ test("work context: data only — the work session part, then open branches, to-
   const { dir, s } = fixture();
   s.branch({ action: 'create', branch: 'job', conversation_id: 'seed' });
   for (let i = 0; i < 6; i++)
-    s.save({ summary: 'SUM-' + i, history: 'BODY-' + i, next: 'NEXT-' + i, conversation_id: 'seed' });
+    s.save({
+      branch: 'job',
+      files: [],
+      summary: 'SUM-' + i,
+      history: 'BODY-' + i,
+      next: 'NEXT-' + i,
+      conversation_id: 'seed',
+    });
   s.todo({ action: 'add', text: '할 일 하나', conversation_id: 'seed' });
   const text = s.load({ conversation_id: 'seed' });
   assert.ok(
@@ -82,7 +96,14 @@ test('Claude start hook: each part is its own output; the work context over the 
   assert.equal(start('small', 'resume').text, '');
   s.branch({ action: 'create', branch: 'big', conversation_id: 'seed' });
   for (let i = 0; i < 5; i++)
-    s.save({ summary: 'BIG-' + i, history: '긴 본문 '.repeat(800), next: '더', conversation_id: 'seed' });
+    s.save({
+      branch: 'big',
+      files: [],
+      summary: 'BIG-' + i,
+      history: '긴 본문 '.repeat(800),
+      next: '더',
+      conversation_id: 'seed',
+    });
   const big = start('seed', 'compact').parts;
   assert.match(
     big.session,
@@ -110,6 +131,8 @@ test('the work context is cut down in order: fewer saves, then bodies to their f
   s.todo({ action: 'add', text: 'TODO-STAYS', conversation_id: 'seed' });
   for (let i = 0; i < 3; i++)
     s.save({
+      branch: 'job',
+      files: [],
       summary: 'HUGE-' + i,
       history: 'HEAD-OF-BODY ' + '몸 '.repeat(5000),
       next: 'NEXT-' + i,
@@ -140,7 +163,14 @@ test('the work context is cut down in order: fewer saves, then bodies to their f
   assert.match(one, /TODO-STAYS/);
   // A long map goes to 15 lines once the bodies are short.
   for (let i = 0; i < 40; i++)
-    s.save({ summary: `LONG-${i} ` + '요약 '.repeat(120), history: 'b', next: 'NEXT-LAST', conversation_id: 'seed' });
+    s.save({
+      branch: 'job',
+      files: [],
+      summary: `LONG-${i} ` + '요약 '.repeat(120),
+      history: 'b',
+      next: 'NEXT-LAST',
+      conversation_id: 'seed',
+    });
   const two = fit(9000);
   assert.ok(two.length <= 9000);
   assert.equal(/## 흐름 \(최신이 위\)\n([\s\S]*?)\n그 앞 \d+개 — read map/.exec(two)[1].split('\n').length, 15);
@@ -152,8 +182,22 @@ test('the work context is cut down in order: fewer saves, then bodies to their f
 test('overview: a work session read without connecting — context.md whole, open branches, to-dos, the map, the newest saves of the whole session', () => {
   const { dir, s } = fixture();
   s.branch({ action: 'create', branch: 'job', conversation_id: 'seed' });
-  s.save({ summary: 'JOB-1', history: 'JOB-BODY-1', next: 'JOB-NEXT', conversation_id: 'seed' });
-  s.save({ summary: 'JOB-2', history: 'JOB-BODY-2', next: 'JOB-NEXT-2', conversation_id: 'seed' });
+  s.save({
+    branch: 'job',
+    files: [],
+    summary: 'JOB-1',
+    history: 'JOB-BODY-1',
+    next: 'JOB-NEXT',
+    conversation_id: 'seed',
+  });
+  s.save({
+    branch: 'job',
+    files: [],
+    summary: 'JOB-2',
+    history: 'JOB-BODY-2',
+    next: 'JOB-NEXT-2',
+    conversation_id: 'seed',
+  });
   s.todo({ action: 'add', text: 'TODO-X', conversation_id: 'seed' });
   const out = s.inspect({ action: 'overview', name: 'demo', conversation_id: 'stranger' });
   assert.equal(s.connection('stranger'), null);

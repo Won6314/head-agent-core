@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { sessions } from '../core/sessions.mjs';
 import { withGraph } from '../core/graph.mjs';
-import { parseHistory } from '../core/history.mjs';
+import { parseHistory, branchBlocks } from '../core/history.mjs';
 import { branchHeader } from '../core/branch-format.mjs';
 import { callTool, DEFINITIONS, INSTRUCTIONS, FORK_WRITE_REFUSED } from '../core/mcp.mjs';
 const root = process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir();
@@ -19,21 +19,21 @@ const setup = () => {
   s.create({ name: 'demo', context: '# demo\n\n방향', conversation_id: 'a' });
   return { dir, s };
 };
-const header = (dir, name) => branchHeader(read(dir, 'demo', 'work', name, 'history.md'));
+const header = (dir, name) => branchHeader(branchBlocks(read(dir, 'demo', 'history.md')).find((b) => b.name === name).body);
 
 test('a conversation starts on main: no branch is opened on its own, and main takes saves without a recap', () => {
   const { dir, s } = setup();
   assert.equal(s.connection('a').branch, null);
   assert.equal(fs.existsSync(file(dir, 'demo', 'work')), false);
-  assert.match(s.save({ summary: '메인 기록', history: '본문', conversation_id: 'a' }), /메인에 기록했습니다/);
-  assert.match(s.save({ summary: '메인 둘', history: '본문', next: '이어서', conversation_id: 'a' }), /다음: 이어서/);
+  assert.match(s.save({ branch: null, files: [], summary: '메인 기록', history: '본문', conversation_id: 'a' }), /메인에 기록했습니다/);
+  assert.match(s.save({ branch: null, files: [], summary: '메인 둘', history: '본문', next: '이어서', conversation_id: 'a' }), /다음: 이어서/);
   assert.throws(
-    () => s.save({ summary: 'x', history: 'y', recap: '정리', conversation_id: 'a' }),
+    () => s.save({ branch: null, files: [], summary: 'x', history: 'y', recap: '정리', conversation_id: 'a' }),
     /메인 기록에는 recap/,
   );
   assert.equal(parseHistory(read(dir, 'demo', 'history.md')).length, 2);
 });
-test('a work branch is opened by name only; a save writes the body there and one index line on main', () => {
+test('a work branch is opened by name only; a save writes the body once, under the branch, and no folder', () => {
   const { dir, s } = setup();
   assert.throws(() => s.branch({ action: 'create', conversation_id: 'a' }), /이름\(branch\)이 필요합니다/);
   assert.throws(() => s.branch({ action: 'create', branch: 'main', conversation_id: 'a' }), /예약 이름/);
@@ -48,24 +48,27 @@ test('a work branch is opened by name only; a save writes the body there and one
   );
   s.load({ name: 'demo', conversation_id: 'b' });
   assert.throws(() => s.branch({ action: 'create', branch: 'login-fix', conversation_id: 'b' }), /이미 있습니다/);
-  s.save({ summary: '원인 찾음', history: 'BODY-1', next: '고치기', conversation_id: 'a' });
-  assert.match(read(dir, 'demo', 'work', 'login-fix', 'history.md'), /BODY-1/);
-  const main = read(dir, 'demo', 'history.md');
-  assert.doesNotMatch(main, /BODY-1/);
-  assert.match(main, /이름표: login-fix · 본문: work\/login-fix\/history.md/);
+  s.save({ branch: 'login-fix', files: [], summary: '원인 찾음', history: 'BODY-1', next: '고치기', conversation_id: 'a' });
+  const entries = parseHistory(read(dir, 'demo', 'history.md'));
+  assert.deepEqual(
+    entries.map((e) => [e.stem, e.summary]),
+    [['login-fix', '원인 찾음']],
+  );
+  assert.match(entries[0].body, /BODY-1/);
+  assert.equal(fs.existsSync(file(dir, 'demo', 'work')), false);
   assert.equal(header(dir, 'login-fix').label, 'login-fix');
 });
 test('only a next-less save closes a branch: it needs the recap, merges once into main and puts the conversation on main', () => {
   const { dir, s } = setup();
   s.branch({ action: 'create', branch: 'job', conversation_id: 'a' });
-  assert.throws(() => s.save({ summary: 'x', history: 'y', conversation_id: 'a' }), /recap/);
+  assert.throws(() => s.save({ branch: 'job', files: [], summary: 'x', history: 'y', conversation_id: 'a' }), /recap/);
   assert.throws(
-    () => s.save({ summary: 'x', history: 'y', next: 'n', recap: 'r', conversation_id: 'a' }),
+    () => s.save({ branch: 'job', files: [], summary: 'x', history: 'y', next: 'n', recap: 'r', conversation_id: 'a' }),
     /recap을 받지 않습니다/,
   );
-  s.save({ summary: '중간', history: 'MID', next: '더', conversation_id: 'a' });
+  s.save({ branch: 'job', files: [], summary: '중간', history: 'MID', next: '더', conversation_id: 'a' });
   assert.equal(header(dir, 'job').status, '열림');
-  const out = s.save({ summary: '끝냄', history: 'END', recap: 'RECAP-ALL', conversation_id: 'a' });
+  const out = s.save({ branch: 'job', files: [], summary: '끝냄', history: 'END', recap: 'RECAP-ALL', conversation_id: 'a' });
   assert.match(out, /작업 브랜치를 닫아 메인에 합쳤습니다/);
   assert.equal(header(dir, 'job').status, '끝남');
   assert.equal(header(dir, 'job').recap, 'RECAP-ALL');
@@ -75,7 +78,7 @@ test('only a next-less save closes a branch: it needs the recap, merges once int
   assert.equal(merges[0].summary, '끝냄');
   assert.match(merges[0].body, /RECAP-ALL/);
   assert.equal(s.connection('a').branch, null);
-  assert.match(s.save({ summary: '다음 일', history: 'x', conversation_id: 'a' }), /메인에 기록했습니다/);
+  assert.match(s.save({ branch: null, files: [], summary: '다음 일', history: 'x', conversation_id: 'a' }), /메인에 기록했습니다/);
   assert.match(
     s.inspect({ action: 'map', conversation_id: 'a' }),
     / Merge branch 'job' \(HEAD -> main\)|Merge branch 'job'/,
@@ -84,15 +87,15 @@ test('only a next-less save closes a branch: it needs the recap, merges once int
 test('leaving a branch, ending a conversation or many conversations on one branch close nothing', () => {
   const { dir, s } = setup();
   s.branch({ action: 'create', branch: 'one', conversation_id: 'a' });
-  s.save({ summary: 'one 1', history: 'x', next: 'n1', conversation_id: 'a' });
+  s.save({ branch: 'one', files: [], summary: 'one 1', history: 'x', next: 'n1', conversation_id: 'a' });
   s.branch({ action: 'create', branch: 'two', parent: 'main', conversation_id: 'a' });
   assert.equal(header(dir, 'one').status, '열림');
   assert.equal(s.connection('a').branch, 'two');
   // Another conversation may take up the same branch while the first one is still on it.
   s.load({ name: 'demo', conversation_id: 'b' });
   s.branch({ action: 'attach', branch: 'two', conversation_id: 'b' });
-  s.save({ summary: 'two by b', history: 'x', next: 'n', conversation_id: 'b' });
-  s.save({ summary: 'two by a', history: 'y', next: 'n', conversation_id: 'a' });
+  s.save({ branch: 'two', files: [], summary: 'two by b', history: 'x', next: 'n', conversation_id: 'b' });
+  s.save({ branch: 'two', files: [], summary: 'two by a', history: 'y', next: 'n', conversation_id: 'a' });
   assert.deepEqual(
     withGraph(dir, (g) => g.own('demo', 'two').map((r) => g.detail(r).summary)),
     ['two by b', 'two by a'],
@@ -103,29 +106,29 @@ test('leaving a branch, ending a conversation or many conversations on one branc
   assert.doesNotMatch(loaded, /이 작업 브랜치의 최근 기록/);
   assert.equal(parseHistory(read(dir, 'demo', 'history.md')).filter((e) => e.status !== '열림').length, 0);
 });
-test('a closed branch sends its other conversations to main; attaching to it opens it again; abandon keeps the reason', () => {
+test('a closed branch sends its other conversations to the open branch above it, here main; attaching to it opens it again; abandon keeps the reason', () => {
   const { dir, s } = setup();
   s.branch({ action: 'create', branch: 'job', conversation_id: 'a' });
   s.load({ name: 'demo', conversation_id: 'b' });
   s.branch({ action: 'attach', branch: 'job', conversation_id: 'b' });
-  s.save({ summary: 'done', history: 'x', recap: 'all', conversation_id: 'a' });
-  assert.match(s.save({ summary: 'after', history: 'z', conversation_id: 'b' }), /메인에 기록했습니다/);
+  s.save({ branch: 'job', files: [], summary: 'done', history: 'x', recap: 'all', conversation_id: 'a' });
+  assert.match(s.save({ branch: null, files: [], summary: 'after', history: 'z', conversation_id: 'b' }), /메인에 기록했습니다/);
   assert.match(
     s.branch({ action: 'attach', branch: 'job', conversation_id: 'b' }),
     /\n이 대화의 작업 브랜치: job\n[\s\S]*## 이 작업 브랜치의 최근 기록: job\n정리:\nall/,
   );
   assert.equal(header(dir, 'job').status, '열림');
-  s.save({ summary: 'again', history: 'w', recap: 'all again', conversation_id: 'b' });
+  s.save({ branch: 'job', files: [], summary: 'again', history: 'w', recap: 'all again', conversation_id: 'b' });
   assert.equal(parseHistory(read(dir, 'demo', 'history.md')).filter((e) => e.branch === 'job').length, 2);
   s.branch({ action: 'create', branch: 'drop', conversation_id: 'a' });
-  s.save({ summary: 'try', history: 'x', next: 'n', conversation_id: 'a' });
+  s.save({ branch: 'drop', files: [], summary: 'try', history: 'x', next: 'n', conversation_id: 'a' });
   assert.throws(() => s.branch({ action: 'abandon', conversation_id: 'a' }), /reason/);
-  assert.match(s.branch({ action: 'abandon', reason: '사용자가 그만둠', conversation_id: 'a' }), /중단했습니다/);
+  assert.match(s.branch({ action: 'abandon', reason: '사용자가 그만둠', conversation_id: 'a' }), /중단하고 메인에 중단 기록을/);
   assert.equal(header(dir, 'drop').status, '중단');
   assert.equal(s.connection('a').branch, null);
   assert.match(
     read(dir, 'demo', 'history.md'),
-    /상태: 중단\n브랜치: drop\n기록: work\/drop\/history.md\n이유: 사용자가 그만둠/,
+    /상태: 중단\n브랜치: drop\n이유: 사용자가 그만둠/,
   );
   assert.throws(() => s.branch({ action: 'attach', branch: 'drop', conversation_id: 'a' }), /중단한 작업 브랜치/);
   assert.throws(
@@ -148,11 +151,14 @@ test('0.6 records still read: an automatic branch keeps its label in the list, �
   const loaded = s.load({ name: 'demo', conversation_id: 'x' });
   assert.match(loaded, /## 열린 작업 브랜치 \(1\)\n- 7eea 옛 이름표 · 마지막 [^\n]+ · 다음: 옛 다음/);
   assert.match(loaded, / Merge branch '7eea'/);
+  // Its own file is read, not written: attaching with load continues it, attach asks for the conversion.
+  const own = read(dir, 'demo', 'work', stem, 'history.md');
   assert.match(
-    s.branch({ action: 'attach', branch: stem, conversation_id: 'x' }),
+    s.load({ branch: stem, conversation_id: 'x' }),
     /\n이 대화의 작업 브랜치: 7eea 옛 이름표\n[\s\S]*## 이 작업 브랜치의 최근 기록: 7eea 옛 이름표\n[\s\S]*옛 본문\n\n다음: 옛 다음$/,
   );
-  assert.equal(header(dir, stem).status, '열림');
+  assert.throws(() => s.branch({ action: 'attach', branch: stem, conversation_id: 'x' }), /옛 기록 형식입니다/);
+  assert.equal(read(dir, 'demo', 'work', stem, 'history.md'), own);
 });
 test('to-dos belong to the work session: add, list, done, and the open ones ride with the work context', () => {
   const { dir, s } = setup();
@@ -169,7 +175,7 @@ test('to-dos belong to the work session: add, list, done, and the open ones ride
   s.todo({ action: 'add', text: '넷째', conversation_id: 'a' });
   assert.throws(() => s.todo({ action: 'add', text: 'x', due: '다음주', conversation_id: 'a' }), /YYYY-MM-DD/);
   assert.match(read(dir, 'demo', 'todo.md'), /둘째/);
-  s.save({ summary: '닫음', history: 'x', recap: 'r', conversation_id: 'a' });
+  s.save({ branch: 'job', files: [], summary: '닫음', history: 'x', recap: 'r', conversation_id: 'a' });
   const loaded = s.load({ name: 'demo', conversation_id: 'b' });
   assert.match(
     loaded,
@@ -185,9 +191,9 @@ test('to-dos belong to the work session: add, list, done, and the open ones ride
 });
 test('a fork or subagent (agent_id) may read but not write; the tool surface carries the rules', () => {
   const { s } = setup();
-  s.save({ summary: '메인', history: '본문', conversation_id: 'a' });
+  s.save({ branch: null, files: [], summary: '메인', history: '본문', conversation_id: 'a' });
   for (const [name, args] of [
-    ['save', { summary: 'x', history: 'y' }],
+    ['save', { branch: null, summary: 'x', history: 'y', files: [] }],
     ['branch', { action: 'create', branch: 'f' }],
     ['load', { name: 'demo' }],
     ['create', { name: 'other', context: 'c' }],
@@ -241,9 +247,12 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.doesNotMatch(skill, /apart from the single run below|A single change whose exact content/);
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
   assert.match(skill, /Reading the facts a judgment will use follows the `research` skill\./);
-  assert.match(INSTRUCTIONS, /- When: open one when starting aligned work that is to be continued \(start-job\); work that ends quickly need not have one\./);
+  assert.match(INSTRUCTIONS, /- When: open one when starting aligned work that is to be continued \(start-job\): `save` with a new `branch` name; work that ends quickly need not have one\./);
   // 0.10.12: the living outline rule is the save tool's; the shared text points there.
-  assert.match(INSTRUCTIONS, /`next`, `recap`, `files` and the living outline follow the save tool\./);
+  assert.match(
+    INSTRUCTIONS,
+    /Every save names its `branch` \(null only for main\) and `files` \(\[\] only when none\)\. `next`, `recap` and the living outline follow the save tool\./,
+  );
   // Past or current work checks any linked living outline first, then looks up records.
   assert.match(
     INSTRUCTIONS,
@@ -289,16 +298,16 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
     /- Work files: when leaving work content as a file, put it at work\/YYYY-MM\/YYYY-MM-DD-<name>\.md in the work session folder \([^\n]+\)[^\n]+work\/<work name>\/[^\n]+set the result file path by this rule\./,
   );
   // 0.9.7: what a record is for and its fields; what to keep is the saver's judgment.
-  assert.match(INSTRUCTIONS, /- What: one record on a work branch, read by the conversation that continues this work next\./);
+  assert.match(INSTRUCTIONS, /- What: one record on a work branch or main, read by the conversation that continues this work next\./);
   assert.match(INSTRUCTIONS, /Write file paths anywhere in a record as full paths starting with `~\/`\./);
   // 0.10.12: next/recap/files and the living outline are told by the save tool alone.
   for (const rule of [
-    'The conversation that continues this work next reads this record',
-    '`files` is the list of files this record depends on',
+    'The conversation that continues this work next reads it.',
+    '`files` is required: every file this record depends on or changed',
     'full paths starting with `~/`',
     'Give `next` as one line only when there is work to continue.',
     'Saving on a work branch without `next` requires `recap`',
-    'that save closes the work branch and merges it into main',
+    'that save closes the branch, merges it into the branch it was opened from (the nearest open one above, or main), and returns this conversation there.',
     'When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save',
   ])
     assert.ok(save.includes(rule), rule);
@@ -316,4 +325,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
       assert.doesNotMatch(text, gone);
   const files = DEFINITIONS.find((t) => t.name === 'save').inputSchema.properties.files;
   assert.deepEqual([files.type, files.items.type], ['array', 'string']);
+  const { required, properties } = DEFINITIONS.find((t) => t.name === 'save').inputSchema;
+  assert.deepEqual(required, ['summary', 'history', 'branch', 'files']);
+  assert.deepEqual(properties.branch.type, ['string', 'null']);
 });

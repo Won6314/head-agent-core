@@ -17,14 +17,11 @@ test('exact anchor survives a later duplicate legacy timestamp and index rebuild
     entry = (name) => `## ${stamp} work:old\n\n요약: ${name}\n\n${name}\n\n다음: next\n\n`;
   fs.writeFileSync(file, entry('first') + entry('second'));
   s.branch({ action: 'create', branch: 'frozen', parent: '메인', conversation_id: 'c' });
-  assert.match(
-    fs.readFileSync(path.join(base, 'work/frozen/history.md'), 'utf8'),
-    /갈래-ID: demo\/main@2026-10-13T00:00:00.000Z#2/,
-  );
+  assert.match(fs.readFileSync(file, 'utf8'), /갈래-ID: demo\/main@2026-10-13T00:00:00.000Z#2/);
   fs.appendFileSync(file, entry('late duplicate'));
   const inherited = () => withGraph(dir, (g) => g.recent('demo', 'frozen', 0).map((e) => e.summary));
   assert.deepEqual(inherited(), ['first', 'second']);
-  fs.unlinkSync(path.join(dir, '.head/index-v5.sqlite'));
+  fs.unlinkSync(path.join(dir, '.head/index-v6.sqlite'));
   assert.deepEqual(inherited(), ['first', 'second']);
 });
 test('broken session is reported while valid sources continue; archive/work artifacts are not branches', () => {

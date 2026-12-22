@@ -170,8 +170,9 @@ export async function runHook() {
             console.error(`head-context: ${error.message}`);
             memory = `head-context: 기억을 넣지 못했습니다: ${error.message}`;
           }
+          const starts = [{ id, transcript }, ...(cleared ? [{ id: cleared }] : [])];
           if (place) {
-            const content = store.parts(place, { budget: HOOK_BUDGET });
+            const content = store.parts(place, { budget: HOOK_BUDGET, starts });
             parts.push(content.head, memory, content.context);
           } else parts.push(UNCONNECTED, memory);
           const defaultTranscript = (cid) =>
@@ -180,13 +181,7 @@ export async function runHook() {
           // The recovery block and map fail on their own: the rest of this output still goes in.
           try {
             if (restore) recovery = store.recovery({ place, source: 'compact', starts: [{ id, transcript }], read });
-            else if (cleared && place)
-              recovery = store.recovery({
-                place,
-                source: 'clear',
-                starts: [{ id, transcript }, { id: cleared }],
-                read,
-              });
+            else if (cleared && place) recovery = store.recovery({ place, source: 'clear', starts, read });
             if (cleared && place) {
               const prevFile = store.connection(cleared)?.transcript_path || defaultTranscript(cleared);
               clearedRecent = recentPart(steps(prevFile), prevFile, { timeZone: locations(project).timezone });

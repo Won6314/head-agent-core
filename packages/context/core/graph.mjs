@@ -4,14 +4,15 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { locations, validName, noSymlink, readError } from './storage.mjs';
 import { locked } from './lock.mjs';
-import { parseHistory } from './history.mjs';
+import { parseHistory, branchBlocks } from './history.mjs';
 import { branchHeader } from './branch-format.mjs';
+import { isMerge } from './lifecycle.mjs';
 import { renderMap, shortIds, matchShort, branchIndexLines } from './map-view.mjs';
 import { sqlite } from './platform.mjs';
 
 // node:sqlite is loaded on first use (platform.mjs): an older Node gets the reason, not a crash at import.
 const database = (file) => new (sqlite().DatabaseSync)(file, { timeout: 5000 });
-const VERSION = 5; // Separate cache: older conversations retain their own indexes.
+const VERSION = 6; // Separate cache: older conversations retain their own indexes.
 const NODE_FIELDS = 'id,kind,session,stem,stamp,file,hash,seq,branch,record,status';
 const JOIN_NODE_FIELDS = NODE_FIELDS.split(',')
   .map((field) => 'n.' + field)
@@ -40,6 +41,29 @@ const decoded = (part) => {
     return part;
   }
 };
+// The work branches declared in one history.md, read again only when its time or size changed.
+let lastDeclared = { key: '', names: new Set() };
+function declaredIn(file) {
+  const { mtimeMs, size } = fs.statSync(file),
+    key = `${file}\0${mtimeMs}\0${size}`;
+  if (lastDeclared.key !== key)
+    lastDeclared = { key, names: new Set(branchBlocks(fs.readFileSync(file, 'utf8')).map((b) => b.name)) };
+  return lastDeclared.names;
+}
+// Where the record of a work branch that had its own file (work/<name>/history.md) is now: the
+// session's history.md, when that file declares the branch. A name never declared is no file.
+function movedBranch(file) {
+  const work = path.dirname(path.dirname(file)),
+    dir = path.dirname(work);
+  if (path.basename(file) !== 'history.md' || path.basename(work) !== 'work') return null;
+  const history = path.join(dir, 'history.md');
+  try {
+    if (!fs.statSync(path.join(dir, 'context.md')).isFile() || !fs.statSync(history).isFile()) return null;
+    return declaredIn(history).has(path.basename(path.dirname(file))) ? history : null;
+  } catch {
+    return null; // no such session folder
+  }
+}
 // One path as written in a record or a file, to an existing file: a link target or a
 // backtick path, without its title, anchor or trailing punctuation; URLs are not files;
 // `~/` is the home folder; a relative path is tried against each folder in turn.
@@ -64,6 +88,10 @@ export function resolveRef(value, dirs) {
       /* not there: the next folder */
     }
   }
+  for (const dir of dirs) {
+    const moved = movedBranch(path.resolve(dir, value));
+    if (moved) return moved;
+  }
   return null;
 }
 const linked = (body) => [
@@ -72,13 +100,14 @@ const linked = (body) => [
 ];
 // What a record points at (the points edges): links and backtick paths only, resolved
 // against the session folder. A file name merely mentioned in the text is not a pointer.
-// A save's links: from the file it is in (a branch file's links climb back up), then
-// from the work session folder (how saves were written before 0.7.1, and how main's are).
-function references(body, dirs) {
+// The folders they are tried against are given by points().
+// inside: a folder tried last, only for what lies in it — a path that climbs out (`../…`) is not.
+const CLIMBS = /^<?(?:\.\/)*\.\.\//;
+function references(body, dirs, inside = null) {
   return [
     ...new Set(
       linked(body)
-        .map((value) => resolveRef(value, dirs))
+        .map((value) => resolveRef(value, inside && !CLIMBS.test(value) ? [...dirs, inside] : dirs))
         .filter(Boolean),
     ),
   ];
@@ -112,7 +141,7 @@ function schema(db) {
 export function withGraph(project, fn, changedFiles = []) {
   const { root, topics, timezone } = locations(project);
   fs.mkdirSync(root, { recursive: true });
-  const file = noSymlink(path.join(root, 'index-v5.sqlite'));
+  const file = noSymlink(path.join(root, 'index-v6.sqlite'));
   const forced = new Set([...changedFiles].map((f) => noSymlink(f)));
   // Gate schema rebuild and corrupted-file replacement as well as normal operations.
   // History locks are never held by a graph read; writers release them before indexing.
@@ -180,6 +209,26 @@ export function withGraph(project, fn, changedFiles = []) {
 // Keep the call boundary explicit without introducing WAL or unlocked connections.
 export function withGraphRead(project, fn) {
   return withGraph(project, fn);
+}
+// The same graph in memory, from texts instead of the files on disk
+// ([{file, session, stem, kind, dir, text}], the sources sync finds): for checking a conversion.
+// Close it with g.db.close().
+export function memoryGraph(topics, sources) {
+  const g = new Graph(database(':memory:'), topics);
+  try {
+    schema(g.db);
+    g.db.exec('BEGIN');
+    const diffs = sources.flatMap(({ text, ...source }) =>
+      g.parts(source, text).map(([part, candidates]) => g.applyFileDiff(part, candidates)),
+    );
+    g.forks(diffs);
+    g.merges(diffs);
+    g.db.exec('COMMIT');
+    return g;
+  } catch (e) {
+    g.db.close();
+    throw e;
+  }
 }
 class Graph {
   constructor(db, topics, timezone) {
@@ -264,7 +313,7 @@ class Graph {
     return this.db
       .prepare(`SELECT ${NODE_FIELDS} FROM nodes WHERE kind='branch' AND session=? ORDER BY stem`)
       .all(session)
-      .map((row) => ({ name: row.stem, ...this.header(session, row.stem) }));
+      .map((row) => ({ name: row.stem, file: row.file, ...this.header(session, row.stem) }));
   }
   own(session, stem, candidates) {
     const key = `${session}/${stem}`;
@@ -373,10 +422,11 @@ class Graph {
   }
   // The read map, at most MAP_CHARS characters whatever the limit: a longer map is drawn again
   // with fewer saves, and its last line says where it was cut and how to read older records.
-  map(session, stem, limit = 30) {
+  // also: work branches kept beside the lineage of `stem` (those a conversation went through).
+  map(session, stem, limit = 30, also = []) {
     this.session(session);
     const draw = (count) => {
-      const view = renderMap(this, session, { stem, limit: count });
+      const view = renderMap(this, session, { stem, limit: count, also });
       view.title = `# 지도: ${session}${stem && stem !== 'main' ? ' / ' + view.name(stem) : ''}`;
       return view;
     };
@@ -580,13 +630,21 @@ class Graph {
       if (!paths.has(old.path)) {
         this.db.exec('SAVEPOINT file_sync');
         try {
-          const row = this.db
-            .prepare("SELECT session,stem,kind FROM nodes WHERE file=? AND kind<>'file' LIMIT 1")
-            .get(old.path);
-          const diff = row ? this.applyFileDiff({ ...row, file: old.path }, []) : null;
+          const gone = this.db
+            .prepare(
+              "SELECT DISTINCT session,stem,CASE kind WHEN 'session' THEN 'session' ELSE 'history' END AS kind FROM nodes WHERE file=? AND kind<>'file'",
+            )
+            .all(old.path)
+            .map((row) => this.applyFileDiff({ ...row, file: old.path }, []));
           this.db.prepare('DELETE FROM files WHERE path=?').run(old.path);
+          // A branch file taken into its session's history.md: that file is read again, since
+          // both held the same records and only the ones of the file now gone were indexed.
+          if (path.basename(path.dirname(path.dirname(old.path))) === 'work')
+            this.db
+              .prepare('DELETE FROM files WHERE path=?')
+              .run(path.join(path.dirname(path.dirname(path.dirname(old.path))), 'history.md'));
           this.db.exec('RELEASE file_sync');
-          if (diff) diffs.push(diff);
+          diffs.push(...gone);
         } catch (error) {
           this.db.exec('ROLLBACK TO file_sync; RELEASE file_sync');
           if (forced.has(old.path)) throw error;
@@ -613,11 +671,10 @@ class Graph {
           }
         }
         if (!stable) throw new Error('기록이 계속 바뀌어 안정된 색인 위치를 얻지 못했습니다.');
-        const candidates = this.fileCandidates(source, text);
-        const diff = this.applyFileDiff(source, candidates);
+        const changed = this.parts(source, text).map(([part, candidates]) => this.applyFileDiff(part, candidates));
         this.db.prepare('INSERT OR REPLACE INTO files VALUES(?,?,?)').run(source.file, stable.mtimeMs, stable.size);
         this.db.exec('RELEASE file_sync');
-        diffs.push(diff);
+        diffs.push(...changed);
         this.reindexed.push(source.file);
       } catch (error) {
         this.db.exec('ROLLBACK TO file_sync; RELEASE file_sync');
@@ -628,38 +685,70 @@ class Graph {
     this.forks(diffs);
     this.merges(diffs);
   }
-  fileCandidates(source, text) {
-    const candidates = [];
+  // What one file holds, line by line ([[source of the line, its nodes]]): context.md is the
+  // session, a branch file of earlier versions one work branch, and history.md main and every
+  // work branch, each compared with the index on its own. A line that left the file is an empty one.
+  parts(source, text) {
     if (source.kind === 'session')
-      candidates.push({ ...source, id: stemId(source.session, 'main'), kind: 'session', body: text });
-    else {
-      const header = source.kind === 'branch' ? branchHeader(text) : null;
-      if (header)
-        candidates.push({
-          id: stemId(source.session, source.stem),
-          ...source,
-          kind: 'branch',
-          body: text.slice(0, header.end),
-        });
-      const counts = new Map();
-      for (const [seq, e] of (source.kind === 'branch' && !header ? [] : parseHistory(text)).entries()) {
-        const occurrence = (counts.get(e.timestamp) || 0) + 1;
-        counts.set(e.timestamp, occurrence);
-        const id = checkpointId(source.session, source.stem, e.timestamp, occurrence);
-        candidates.push({
-          ...source,
-          id,
-          kind: 'checkpoint',
-          stamp: e.timestamp,
-          body: e.body,
-          seq,
-          branch: e.branch || '',
-          record: e.record || '',
-          status: e.status || '',
-        });
-      }
+      return [[source, [{ ...source, id: stemId(source.session, 'main'), kind: 'session', body: text }]]];
+    if (source.kind === 'branch') {
+      const header = branchHeader(text);
+      return [
+        [
+          source,
+          header
+            ? [this.branchRow(source, text.slice(0, header.end)), ...this.entryRows(source, parseHistory(text))]
+            : [],
+        ],
+      ];
     }
-    return candidates;
+    const lines = new Map([['main', []]]),
+      of = (stem) => {
+        if (!lines.has(stem)) lines.set(stem, []);
+        return lines.get(stem);
+      };
+    const declared = new Map();
+    for (const b of branchBlocks(text)) {
+      validName(b.name);
+      if (declared.has(b.name)) throw new Error(`작업 브랜치 선언 중복: ${b.name}`);
+      declared.set(b.name, b.body.trimEnd());
+      branchHeader(b.body); // A broken declaration keeps the file's last good index.
+      of(b.name);
+    }
+    for (const e of parseHistory(text)) of(e.stem).push(e);
+    for (const { stem } of this.db
+      .prepare("SELECT DISTINCT stem FROM nodes WHERE session=? AND file=? AND kind<>'file'")
+      .all(source.session, source.file))
+      of(stem);
+    return [...lines].map(([stem, entries]) => {
+      const part = { ...source, stem };
+      return [
+        part,
+        [...(declared.has(stem) ? [this.branchRow(part, declared.get(stem))] : []), ...this.entryRows(part, entries)],
+      ];
+    });
+  }
+  branchRow(source, body) {
+    return { ...source, id: stemId(source.session, source.stem), kind: 'branch', body };
+  }
+  // The checkpoints of one line: order and the count of a repeated time are the line's own.
+  entryRows(source, entries) {
+    const counts = new Map();
+    return entries.map((e, seq) => {
+      const occurrence = (counts.get(e.timestamp) || 0) + 1;
+      counts.set(e.timestamp, occurrence);
+      return {
+        ...source,
+        id: checkpointId(source.session, source.stem, e.timestamp, occurrence),
+        kind: 'checkpoint',
+        stamp: e.timestamp,
+        body: e.body,
+        seq,
+        branch: e.branch || '',
+        record: e.record || '',
+        status: e.status || '',
+      };
+    });
   }
   applyFileDiff(source, candidates) {
     const diff = this.diffNodes(source, candidates);
@@ -668,7 +757,10 @@ class Graph {
     return diff;
   }
   diffNodes(source, candidates) {
-    const prior = this.db.prepare(`SELECT ${NODE_FIELDS} FROM nodes WHERE file=? AND kind<>'file'`).all(source.file);
+    const kinds = source.kind === 'session' ? "kind='session'" : "kind IN ('checkpoint','branch')";
+    const prior = this.db
+      .prepare(`SELECT ${NODE_FIELDS} FROM nodes WHERE session=? AND stem=? AND ${kinds}`)
+      .all(source.session, source.stem);
     const before = prior.filter((r) => r.kind === 'checkpoint').sort((a, b) => a.seq - b.seq);
     const after = candidates.filter((r) => r.kind === 'checkpoint');
     const ids = new Set(candidates.map((r) => r.id));
@@ -706,10 +798,16 @@ class Graph {
       newHeader,
     };
   }
+  // A record's relative paths: from the session folder; on a work branch then the files still in
+  // work/<name>/, where its own file stood. In a branch file of earlier versions, from that
+  // file's folder first.
   points(source, changed) {
+    const branchDir = source.stem === 'main' ? null : path.join(source.dir || '', 'work', source.stem),
+      legacy = source.kind === 'branch',
+      dirs = legacy ? [branchDir, source.dir] : [source.dir];
     for (const row of changed) {
       this.db.prepare("DELETE FROM edges WHERE src=? AND kind='points'").run(row.id);
-      for (const file of references(row.body, [...new Set([path.dirname(source.file), source.dir])])) {
+      for (const file of references(row.body, dirs, legacy ? null : branchDir)) {
         this.node({ id: 'file:' + file, kind: 'file', session: '', stem: '', file, body: '' });
         this.edge(row.id, 'file:' + file, 'points');
       }
@@ -736,6 +834,13 @@ class Graph {
         byName = new Map(branches.map((b) => [b.name, b]));
       const selected = new Set();
       for (const d of files) {
+        // A declaration taken out while its records stay: their join from the fork point goes too.
+        if (d.oldHeader && !d.newHeader && d.before[0])
+          this.db
+            .prepare(
+              "DELETE FROM edges WHERE dst=? AND kind='next' AND src IN (SELECT id FROM nodes WHERE session=? AND stem<>?)",
+            )
+            .run(d.before[0].id, name, d.source.stem);
         if (d.oldHeader?.hash !== d.newHeader?.hash || (d.source.stem !== 'main' && d.before[0]?.id !== d.after[0]?.id))
           selected.add(d.source.stem);
         const ids = new Set(d.moved.map((r) => r.id)),
@@ -820,23 +925,16 @@ class Graph {
       const branches = new Set(this.branches(name).map((b) => b.name));
       const changed = new Map();
       for (const d of diffs.filter((d) => d.source.session === name)) {
-        if (d.source.stem === 'main') for (const row of d.changed) changed.set(row.id, row);
+        for (const row of d.changed) changed.set(row.id, row);
         if (!!d.oldHeader !== !!d.newHeader)
           for (const row of this.db
-            .prepare(
-              `SELECT ${NODE_FIELDS} FROM nodes WHERE session=? AND kind='checkpoint' AND stem='main' AND branch=?`,
-            )
+            .prepare(`SELECT ${NODE_FIELDS} FROM nodes WHERE session=? AND kind='checkpoint' AND branch=?`)
             .all(name, d.source.stem))
             changed.set(row.id, row);
       }
       for (const row of changed.values()) {
         this.db.prepare("DELETE FROM edges WHERE dst=? AND kind='merge'").run(row.id);
-        if (
-          row.branch &&
-          row.record === `work/${row.branch}/history.md` &&
-          ['끝남', '멈춤', '중단'].includes(row.status) &&
-          branches.has(row.branch)
-        )
+        if ((!row.record || row.record === `work/${row.branch}/history.md`) && isMerge(row) && branches.has(row.branch))
           this.edge(stemId(name, row.branch), row.id, 'merge');
       }
     }
