@@ -6,10 +6,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { sessions } from '../core/sessions.mjs';
-import { withGraph, memoryGraph, checkpointId, MAP_CHARS } from '../core/graph.mjs';
+import { withGraph, memoryGraph, checkpointId, shortConversations, MAP_CHARS } from '../core/graph.mjs';
 import { branchText } from '../core/branch-format.mjs';
 import { entry } from '../core/storage.mjs';
-import { callTool } from '../core/mcp.mjs';
+import { callTool, DEFINITIONS } from '../core/mcp.mjs';
 // Two axes over the same records: the branches of a session (next, fork, merge) and the
 // conversations across every session (conv_next), and the two ways to read them.
 const root = process.env.HEAD_CONTEXT_TEST_ROOT || process.env.HOME;
@@ -240,7 +240,7 @@ test('conv_next: ties go by session, branch and place in the file; the same orde
 
 test('query plans: a conversation is found and joined again by index, never by a scan', () => {
   const dir = fresh('plan-');
-  session(dir, 'S', rec(1, 'main', 'claude:x') + rec(2, 'main', 'claude:x'));
+  session(dir, 'S', declare('S', 'A', 0) + rec(1, 'A', 'claude:x') + rec(2, 'A', 'claude:x'));
   withGraph(dir, (g) => {
     const asked = [],
       prepare = g.db.prepare.bind(g.db);
@@ -510,8 +510,9 @@ test('a session not converted: its index lines are left out of every count, one 
     withGraph(dir, (g) => {
       const visible = new Set(g.visible('demo').map((r) => r.id));
       const rows = g.db.prepare("SELECT id,conversation FROM nodes WHERE kind='checkpoint' ORDER BY id").all();
-      // What is left out names no conversation.
-      assert.ok(rows.every((r) => visible.has(r.id) || r.conversation === ''));
+      // What is left out is on no conversation's chain.
+      const chained = new Set(convEdges(g).flat());
+      assert.ok(rows.every((r) => visible.has(r.id) || !chained.has(r.id)));
       return {
         rows: rows.filter((r) => visible.has(r.id)).map((r) => [r.id, r.conversation]),
         edges: convEdges(g),
@@ -573,4 +574,137 @@ test('moves: no step writes it, and a connection that has it loses it at the nex
       if (old) assert.equal(now.memory, 'session');
       assert.ok(now.session === 'one' && 'branch' in now && now.bound_at);
     }
+});
+
+test('read branch: the conversation a record line names opens as that one, whatever others begin with', () => {
+  const { dir, read } = project();
+  const uuids = ['01234567-aaaa-4000-8000-000000000001', '01234567-aaaa-4000-8000-000000000002'];
+  const talks = ['codex:abcdefgh', 'codex:abcdefghij', 'claude:abcdefgh-other', ...uuids.map((id) => `claude:${id}`)];
+  fs.appendFileSync(historyOf(dir, 'one'), talks.map((talk, i) => rec(100 + i, 'main', talk)).join(''));
+  // One that only another session has counts too.
+  fs.appendFileSync(historyOf(dir, 'two'), rec(200, 'main', 'claude:abcdefgh-otter'));
+  const view = read({ action: 'branch', name: 'one', branch: 'main' });
+  const named = [...view.matchAll(/ \[([^\]]+)\] · r(\d+)$/gm)].map((m) => [talks[m[2] - 100], m[1]]);
+  assert.equal(named.length, talks.length);
+  for (const [talk, shown] of named)
+    assert.equal(read({ action: 'conversation', id: shown }).split('\n')[0], `# 대화: ${talk}`, shown);
+  const shown = new Map(named);
+  assert.equal(shown.get('codex:abcdefgh'), 'codex:abcdefgh');
+  assert.equal(shown.get('codex:abcdefghij'), 'codex:abcdefghi');
+  assert.equal(shown.get('claude:abcdefgh-other'), 'claude:abcdefgh-oth');
+  assert.deepEqual(
+    [...shortConversations(['claude:12345678-only', 'codex:12345678-only', 'claude:x'])],
+    [
+      ['claude:12345678-only', 'claude:12345678'],
+      ['claude:x', 'claude:x'],
+      ['codex:12345678-only', 'codex:12345678'],
+    ],
+  );
+  // The whole key is looked up by index, without listing every conversation.
+  withGraph(dir, (g) => {
+    const asked = [],
+      prepare = g.db.prepare.bind(g.db);
+    g.db.prepare = (sql) => (asked.push(sql), prepare(sql));
+    assert.equal(g.resolveConversation('codex:abcdefgh'), 'codex:abcdefgh');
+    g.db.prepare = prepare;
+    assert.equal(asked.length, 1);
+    assert.match(
+      plan(g, asked[0], 'codex:abcdefgh').join('\n'),
+      /^SEARCH nodes USING COVERING INDEX nodes_conversation \(conversation=\? AND kind=\?\)$/,
+    );
+  });
+});
+
+test('read conversation: 20,000 moves are drawn from the last ones back, at once', () => {
+  const dir = fresh('moves-');
+  const stems = ['가', '나'].map((c) => c.repeat(55)),
+    N = 20000;
+  session(
+    dir,
+    'S',
+    stems.map((stem) => declare('S', stem, 0)).join('') +
+      Array.from({ length: N }, (_, i) => rec(i, stems[i % 2], 'claude:x')).join(''),
+  );
+  withGraph(dir, (g) => {
+    const started = performance.now(),
+      view = g.conversationView('claude:x', { limit: 1 }),
+      took = performance.now() - started;
+    assert.ok(took < 1000, `${took}ms`);
+    const line = view.split('\n').find((l) => l.startsWith('이동: '));
+    assert.ok(line.length <= 440 && line.length > 340, String(line.length));
+    const [, left, moves] = /^이동: \(앞 (\d+)번\) … → (.+)$/.exec(line);
+    const shown = moves.split(' → ');
+    assert.equal(Number(left) + shown.length, N);
+    assert.deepEqual(
+      shown,
+      shown.map((_, i) => `${stems[(Number(left) + i) % 2]}(1)`),
+    );
+  });
+});
+
+test('an index line without its branch file is a record of its conversation; one with it is not, as files come and go', () => {
+  const dir = fresh('orphan-');
+  const X = 'claude:x';
+  const stub = (minute, name) =>
+    `\n\n## ${at(minute)}\n\n요약: r${minute}\n대화: ${X}\n이름표: ${name} · 본문: work/${name}/history.md\n\n\n`;
+  session(dir, 'demo', rec(1, 'main', X) + stub(2, 'A') + stub(3, 'missing') + rec(4, 'main', X));
+  const file = (name) => path.join(dir, '.head/sessions/demo/work', name, 'history.md');
+  const own = (name, minute, talk) => declare('demo', name, 1).trimStart() + rec(minute, 'main', talk);
+  const id = (stem, minute) => checkpointId('demo', stem, at(minute));
+  const check = (expected) => {
+    const seen = withGraph(dir, (g) => {
+      const ids = g.byConversation(X).map((r) => r.id);
+      assert.deepEqual(
+        g.byConversation(X, { session: 'demo' }).map((r) => r.id),
+        ids,
+      );
+      return { ids, ...capture(g) };
+    });
+    assert.deepEqual(seen.ids, expected);
+    assert.deepEqual(seen.conv, expected.slice(1).map((dst, i) => [expected[i], dst]).sort());
+    fs.unlinkSync(path.join(dir, INDEX));
+    const { ids: _, reindexed: _i, ...incremental } = seen;
+    const { reindexed: _f, ...whole } = withGraph(dir, capture);
+    assert.deepEqual(incremental, whole);
+  };
+  put(file('A'), own('A', 2, X));
+  check([id('main', 1), id('A', 2), id('main', 3), id('main', 4)]);
+  const s = sessions(dir);
+  const main = s.inspect({ action: 'branch', name: 'demo', branch: 'main' });
+  assert.match(main, /\n기록 3건 · 참여 대화 1개\n/);
+  assert.match(main, / \[claude:x\] · r3\n/);
+  assert.doesNotMatch(main, /미기록| · r2\n/);
+  // The place an index line is at is not another place of the conversation.
+  assert.match(main, / · 다른 자리 1곳\n/);
+  // The files change, the lines on main do not; the branch's own record names another conversation.
+  put(file('missing'), own('missing', 3, 'codex:y'));
+  check([id('main', 1), id('A', 2), id('main', 4)]);
+  fs.rmSync(path.dirname(file('missing')), { recursive: true });
+  check([id('main', 1), id('A', 2), id('main', 3), id('main', 4)]);
+  fs.rmSync(path.dirname(file('A')), { recursive: true });
+  check([1, 2, 3, 4].map((minute) => id('main', minute)));
+});
+
+test('read branch: only the moves may pass 300 characters', () => {
+  const { dir, read } = project();
+  const parent = '부'.repeat(180);
+  fs.appendFileSync(
+    historyOf(dir, 'one'),
+    declare('one', parent, 0) + declare('one', 'child', 1, parent, '목'.repeat(120)) + rec(2, 'child', 'claude:a'),
+  );
+  const line = read({ action: 'branch', name: 'one', branch: 'child' })
+    .split('\n')
+    .find((l) => l.startsWith('상태: '));
+  assert.ok(line.length <= 300, String(line.length));
+  assert.match(line, /^상태: 열림 · 상위: 부{180} · 목표: 목+…$/);
+});
+
+test('read: all is only for branch; the limit of 0 says where it ends', () => {
+  const { read } = project();
+  for (const action of ['conversation', 'map', 'recent', 'find', 'overview'])
+    assert.throws(() => read({ action, all: true }, 'a'), /^Error: all은 branch 조회에서만 씁니다\.$/);
+  assert.match(read({ action: 'conversation', all: false }, 'a'), /^# 대화: claude:a\n/);
+  const { description } = DEFINITIONS.find((t) => t.name === 'read');
+  assert.ok(description.length <= 4096);
+  assert.ok(description.endsWith('0 is all (for map, conversation, and branch, up to the 30,000-character limit).'));
 });

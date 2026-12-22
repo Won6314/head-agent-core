@@ -869,6 +869,7 @@ export function sessions(
       depth = 2,
       conversation_id,
     }) {
+      if (all && action !== 'branch') throw new Error('all은 branch 조회에서만 씁니다.');
       if (MAIN.includes(branch)) branch = 'main';
       return (action === 'files' ? withGraph : withGraphRead)(project, (g) => {
         const previous = connection(conversation_id),

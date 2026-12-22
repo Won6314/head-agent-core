@@ -4,7 +4,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { locations, validName, noSymlink, readError } from './storage.mjs';
 import { locked } from './lock.mjs';
-import { parseHistory, branchBlocks, isIndexStub, mapSummary } from './history.mjs';
+import { parseHistory, branchBlocks, mapSummary } from './history.mjs';
 import { branchHeader } from './branch-format.mjs';
 import { isMerge, isOpen, ABANDONED } from './lifecycle.mjs';
 import { renderMap, shortIds, matchShort, branchIndexLines, clock } from './map-view.mjs';
@@ -40,7 +40,8 @@ const timeOf = (row) => Date.parse(row.stamp) || 0;
 const convOrder = (a, b) =>
   timeOf(a) - timeOf(b) || cmp(a.session, b.session) || cmp(a.stem, b.stem) || a.seq - b.seq || cmp(a.id, b.id);
 // The conversation and branch views (read conversation, read branch): at most MAP_CHARS characters
-// (JS length), each line at most VIEW_LINE and a summary in it at most VIEW_SUMMARY.
+// (JS length), each line at most VIEW_LINE (the moves VIEW_MOVES) and a summary in it at most
+// VIEW_SUMMARY.
 const VIEW_LINE = 300;
 const VIEW_SUMMARY = 120;
 const VIEW_MOVES = 440;
@@ -65,6 +66,26 @@ const names = (list, n = 120) => {
   }
   return shown.join(', ') + (shown.length < list.length ? ` 외 ${count(list.length - shown.length)}개` : '');
 };
+// How a record line names each conversation: its app and the first eight characters of its ID, one
+// more at a time while another conversation of the project is that or begins with it, so that
+// read conversation opens the very one it names.
+const SHORT_TALK = 8;
+export function shortConversations(allKeys) {
+  // In sorted order the keys that begin with a text follow it in a row: the neighbors tell.
+  const keys = [...new Set(allKeys)].sort();
+  return new Map(
+    keys.map((key, i) => {
+      const near = [keys[i - 1], keys[i + 1]].filter((k) => k !== undefined);
+      let length = key.indexOf(':') + 1 + SHORT_TALK;
+      while (
+        length < key.length &&
+        (near.some((k) => k.startsWith(key.slice(0, length))) || /[\uD800-\uDBFF]/.test(key[length - 1]))
+      )
+        length++;
+      return [key, key.slice(0, length)];
+    }),
+  );
+}
 const stemName = (stem) => (stem === 'main' ? '메인' : stem);
 const checkLimit = (limit) => {
   if (!Number.isInteger(limit) || limit < 0) throw new Error('limit는 0 이상의 정수입니다.');
@@ -74,7 +95,7 @@ const checkLimit = (limit) => {
 // last line, so shown + omitted is always all of it. The sections share the room there is; what a
 // short one does not need goes to the others.
 function sections(head, list) {
-  const top = head.map((l) => clip(l, VIEW_MOVES));
+  const top = head.map((l) => clip(l, l.startsWith('이동: ') ? VIEW_MOVES : VIEW_LINE));
   const draw = ({ lines, title, rest }, n, why) =>
     ['', title(n), ...lines.slice(0, n), ...(n < lines.length ? [rest(lines.length - n, why)] : [])].join('\n');
   const parts = list.map((s) => {
@@ -307,6 +328,7 @@ class Graph {
     this.errors = [];
     this.reindexed = [];
     this.short = new Map();
+    this.stubs = new Map();
   }
   node(row, old = this.db.prepare('SELECT * FROM nodes WHERE id=?').get(row.id)) {
     const next = {
@@ -438,24 +460,39 @@ class Graph {
     return this.short.get(session);
   }
   // The records one conversation left, over every session and branch (or one session), in the
-  // order the conv_next edges follow.
+  // order the conv_next edges follow. An index line on main that a branch's own file stands for is
+  // not one of them; one whose branch has no file is the only record left, and stays.
   byConversation(key, { session } = {}) {
-    return this.db
+    const rows = this.db
       .prepare(
         `SELECT ${NODE_FIELDS} FROM nodes WHERE kind='checkpoint' AND conversation=?${session ? ' AND session=?' : ''}`,
       )
-      .all(...(session ? [key, session] : [key]))
-      .sort(convOrder);
+      .all(...(session ? [key, session] : [key]));
+    return rows.filter((r) => r.stem !== 'main' || !this.indexLines(r.session).has(r.id)).sort(convOrder);
   }
-  // The key of the conversation an ID given by a reader names: that ID itself, with or without its
-  // app, else the one it is the beginning of.
-  resolveConversation(id) {
-    const keys = this.db
+  // branchIndexLines over all of a session's main, kept until a file changes the index.
+  indexLines(session) {
+    if (!this.stubs.has(session))
+      this.stubs.set(session, branchIndexLines(this, session, this.own(session, 'main')));
+    return this.stubs.get(session);
+  }
+  conversationKeys() {
+    return this.db
       .prepare(
         "SELECT DISTINCT conversation FROM nodes WHERE kind='checkpoint' AND conversation<>'' ORDER BY conversation",
       )
       .all()
       .map((r) => r.conversation);
+  }
+  // The key of the conversation an ID given by a reader names: that ID itself, with or without its
+  // app, else the one it is the beginning of.
+  resolveConversation(id) {
+    if (
+      id.includes(':') &&
+      this.db.prepare("SELECT 1 FROM nodes WHERE kind='checkpoint' AND conversation=? LIMIT 1").get(id)
+    )
+      return id;
+    const keys = this.conversationKeys();
     const part = id.includes(':') ? (key) => key : (key) => key.slice(key.indexOf(':') + 1);
     const exact = keys.filter((key) => part(key) === id),
       found = exact.length ? exact : keys.filter((key) => part(key).startsWith(id));
@@ -500,11 +537,20 @@ class Graph {
     }
     const within = [...new Set(rows.map((r) => r.session))];
     const at = (p) => `${within.length > 1 ? `${p.session}/` : ''}${stemName(p.stem)}`;
-    // The moves, the oldest left out when the line would be too long.
-    const moves = steps.map((s) => `${clip(at(s), 120)}(${s.n})`);
-    const line = (from) => `이동: ${from ? `(앞 ${from}번) … → ` : ''}${moves.slice(from).join(' → ')}`;
-    let from = 0;
-    while (from < moves.length - 1 && line(from).length > VIEW_MOVES) from++;
+    // The moves, the oldest left out when the line would be too long: gathered from the last one
+    // back, so only those that fit are read.
+    const lead = (from) => `이동: ${from ? `(앞 ${from}번) … → ` : ''}`,
+      moves = [];
+    let from = steps.length - 1;
+    for (let i = steps.length - 1, size = 0; i >= 0; i--) {
+      const move = `${clip(at(steps[i]), 120)}(${steps[i].n})`;
+      size += move.length + (moves.length ? ' → '.length : 0);
+      if (moves.length && lead(0).length + size > VIEW_MOVES) break;
+      moves.push(move);
+      // The first moves can fit where the count of those left out does not.
+      if (lead(i).length + size <= VIEW_MOVES) from = i;
+    }
+    const line = lead(from) + moves.slice(0, steps.length - from).reverse().join(' → ');
     const branches = [...places.values()]
       .reverse()
       .filter((p) => p.stem !== 'main')
@@ -515,7 +561,7 @@ class Graph {
       [
         `# 대화: ${key}`,
         `기록 ${rows.length}건 · 거친 자리 ${places.size}곳 · 작업 세션: ${names(within)}`,
-        line(from),
+        line,
       ],
       [
         ...(branches.length
@@ -570,13 +616,7 @@ class Graph {
       }
     const unknown = rows.filter((r) => !r.conversation).length,
       recap = header?.recap.split('\n').find((l) => l.trim());
-    const others = this.db.prepare(
-      "SELECT count(*) AS n FROM (SELECT DISTINCT session,stem FROM nodes WHERE kind='checkpoint' AND conversation=?)",
-    );
-    const short = (key) => {
-      const colon = key.indexOf(':');
-      return clip(key.slice(0, colon + 9), 40);
-    };
+    const short = shortConversations(this.conversationKeys());
     return sections(
       [
         `# 작업 브랜치: ${session} / ${stemName(stem)}`,
@@ -589,7 +629,7 @@ class Graph {
       [
         {
           lines: [...talks].map(([key, { first, last, n }]) => {
-            const away = others.get(key).n - 1;
+            const away = new Set(this.byConversation(key).map((r) => `${r.session}\0${r.stem}`)).size - 1;
             return clip(
               `- ${clip(key, 160)} · ${n}건 (${time(first.stamp)} ~ ${time(last.stamp)})${away ? ` · 다른 자리 ${away}곳` : ''}`,
               VIEW_LINE,
@@ -603,7 +643,7 @@ class Graph {
           rows,
           limit,
           (r) =>
-            `${this.shortIds(session).get(r.id)} ${time(r.stamp)} [${r.conversation ? short(r.conversation) : '미기록'}] · `,
+            `${this.shortIds(session).get(r.id)} ${time(r.stamp)} [${r.conversation ? short.get(r.conversation) : '미기록'}] · `,
         ),
       ],
     );
@@ -1053,12 +1093,12 @@ class Graph {
         branch: e.branch || '',
         record: e.record || '',
         status: e.status || '',
-        // An index line on main stands for the branch's own record: it is no record of the conversation.
-        conversation: isIndexStub(e) ? '' : e.conversation || '',
+        conversation: e.conversation || '',
       };
     });
   }
   applyFileDiff(source, candidates) {
+    this.stubs.clear();
     const diff = this.diffNodes(source, candidates);
     this.nextPairs(diff.before, diff.after);
     this.points(source, diff.pointChanges);
@@ -1105,15 +1145,20 @@ class Graph {
           pointChanges.push(next);
       }
     }
+    // Whether the branch's own file of earlier versions holds its records, before and after.
+    const own = path.join(this.topics, source.session, 'work', source.stem, 'history.md'),
+      oldHeader = prior.find((r) => r.kind === 'branch'),
+      stands = (header, rows) => header?.file === own && rows.length > 0;
     return {
       source,
+      standIn: stands(oldHeader, before) !== stands(newHeader, after),
       before,
       after,
       moved,
       changed,
       pointChanges,
       conversations,
-      oldHeader: prior.find((r) => r.kind === 'branch'),
+      oldHeader,
       newHeader,
     };
   }
@@ -1259,9 +1304,13 @@ class Graph {
     }
   }
   // The conversation axis: each conversation of a changed record is joined again over all sessions,
-  // from the index alone.
+  // from the index alone. So are those of a session's main when a branch file of earlier versions
+  // comes or goes: its index lines there stop or start being records.
   conversations(diffs) {
-    for (const key of new Set(diffs.flatMap((d) => [...d.conversations]))) {
+    const keys = new Set(diffs.flatMap((d) => [...d.conversations]));
+    for (const session of new Set(diffs.filter((d) => d.standIn).map((d) => d.source.session)))
+      for (const row of this.own(session, 'main')) if (row.conversation) keys.add(row.conversation);
+    for (const key of keys) {
       this.db
         .prepare(
           "DELETE FROM edges WHERE kind='conv_next' AND src IN (SELECT id FROM nodes WHERE kind='checkpoint' AND conversation=?)",
