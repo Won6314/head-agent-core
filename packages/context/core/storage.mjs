@@ -222,7 +222,7 @@ export function entry({
     /^##[ \t]+\d{4}-\d{2}-\d{2}|^(요약:|상태:|다음:|브랜치:|기록:|이유:|이름표:|참조파일:)/m.test(history)
   )
     throw new Error('본문에 기록 제목 또는 예약 줄을 넣을 수 없습니다. 참조파일은 files로 줍니다.');
-  if (history.split('\n').some((l) => l.startsWith(BRANCH_MARKER)))
+  if (history.split(/[\r\n\u2028\u2029]/).some((l) => l.startsWith(BRANCH_MARKER)))
     throw new Error(`본문에 작업 브랜치 표지 줄(${BRANCH_MARKER})을 넣을 수 없습니다.`);
   if (stem !== 'main') validName(stem);
   const marker = `${status ? `상태: ${status}\n${branch ? `브랜치: ${validName(branch)}\n` : ''}${record ? `기록: ${record}\n` : ''}${reason ? `이유: ${line(reason, 'reason')}\n` : ''}` : ''}`;

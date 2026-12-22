@@ -49,12 +49,13 @@ export function parseHistory(text) {
       .replace(/^##\s+/, '')
       .trim()
       .split(/\s+/);
-    const lines = body
+    const rawLines = body
       .slice(m[0].length)
       .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const explicit = lines
+      .map((l) => l.replace(/\r$/, ''));
+    const unindented = rawLines.filter((l) => l.trim());
+    const lines = unindented.map((l) => l.trim());
+    const explicit = unindented
       .find((l) => l.startsWith('요약:'))
       ?.slice(3)
       .trim();
@@ -67,15 +68,15 @@ export function parseHistory(text) {
       Array.from(fallback || '(요약 없음)')
         .slice(0, 80)
         .join('');
-    // A main-line index entry: one line naming the branch label and the file the body is in.
-    const index = lines.map((l) => /^이름표: (.*) · 본문: (\S+)$/.exec(l)).find(Boolean);
+    // A main-line index entry: one unindented line naming the branch label and the file the body is in.
+    const index = unindented.map((l) => /^이름표: (.*) · 본문: (\S+)$/.exec(l)).find(Boolean);
     bytes += Buffer.byteLength(text.slice(position, m.index));
     position = m.index;
     const start = bytes;
     bytes += Buffer.byteLength(text.slice(position, m.index + body.length));
     position = m.index + body.length;
     const end = bytes;
-    const bodyLines = body.split('\n');
+    const bodyLines = body.split('\n').map((l) => l.replace(/\r$/, ''));
     const [headerStart, headerEnd] = headerRange(bodyLines);
     const conversation =
       bodyLines
@@ -83,6 +84,12 @@ export function parseHistory(text) {
         .find((l) => l.startsWith('대화:'))
         ?.slice(3)
         .trim() || '';
+    const fieldOf = (prefix) =>
+      unindented
+        .find((l) => l.startsWith(prefix))
+        ?.slice(prefix.length)
+        .trim() || '';
+    const statusValue = fieldOf('상태:') || '열림';
     return {
       conversation,
       stem: STEM.exec(m[0])?.[1] || 'main',
@@ -92,28 +99,12 @@ export function parseHistory(text) {
       explicit_summary: explicit || null,
       work: tokens.find((t) => t.startsWith('work:'))?.slice(5) || '',
       summary,
-      status:
-        lines
-          .find((l) => l.startsWith('상태:'))
-          ?.slice(3)
-          .trim() || '열림',
-      branch:
-        lines
-          .find((l) => l.startsWith('브랜치:'))
-          ?.slice(4)
-          .trim() || '',
-      record:
-        lines
-          .find((l) => l.startsWith('기록:'))
-          ?.slice(3)
-          .trim() || '',
-      reason:
-        lines
-          .find((l) => l.startsWith('이유:'))
-          ?.slice(3)
-          .trim() || '',
-      ended: ['상태: 끝남', '상태: 멈춤', '상태: 중단'].some((l) => lines.includes(l)),
-      next: lines.at(-1)?.startsWith('다음:') ? lines.at(-1).slice(3).trim() : '',
+      status: statusValue,
+      branch: fieldOf('브랜치:'),
+      record: fieldOf('기록:'),
+      reason: fieldOf('이유:'),
+      ended: ['끝남', '멈춤', '중단'].includes(statusValue),
+      next: unindented.at(-1)?.startsWith('다음:') ? unindented.at(-1).slice(3).trim() : '',
       body,
       start,
       end,
@@ -128,16 +119,23 @@ export function mapSummary(entry) {
 // The body as a reader needs it: no heading, no summary/marker lines, no trailing cursor.
 // Summary lives in the map line, and only the newest entry's cursor is shown by the load.
 export function contentBody(entry) {
-  const all = entry.body.split('\n');
+  const all = entry.body.split('\n').map((l) => l.replace(/\r$/, ''));
   const [start, end] = headerRange(all);
   const lines = all.filter((l, i) => !(i >= start && i < end && /^대화:/.test(l))).slice(1);
-  if (lines.length && /^다음:/.test(lines.findLast((l) => l.trim())?.trim() || ''))
+  if (lines.length && /^다음:/.test(lines.findLast((l) => l.trim()) || ''))
     lines.splice(
       lines.findLastIndex((l) => l.trim()),
       1,
     );
   return lines
-    .filter((l) => !/^(요약|상태|브랜치|기록|이유):/.test(l.trim()))
+    .filter((l) => !/^(요약|상태|브랜치|기록|이유):/.test(l))
     .join('\n')
     .trim();
+}
+// True only for the tool-written main index line (`이름표: … · 본문: work/<branch>/history.md`)
+// carrying no body prose or cursor of its own.
+export function isIndexStub(entry) {
+  return Boolean(
+    entry.source && !entry.next && !contentBody(entry).replace(/^이름표: .* · 본문: \S+$/m, '').trim(),
+  );
 }

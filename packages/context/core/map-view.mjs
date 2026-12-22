@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { mapSummary } from './history.mjs';
+import { mapSummary, isIndexStub } from './history.mjs';
 // The record map drawn the way `git log --graph --date-order` draws commits: one save per
 // line, newest on top, main always in the first column, each branch in its own column
 // from the save it forked at up to its newest save. Only the view is git-shaped; files,
@@ -36,7 +36,7 @@ export function branchIndexLines(g, session, rows, detail = (row) => g.detail(ro
   const names = new Set(
     g
       .branches(session)
-      .filter((b) => b.file === path.join(g.topics, session, 'work', b.name, 'history.md'))
+      .filter((b) => b.file === path.join(g.topics, session, 'work', b.name, 'history.md') && g.own(session, b.name).length)
       .map((b) => b.name),
   );
   if (!names.size) return new Set();
@@ -44,8 +44,9 @@ export function branchIndexLines(g, session, rows, detail = (row) => g.detail(ro
     rows
       .filter((r) => {
         if (r.stem !== 'main') return false;
-        const m = /^work\/([^/]+)\/history\.md$/.exec(detail(r).source || '');
-        return Boolean(m && names.has(m[1]));
+        const d = detail(r),
+          m = /^work\/([^/]+)\/history\.md$/.exec(d.source || '');
+        return Boolean(m && names.has(m[1]) && isIndexStub(d));
       })
       .map((r) => r.id),
   );

@@ -339,3 +339,36 @@ test('a session not converted yet is read as before and refuses every write with
   s.save({ branch: 'gone', summary: '새 일', history: 'y', next: 'n', files: [], ...c });
   assert.match(s.inspect({ action: 'map', limit: 0, ...c }), / 고아 줄/);
 });
+
+test('guards against body marker truncation, quoted index lines, and altered leftover branch files on rerun', () => {
+  // 4-1: a legacy branch file with a second BRANCH_MARKER line inside a body is refused, never truncated.
+  const embedded = project({
+    'history.md': rec(0, '시작'),
+    'work/A/history.md': head('A', 1) + rec(2, 'A 첫', { body: '앞\n<!-- head-context branch:1 -->\n뒤', next: '계속' }),
+  });
+  const r1 = run(embedded.dir);
+  assert.equal(r1.status, 1);
+  assert.match(r1.stderr, /표지 줄/);
+
+  // 4-2: a main record quoting an indented index line or carrying body prose is kept whole.
+  const quoted = project({
+    'history.md':
+      rec(0, '인용 기록', { body: '예시:\n    이름표: A · 본문: work/A/history.md\n본문 유지', next: '다음 유지' }) +
+      index(2, 'A', 'A 첫'),
+    'work/A/history.md': head('A', 1, { anchor: 0 }) + rec(2, 'A 첫', { next: 'A 다음' }),
+  });
+  assert.equal(run(quoted.dir).status, 0);
+  const entries = parseHistory(quoted.read());
+  assert.equal(entries.length, 2);
+  assert.match(entries[0].body, /이름표: A · 본문: work\/A\/history\.md[\s\S]*본문 유지/);
+  assert.equal(entries[0].next, '다음 유지');
+
+  // 4-3: a leftover legacy branch file whose status or body was modified after a mid-run stop is refused, not deleted.
+  const altered = project(cases());
+  assert.equal(run(altered.dir).status, 0);
+  altered.put('work/B/history.md', head('B', 6, { parent: 'A', anchor: 5, status: '중단' }) + rec(7, 'B 하나', { body: '바뀐 본문' }));
+  const r3 = run(altered.dir);
+  assert.equal(r3.status, 1);
+  assert.match(r3.stderr, /서로 다르게 있습니다/);
+  assert.equal(fs.existsSync(path.join(altered.folder, 'work/B/history.md')), true);
+});
