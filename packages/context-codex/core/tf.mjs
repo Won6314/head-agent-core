@@ -10,8 +10,9 @@ import { reportOf } from './self-report.mjs';
 // board the user reads beside it. Its records live in the project, .head/tf/<name>/:
 //   tf.json   — {version, name, title, goal, status:'open'|'closed', permission:'full'|'project',
 //                manager:{host,id,since,previous}, members:[{role,host,id,previous,session,how,
-//                slot?,status,next,detail?,added_at,updated_at,removed_at?,removed_reason?,left?}],
-//                asks:[{key,title,recommend,text?,waiting?,at,since?,must?}] (in the order the board shows), recent,
+//                slot?,status,next,detail?,refs?,added_at,updated_at,removed_at?,removed_reason?,left?}],
+//                asks:[{key,title,recommend,text?,options?,items?,refs?,waiting?,at,since?,must?}] (in the order the
+//                board shows), recent,
 //                checkpoint?, created_at, updated_at, closed_at?}. Nothing is deleted: a closed TF stays closed,
 //                a member who left keeps its line with removed_at, and (0.10.4) left: 'closed' (its
 //                conversation was closed) or 'kept' (its conversation was left as it was).
@@ -24,6 +25,10 @@ import { reportOf } from './self-report.mjs';
 //                its status last changed.
 //                (0.10.5) model?, effort?: on a spawned member line, the model and reasoning effort it was started
 //                with, only when the manager gave them (a member started on its app's default has neither).
+//                An ask's text and a member's detail may have several lines (paragraphs and '- ' bullets).
+//                options: [{label, note?, rec: recommended or not}] (one thing to choose) or items: [{name, why ('' when
+//                none was given), rec, alt?}] (several things decided together), never both; refs: [{label?, path: a
+//                file or a URL}], the grounds, on an ask or a member line.
 //   board.js  — tfBoard(<JSON>); the board page (board.html, a copy of assets/tf-board.html)
 //                loads it again every 2 seconds.
 // This module is the only writer of these files, always under .head/tf/.all.lock (withTf). It
@@ -139,13 +144,27 @@ export const E = {
   E27: (field, count, detail) =>
     fail(
       'E27',
-      `--${field}: ${LIMITS[field]}자 이하로 짧게 쓰세요(지금 ${count}자). 현황판은 한눈에 보는 곳이라 긴 글은 --${detail}에 씁니다.`,
+      `--${field}: ${LIMITS[field]}자 이하로 짧게 쓰세요(지금 ${count}자). 핵심 설명은 --${detail}, 선택지는 --option/--item, 상세 근거는 --ref로 분리합니다.`,
     ),
   E28: () =>
     fail(
       'E28',
       `정할 것에는 짧은 제목 --title(${LIMITS.title}자 이하)과 짧은 추천 --recommend(${LIMITS.recommend}자 이하)가 있어야 합니다. 물음·근거는 --text, 기다리는 일은 --waiting에 씁니다.`,
     ),
+  E44: () =>
+    fail(
+      'E44',
+      '한 정할 것에는 --option과 --item을 함께 쓸 수 없습니다. 하나를 고르는 일이면 --option, 여러 항목을 묶으면 --item만 씁니다.',
+    ),
+  E45: (flag, nth) =>
+    fail('E45', `--${flag} ${nth}번째 값의 꼴이 맞지 않습니다. "${FORMS[flag]}"으로 씁니다.`),
+  E46: (flag) => fail('E46', `--${flag}은 비워 둘 수 없습니다.`),
+};
+// How the values of the repeated flags are written (status prints them back the same way).
+const FORMS = {
+  option: '[* ]선택지[ | 짧은 영향]',
+  item: '항목 | 핵심 이유 | 추천안[ | 대안]',
+  ref: '[라벨|]경로 또는 URL',
 };
 const CHOICES =
   "remove --close <맡은 일>: 명단에서 풀고 그 대화를 닫음(돌고 있는 대화는 닫지 않고 알림) · remove --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠(스스로 도는 대화로 돌아감).";
@@ -241,6 +260,40 @@ const short = (value, field, detail) => {
   if (count > LIMITS[field]) E.E27(field, count, detail);
   return text;
 };
+// The long text of an ask or a member line: any number of lines, never empty.
+const prose = (value, flag) => {
+  const text = String(value ?? '').replace(/\r\n?/g, '\n').trim();
+  if (!text) E.E46(flag);
+  return text;
+};
+// The values of a repeated flag, each read by `read` (null: not in its form, E45).
+const each = (values, flag, read) =>
+  [values].flat().map((value, i) => read(String(value ?? '').trim()) || E.E45(flag, i + 1));
+const flat = (value) => value.replace(/\s*[\r\n]+\s*/g, ' ');
+// Split at the first '|' only: [before, after], after undefined with no '|'.
+const halves = (value) => {
+  const i = value.indexOf('|');
+  return i < 0 ? [value] : [value.slice(0, i).trim(), value.slice(i + 1).trim()];
+};
+const optionsOf = (values) =>
+  each(values, 'option', (value) => {
+    const rec = /^\*(\s|$)/.test(value);
+    const [label, note] = halves(flat(rec ? value.slice(1).trim() : value));
+    return label ? { label, ...(note ? { note } : {}), rec } : null;
+  });
+const itemsOf = (values) =>
+  each(values, 'item', (value) => {
+    const cells = flat(value).split('|').map((c) => c.trim());
+    const [name, why, rec, alt] = cells;
+    return (cells.length === 3 || cells.length === 4) && name && rec ? { name, why, rec, ...(alt ? { alt } : {}) } : null;
+  });
+const refsOf = (values) =>
+  each(values, 'ref', (value) => {
+    const [a, b] = halves(value);
+    const label = b === undefined ? '' : a,
+      path = b === undefined ? a : b;
+    return path ? { ...(label ? { label: line(label, 'ref') } : {}), path: line(path, 'ref') } : null;
+  });
 const given = (value) => value !== undefined && value !== null && String(value).trim() !== '';
 
 // withTf: everything that changes TF records, under one lock. fn gets {tfs, get(name), save(tf),
@@ -530,11 +583,15 @@ export function boardLine(ctx, tf, part, o) {
     // The same ask written again keeps when it was first put up (how long it has waited) and its mark.
     const must = o.must !== undefined ? mustOf(o.must, o['check-at'], '--must') : was?.must;
     if (o.must === undefined && given(o['check-at'])) E.E39('--must');
+    if (o.option !== undefined && o.item !== undefined) E.E44();
     const ask = {
       key: k,
       title: short(o.title, 'title', 'text'),
       recommend: short(o.recommend, 'recommend', 'text'),
-      ...(o.text !== undefined ? { text: oneLine(o.text, 'text') } : {}),
+      ...(o.text !== undefined ? { text: prose(o.text, 'text') } : {}),
+      ...(o.option !== undefined ? { options: optionsOf(o.option) } : {}),
+      ...(o.item !== undefined ? { items: itemsOf(o.item) } : {}),
+      ...(o.ref !== undefined ? { refs: refsOf(o.ref) } : {}),
       ...(o.waiting !== undefined ? { waiting: oneLine(o.waiting, 'waiting') } : {}),
       at,
       since: was ? was.since || was.at : at,
@@ -567,13 +624,16 @@ export function boardLine(ctx, tf, part, o) {
     if (!member) E.E11(role);
     if (!STATUSES.includes(o.status)) E.E23();
     const next = o.next === undefined ? member.next : short(o.next, 'next', 'detail');
-    const detail = o.detail === undefined ? member.detail : line(String(o.detail), 'detail');
+    const detail = o.detail === undefined ? member.detail : prose(o.detail, 'detail');
+    const refs = o.ref === undefined ? member.refs : refsOf(o.ref);
     const ended = o.status === '끝남' && member.status !== '끝남';
-    if (member.status === o.status && member.next === next && member.detail === detail) return 'same';
+    const sameRefs = JSON.stringify(member.refs) === JSON.stringify(refs);
+    if (member.status === o.status && member.next === next && member.detail === detail && sameRefs) return 'same';
     if (member.status !== o.status) member.status_at = nowIso();
     member.status = o.status;
     member.next = next;
     if (detail !== undefined) member.detail = detail;
+    if (refs !== undefined) member.refs = refs;
     member.updated_at = nowIso();
     if (ended) pushRecent(tf, '끝남', next ? `${member.role}: ${next}` : member.role);
   } else if (part === 'done') pushRecent(tf, '끝남', line(String(o.text ?? ''), 'text'));
@@ -762,6 +822,7 @@ export function boardData(project, tf) {
       report: lastReport(project, m.host, m.id) || null,
       updated_at: m.updated_at || null,
       status_at: m.status_at || null,
+      ...(m.refs ? { refs: m.refs } : {}),
       ...(m.must ? { must: m.must } : {}),
       ...(m.model ? { model: m.model } : {}),
       ...(m.effort ? { effort: m.effort } : {}),
@@ -798,13 +859,32 @@ export function renderBoard(project, tf) {
 }
 
 // ②-7 status: the TF as text (status; status --key/--role opens one ask or member line whole).
-const askLine = (a) =>
-  `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${a.must ? ` · ${markLine(a.must, a.since || a.at)}` : ''}`;
+// One line, as long as everything on it is one line; an ask or a member line with several lines of text, options,
+// items or refs is its first line and a block for each, the options, items and refs as they are given to board.
+const several = (text) => String(text || '').includes('\n');
+const block = (label, lines) => (lines?.length ? [`  ${label}:`, ...lines.map((l) => (l ? `    ${l}` : ''))] : []);
+const refLines = (refs) => refs?.map((r) => (r.label ? `${r.label}|${r.path}` : r.path));
+function askLine(a) {
+  const head = `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}`;
+  const must = a.must ? markLine(a.must, a.since || a.at) : '';
+  if (!a.options && !a.items && !a.refs && !several(a.text))
+    return `${head}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${must ? ` · ${must}` : ''}`;
+  return [
+    head,
+    ...(must ? [`  ${must}`] : []),
+    ...block('내용', a.title && a.text ? a.text.split('\n') : []),
+    ...block('선택지', a.options?.map((p) => `${p.rec ? '* ' : ''}${p.label}${p.note ? ` | ${p.note}` : ''}`)),
+    ...block('항목', a.items?.map((t) => `${t.name} | ${t.why || ''} | ${t.rec}${t.alt ? ` | ${t.alt}` : ''}`)),
+    ...(a.waiting ? [`  기다리는 일: ${a.waiting}`] : []),
+    ...block('근거', refLines(a.refs)),
+  ].join('\n');
+}
 function memberLine(project, m) {
   const last = lastTurn(project, m.host, m.id);
   const report = lastReport(project, m.host, m.id);
-  return [
-    `${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail ? ` · 상세: ${m.detail}` : ''}`,
+  const blocks = m.refs || several(m.detail);
+  const head = [
+    `${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail && !blocks ? ` · 상세: ${m.detail}` : ''}`,
     m.id ? `${m.host}:${m.id}` : `${m.host}: 띄우는 중`,
     ...(modelLine(m) ? [modelLine(m)] : []),
     ...(running(project, m) ? ['도는 중'] : []),
@@ -812,6 +892,8 @@ function memberLine(project, m) {
     ...(report ? [`자가보고: [${report.kind}]${report.line ? ` ${report.line}` : ''}`] : []),
     ...(m.must ? [markLine(m.must, m.status === '기다림' && m.status_at ? m.status_at : m.must.at)] : []),
   ].join(' · ');
+  if (!blocks) return head;
+  return [head, ...block('상세', m.detail ? m.detail.split('\n') : []), ...block('근거', refLines(m.refs))].join('\n');
 }
 function statusLines(project, tf) {
   const head = [
@@ -985,7 +1067,7 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
     `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')} address 관리자\`로 다시 받는다).`,
     '- 결과·막힘·질문은 관리자에게 보고한다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다(목록에 없으면 위 주소).',
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
-    '- 사용자 결정이 필요하면 관리자에게 올리고 계속한다. 올릴 때 넷을 적는다: 무엇을 정해야 하나 / 선택지와 추천 / 이 답을 기다리는 일 / 답 없이도 할 수 있는 일. 올린 뒤에는 답 없이도 할 수 있는 일을 계속한다.',
+    '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 아래 네 항목을 완결된 문장으로 정리한다: (1) 결정 사항 (2) 선택지와 추천 (3) 대기 작업 (4) 병행 가능한 작업. 상세 로그와 문서는 본문에 풀지 말고 파일 경로로 남긴다.',
     '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',
   ].join('\n');
 }

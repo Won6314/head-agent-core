@@ -110,9 +110,10 @@ export function caller({
   );
 }
 
-// --close, --keep and --member may be given more than once (close: one per member; a checkpoint's members); their
-// values are kept as a list then. --off takes no value. Keys may have a hyphen (--check-at).
-const MANY = new Set(['close', 'keep', 'member']);
+// --close, --keep and --member (close: one per member; a checkpoint's members), --option, --item and --ref (an ask's
+// choices, its items decided together, its or a member line's grounds) may be given more than once; their values are
+// kept as a list then. --off takes no value. Keys may have a hyphen (--check-at).
+const MANY = new Set(['close', 'keep', 'member', 'option', 'item', 'ref']);
 const FLAGS = new Set(['off']);
 function parse(argv) {
   const [action, ...rest] = argv;
