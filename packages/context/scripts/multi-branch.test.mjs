@@ -188,7 +188,7 @@ test('a repeated save writes nothing; a changed recap, or the same close after r
   assert.notEqual(text(), before);
 });
 
-test('places: a conversation left on a closed branch goes on at the nearest open one above; moves keep the order, also over an older plugin', () => {
+test("places: a conversation left on a closed branch goes on at the nearest open one above; the way it went is what its records say, and an older plugin's moves are dropped", () => {
   const { dir, s, call, save, at } = setup();
   save('A', 'A1');
   save('B', 'B1');
@@ -200,18 +200,21 @@ test('places: a conversation left on a closed branch goes on at the nearest open
     withGraph(dir, (g) => g.header('demo', 'D').parent),
     'A',
   );
-  const places = (id) => s.connection(id).moves.map((m) => m.branch);
-  assert.deepEqual(places('c'), [null, 'A', 'B', 'A']);
-  // An older plugin moves the place without a line in moves: the next move puts it in.
+  const kept = (id) => ['moves', 'seeded', 'via'].filter((key) => key in s.connection(id));
+  assert.deepEqual([kept('c'), kept('d')], [[], []]);
+  // An older plugin left moves on the connection: the next bind takes them out, the rest stays.
   const file = path.join(dir, '.head/state/conversations/claude-c.json');
-  fs.writeFileSync(file, JSON.stringify({ ...s.connection('c'), branch: 'D' }));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ ...s.connection('c'), branch: 'D', title: 'kept', moves: [{ session: 'demo', branch: 'D' }] }),
+  );
   save('A', 'A2');
-  assert.deepEqual(places('c'), [null, 'A', 'B', 'A', 'D', 'A']);
-  // A connection from before moves: seeded with its place, the records tell what came before.
-  const { moves: _moves, ...old } = s.connection('c');
-  fs.writeFileSync(file, JSON.stringify(old));
+  assert.deepEqual(kept('c'), []);
+  assert.equal(s.connection('c').title, 'kept');
+  // Being on D without a record there is no place it went through.
   assert.match(trailPart(call('load', {})), /이동: A → B → A\n/);
-  assert.equal(s.connection('c').moves[0].seeded, true);
+  call('load', { branch: 'D' });
+  assert.match(trailPart(call('load', { branch: 'A' })), /이동: A → B → A\n/);
   save('F', 'F1');
   assert.match(trailPart(call('load', {})), /이동: A → B → A → F\n/);
   assert.equal(at(), 'F');
@@ -232,7 +235,7 @@ test('twelve and more branches: one line each at load, start, /clear and compact
   }
   save('D', 'D2', { history: '긴 본문 '.repeat(2000) });
   const trail = trailPart(call('load', {}));
-  assert.match(trail, /^## 이 대화가 거쳐 온 작업 브랜치 \(13개\)\n이동: 메인 → A → B → A → 메인 → D → E → D → F → /);
+  assert.match(trail, /^## 이 대화가 거쳐 온 작업 브랜치 \(13개\)\n이동: A → B → A → 메인 → D → E → D → F → /);
   assert.match(
     trail,
     /\n- A — 로그인 오류를 없앤다 · 끝남 · 결론: A 결론\n  - B — 토큰 갱신 · 끝남 · 결론: B 결론: 캐시가 원인\n- D · 지금 여기 · 다음: D2 다음\n  - E · 중단 · 이유: 필요 없음\n/,
@@ -250,9 +253,13 @@ test('twelve and more branches: one line each at load, start, /clear and compact
     .additionalContext;
   assert.match(recovery, /거쳐 온 다른 작업 브랜치의 기록 \d+개는 뺐다/);
   assert.doesNotMatch(recovery, / F끝/);
-  // After a /clear the new conversation shows the way of the one it goes on from.
-  s.start({ conversation_id: 'n', origins: [{ conversation_id: 'c', kind: 'clear' }] });
-  assert.ok(trailPart(s.parts({ session: 'demo', stem: 'D' }, { starts: [{ id: 'n' }] }).context).includes('(13개)'));
+  // After a /clear the new conversation takes the place over, not the way: it has no record yet.
+  const taken = s.start({ conversation_id: 'n', origins: [{ conversation_id: 'c', kind: 'clear' }] });
+  assert.deepEqual([taken.session, taken.stem], ['demo', 'D']);
+  assert.deepEqual([s.connection('n').session, s.connection('n').branch], ['demo', 'D']);
+  for (const who of [{ conversation_id: 'n' }, { starts: [{ id: 'n' }, { id: 'c' }] }])
+    assert.equal(trailPart(s.parts({ session: 'demo', stem: 'D' }, who).context), '');
+  assert.ok(trailPart(s.parts({ session: 'demo', stem: 'D' }, { conversation_id: 'c' }).context).includes('(13개)'));
   // Asked for the branch it is on, the map also keeps the closed ones it went through.
   const map = call('read', { action: 'map', branch: 'D', limit: 0 });
   assert.match(map, / B1/);
@@ -263,7 +270,7 @@ test('twelve and more branches: one line each at load, start, /clear and compact
   for (let i = 0; i < 28; i++)
     save(`작업-브랜치-긴-이름-${i}`, `요약 ${i} ${long}`, { goal: long, next: long, history: long });
   const place = { session: 'demo', stem: s.connection('c').branch };
-  const { context } = s.parts(place, { budget: HOOK_BUDGET, starts: [{ id: 'c' }] });
+  const { context } = s.parts(place, { budget: HOOK_BUDGET, conversation_id: 'c' });
   assert.ok(context.length <= HOOK_BUDGET, String(context.length));
   assert.match(trailPart(context), /이동: \(앞 \d+번\) … → /);
   assert.match(trailPart(context), /\(외 \d+개 — read map branch=<이름>\)$/);

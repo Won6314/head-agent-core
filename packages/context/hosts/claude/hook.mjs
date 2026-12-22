@@ -95,7 +95,7 @@ try {
     session_name: process.env.HEAD_CONTEXT_SESSION,
     origins: store.connection(input.session_id) ? [] : ancestry(project, input),
   });
-  // This conversation and the ones it goes on from, for what it saved and where it worked.
+  // This conversation and the ones it goes on from, for what they saved.
   const startsOf = ({ origins }) => [
     { id: input.session_id, transcript: input.transcript_path },
     ...origins.filter((l) => l.kind === 'continued' || l.kind === 'clear').map((l) => ({ id: l.conversation_id })),
@@ -213,7 +213,7 @@ try {
         place = store.locate(w);
       if (place) {
         // Cut down in order to fit; the open branches, the to-dos and the last next stay.
-        out('SessionStart', store.parts(place, { budget: HOOK_BUDGET, starts: startsOf(w) }).context);
+        out('SessionStart', store.parts(place, { budget: HOOK_BUDGET, conversation_id: input.session_id }).context);
       }
     } else if (part === 'core' && (!quiet || (source === 'resume' && !heldCore(input.transcript_path)))) {
       const index = Number(process.argv[3]) || 1,

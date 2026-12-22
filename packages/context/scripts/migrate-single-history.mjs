@@ -15,7 +15,7 @@ import { legacyBranches } from '../core/branch-format.mjs';
 import { convert, compare } from '../core/single-history.mjs';
 
 const USAGE = '사용법: node scripts/migrate-single-history.mjs <프로젝트 절대 경로> [--dry-run]';
-const INDEX = 'index-v6.sqlite';
+const INDEX = 'index-v7.sqlite';
 const count = (n) => n.toLocaleString('en-US');
 
 // The work sessions with branch files left ([{name, dir}]); archive folders (_…) and links are not.

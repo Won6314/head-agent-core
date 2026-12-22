@@ -87,7 +87,7 @@ test('closing squashes one entry with its merge, is idempotent, and abandonment 
   ); // already closed: no second entry
   const main = fs.readFileSync(path.join(base, 'history.md'), 'utf8');
   assert.equal(parseHistory(main).filter((e) => e.branch === 'done').length, 1);
-  assert.match(main, /상태: 끝남\n브랜치: done\n\nRECAP_SECRET_61/);
+  assert.match(main, /상태: 끝남\n브랜치: done\n대화: claude:c\n\nRECAP_SECRET_61/);
   assert.equal(fs.existsSync(path.join(base, 'work')), false);
   assert.doesNotMatch(main, /work:/);
   assert.match(
@@ -151,7 +151,7 @@ test('graph caches record text with identifiers and relationships; md stays the 
   assert.equal(checkpoint.body, parseHistory(fs.readFileSync(path.join(base, 'history.md'), 'utf8'))[0].body);
   for (const row of data.nodes)
     assert.equal(row.hash, row.kind === 'file' ? '' : createHash('sha256').update(row.body).digest('hex'));
-  const bytes = fs.readFileSync(path.join(dir, '.head/index-v6.sqlite')).toString();
+  const bytes = fs.readFileSync(path.join(dir, '.head/index-v7.sqlite')).toString();
   assert.ok(bytes.includes('BODY_SECRET_37'));
   assert.ok(bytes.includes('DIRECTION_SECRET_19'));
   assert.ok(data.edges.some((e) => e.kind === 'points'));
@@ -168,6 +168,7 @@ test('graph caches record text with identifiers and relationships; md stays the 
     'branch',
     'record',
     'status',
+    'conversation',
   ]);
 });
 test('delete/version/corrupt index rebuild, external append, unchanged files not reindexed, map limit', () => {
@@ -175,11 +176,11 @@ test('delete/version/corrupt index rebuild, external append, unchanged files not
   save(s, 'one');
   save(s, 'two');
   const map = s.inspect({ action: 'map', conversation_id: 'c' });
-  fs.unlinkSync(path.join(dir, '.head/index-v6.sqlite'));
+  fs.unlinkSync(path.join(dir, '.head/index-v7.sqlite'));
   assert.equal(s.inspect({ action: 'map', conversation_id: 'c' }), map);
   withGraph(dir, (g) => g.db.exec('PRAGMA user_version=99'));
   assert.equal(s.inspect({ action: 'map', conversation_id: 'c' }), map);
-  fs.writeFileSync(path.join(dir, '.head/index-v6.sqlite'), 'not a database');
+  fs.writeFileSync(path.join(dir, '.head/index-v7.sqlite'), 'not a database');
   assert.equal(s.inspect({ action: 'map', conversation_id: 'c' }), map);
   const file = path.join(base, 'history.md');
   fs.appendFileSync(

@@ -244,9 +244,8 @@ test('Antigravity start file: same head/context and connection as env, per conve
   assert.ok(!fs.existsSync(file));
   const fromEnv = hook(dir, data, { ...input, conversationId: 'env' }, { HEAD_CONTEXT_SESSION: 'demo' });
   assert.deepEqual(fromFile, fromEnv);
-  const timeless = ({ moves, ...c }) => ({ ...c, moves: moves.map(({ at: _at, ...m }) => m) });
-  const { bound_at: fileAt, ...fileConnection } = timeless(store.connection('c1'));
-  const { bound_at: envAt, ...envConnection } = timeless(store.connection('env'));
+  const { bound_at: fileAt, ...fileConnection } = store.connection('c1');
+  const { bound_at: envAt, ...envConnection } = store.connection('env');
   assert.ok(fileAt && envAt);
   assert.deepEqual(fileConnection, { ...envConnection, conversation_id: 'c1' });
   assert.match(fromFile.join('\n'), /START PURPOSE/);

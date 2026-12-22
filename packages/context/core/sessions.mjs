@@ -236,12 +236,11 @@ export function sessions(
   // The work branch a conversation is on: the one it is attached to while that one is open, else
   // the nearest open branch above it (main if none).
   const effective = (bound, g) => openAt(bound?.branch || 'main', (stem) => g.header(bound.session, stem));
-  // `moves` keeps every place the conversation was at, in order; a line is added only when the
-  // place changes. A connection from before `moves` starts with the place it had (seeded).
-  // via: the places passed on the way to `stem` (a save that closes its branch).
-  const bind = (name, stem, id, extra = {}, via = []) => {
+  // The connection holds the place the conversation is at now; where it has been is what its records
+  // say (core/trail.mjs). `moves` is the list earlier versions kept here.
+  const bind = (name, stem, id, extra = {}) => {
     if (!id) throw new Error('conversation_id가 필요합니다 (호스트 연결이 채웁니다).');
-    const previous = connection(id) || {};
+    const { moves: _dropped, ...rest } = connection(id) || {};
     let info = {};
     try {
       info = hostInfo(id) || {};
@@ -251,28 +250,14 @@ export function sessions(
     const clean = Object.fromEntries(
       Object.entries({ ...info, ...extra }).filter(([, v]) => v !== undefined && v !== null && v !== ''),
     );
-    const at = new Date(now()).toISOString(),
-      had = previous.session ? { session: previous.session, branch: previous.branch || null } : null,
-      moves = previous.moves?.length
-        ? [...previous.moves]
-        : had
-          ? [{ ...had, at: previous.bound_at || at, seeded: true }]
-          : [];
-    const move = (place) => {
-      const last = moves.at(-1);
-      if (!last || last.session !== place.session || last.branch !== place.branch) moves.push({ ...place, at });
-    };
-    if (had) move(had); // An older version of the plugin may have changed the place without a move.
-    for (const s of [...via, stem]) move({ session: name, branch: s === 'main' ? null : s });
     atomicJSON(recordFile(state, 'conversations', id, host), {
-      ...previous,
+      ...rest,
       ...clean,
-      moves,
       host,
       conversation_id: id,
       session: name,
       branch: stem === 'main' ? null : stem,
-      bound_at: at,
+      bound_at: new Date(now()).toISOString(),
     });
   };
   const resolve = (id, g) => {
@@ -351,24 +336,14 @@ export function sessions(
     })}`;
   };
   const todos = (name) => openTodos(directory(name));
-  // starts: this conversation and the ones it goes on from ([{id}]), newest first.
-  const trail = (g, starts) =>
-    trailOf(
-      g,
-      connection,
-      chainOf(
-        connection,
-        starts.filter((s) => s.id),
-      ),
-      (id) => conversationKey(host, id),
-    );
+  const trail = (g, conversation_id) => (conversation_id ? trailOf(g, conversationKey(host, conversation_id)) : []);
   const work = (g, name, stem, { count = RECENT_COUNT, limit = SUMMARY_LIMIT, conversation_id } = {}) =>
     identity(g, {
       name,
       stem,
       count,
       limit,
-      trail: trail(g, [{ id: conversation_id }]),
+      trail: trail(g, conversation_id),
       todos: todos(name),
       today: today(timezone, now()),
     });
@@ -451,7 +426,15 @@ export function sessions(
         };
       const to = doc.openAt(parent),
         close = (block) => withStatus(withRecap(block, wrap), CLOSED),
-        merged = entry({ summary, history: wrap, status: CLOSED, branch: stem, stem: to, timestamp: doc.stamp() });
+        merged = entry({
+          summary,
+          history: wrap,
+          status: CLOSED,
+          branch: stem,
+          conversation,
+          stem: to,
+          timestamp: doc.stamp(),
+        });
       return {
         edits: opened ? [] : [[stem, close]],
         add: [opened ? `\n\n${close(declared.trim())}` : '', own, merged],
@@ -459,8 +442,7 @@ export function sessions(
       };
     });
     // Repeating a save writes nothing; the place is put right if it was not moved then.
-    const there = bound.stem === done.to && (bound.branch || 'main') === done.to;
-    bind(session, done.to, conversation_id, {}, done.same && there ? [] : [stem]);
+    bind(session, done.to, conversation_id);
     if (done.same)
       return `같은 기록이 이미 있어(${done.same}) 새로 쓰지 않았습니다. 이 대화의 자리: ${placeName(done.to)}.`;
     const how = done.opened
@@ -510,6 +492,7 @@ export function sessions(
         status: ABANDONED,
         branch: name,
         reason,
+        conversation: conversationKey(host, conversation_id),
         stem: to,
         timestamp: doc.stamp(),
       });
@@ -873,7 +856,19 @@ export function sessions(
       });
       return load({ branch, conversation_id });
     },
-    inspect({ action = 'map', name, branch, limit = 30, count = 5, id, file, query, depth = 2, conversation_id }) {
+    inspect({
+      action = 'map',
+      name,
+      branch,
+      all = false,
+      limit = 30,
+      count = 5,
+      id,
+      file,
+      query,
+      depth = 2,
+      conversation_id,
+    }) {
       if (MAIN.includes(branch)) branch = 'main';
       return (action === 'files' ? withGraph : withGraphRead)(project, (g) => {
         const previous = connection(conversation_id),
@@ -888,9 +883,22 @@ export function sessions(
             name || (!path.isAbsolute(file || '') && !(file || '').startsWith('~/') ? previous?.session : undefined);
           return findText(g, g.find({ file, query, session: scope, limit }), { scope, query, file });
         }
+        if (action === 'conversation') {
+          if (id && id !== 'current') return g.conversationView(id, { session: name, limit });
+          // This conversation is the one the host names, exactly: never another its ID begins.
+          if (!conversation_id)
+            throw new Error('이 대화의 ID를 알 수 없습니다. 읽을 대화의 id를 주세요(호스트 연결이 채우지 않았습니다).');
+          return g.conversationView(conversationKey(host, conversation_id), { session: name, limit, exact: true });
+        }
+        if (action === 'branch' && all) {
+          if (name || branch) throw new Error('branch 조회에서 all: true는 name·branch와 함께 쓸 수 없습니다.');
+          return g.activityOverview({ all: true, limit });
+        }
         if (!selected) throw new Error('작업 세션 이름이 필요합니다.');
+        if (action === 'branch')
+          return branch ? g.branchView(selected, branch, { limit }) : g.activityOverview({ session: selected, limit });
         if (action === 'map') {
-          const walked = conversation_id ? trail(g, [{ id: conversation_id }]) : [];
+          const walked = trail(g, conversation_id);
           return g.map(
             selected,
             branch,
@@ -912,7 +920,7 @@ export function sessions(
               .join('\n\n') || '(기록 없음)'
           );
         }
-        throw new Error('action은 overview/map/recent/entry/find/files입니다.');
+        throw new Error('action은 overview/map/recent/entry/find/files/conversation/branch입니다.');
       });
     },
     // Current work context of a connected conversation, without changing the connection.
@@ -948,7 +956,7 @@ export function sessions(
           }
         }
       return withGraphRead(project, (g) =>
-        recoveryText(g, { place, source, host, chain, calls, trail: trail(g, starts) }),
+        recoveryText(g, { place, source, host, chain, calls, trail: trail(g, starts[0]?.id) }),
       );
     },
     // Start hook: give the conversation its place (nothing is opened or closed here).
@@ -979,13 +987,14 @@ export function sessions(
     },
     // The two parts of the work context for a place as the start hook sends them: the
     // work context already cut down to `budget`, and the file that holds context.md.
-    // starts: this conversation and the ones it goes on from, as recovery takes them.
-    parts({ session, stem }, { budget = Infinity, starts = [] } = {}) {
+    // conversation_id: whose way over the branches is shown (or the first of `starts`, as recovery takes them).
+    parts({ session, stem }, { budget = Infinity, conversation_id, starts = [] } = {}) {
+      const cid = conversation_id || starts[0]?.id;
       return withGraphRead(project, (g) => ({
         head: sessionPart(g, { name: session, stem }),
         context: fittedContext(
           g,
-          { name: session, stem, trail: trail(g, starts), todos: todos(session), today: today(timezone, now()) },
+          { name: session, stem, trail: trail(g, cid), todos: todos(session), today: today(timezone, now()) },
           budget,
         ),
         contextFile: path.join(directory(session), 'context.md'),

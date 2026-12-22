@@ -4,16 +4,17 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { locations, validName, noSymlink, readError } from './storage.mjs';
 import { locked } from './lock.mjs';
-import { parseHistory, branchBlocks } from './history.mjs';
+import { parseHistory, branchBlocks, isIndexStub, mapSummary } from './history.mjs';
 import { branchHeader } from './branch-format.mjs';
-import { isMerge } from './lifecycle.mjs';
-import { renderMap, shortIds, matchShort, branchIndexLines } from './map-view.mjs';
+import { isMerge, isOpen, ABANDONED } from './lifecycle.mjs';
+import { renderMap, shortIds, matchShort, branchIndexLines, clock } from './map-view.mjs';
+import { outcomeOf } from './trail.mjs';
 import { sqlite } from './platform.mjs';
 
 // node:sqlite is loaded on first use (platform.mjs): an older Node gets the reason, not a crash at import.
 const database = (file) => new (sqlite().DatabaseSync)(file, { timeout: 5000 });
-const VERSION = 6; // Separate cache: older conversations retain their own indexes.
-const NODE_FIELDS = 'id,kind,session,stem,stamp,file,hash,seq,branch,record,status';
+const VERSION = 7; // Separate cache: older conversations retain their own indexes.
+const NODE_FIELDS = 'id,kind,session,stem,stamp,file,hash,seq,branch,record,status,conversation';
 const JOIN_NODE_FIELDS = NODE_FIELDS.split(',')
   .map((field) => 'n.' + field)
   .join(',');
@@ -33,6 +34,71 @@ export const queryWords = (query) =>
 // a 42,327-character map passed and 53,714 did not (2026-12 read calls).
 export const MAP_CHARS = 30000;
 const MAP_REDRAWS = 5;
+// The order of a conversation's records, whatever session and branch they are on.
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const timeOf = (row) => Date.parse(row.stamp) || 0;
+const convOrder = (a, b) =>
+  timeOf(a) - timeOf(b) || cmp(a.session, b.session) || cmp(a.stem, b.stem) || a.seq - b.seq || cmp(a.id, b.id);
+// The conversation and branch views (read conversation, read branch): at most MAP_CHARS characters
+// (JS length), each line at most VIEW_LINE and a summary in it at most VIEW_SUMMARY.
+const VIEW_LINE = 300;
+const VIEW_SUMMARY = 120;
+const VIEW_MOVES = 440;
+const VIEW_BRANCHES = 30;
+const count = (n) => n.toLocaleString('en-US');
+const CUT = `글자 한도 ${count(MAP_CHARS)}자에서 잘랐습니다`;
+const WHOLE = 'limit=0으로 전체 조회';
+// One line of at most n characters, never ending in half a surrogate pair.
+const clip = (text, n) => {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  return flat.length > n ? flat.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…' : flat;
+};
+// Names in a row, the ones past n characters only counted.
+const names = (list, n = 120) => {
+  const shown = [];
+  let size = 0;
+  for (const name of list) {
+    const short = clip(name, 60);
+    if (shown.length && size + short.length + 2 > n) break;
+    shown.push(short);
+    size += short.length + 2;
+  }
+  return shown.join(', ') + (shown.length < list.length ? ` 외 ${count(list.length - shown.length)}개` : '');
+};
+const stemName = (stem) => (stem === 'main' ? '메인' : stem);
+const checkLimit = (limit) => {
+  if (!Number.isInteger(limit) || limit < 0) throw new Error('limit는 0 이상의 정수입니다.');
+};
+// Head lines and sections as one text of at most MAP_CHARS. A section is {lines, limit (0: all),
+// title(shown), rest(omitted, why)}: what the limit or the characters leave out is counted on its
+// last line, so shown + omitted is always all of it. The sections share the room there is; what a
+// short one does not need goes to the others.
+function sections(head, list) {
+  const top = head.map((l) => clip(l, VIEW_MOVES));
+  const draw = ({ lines, title, rest }, n, why) =>
+    ['', title(n), ...lines.slice(0, n), ...(n < lines.length ? [rest(lines.length - n, why)] : [])].join('\n');
+  const parts = list.map((s) => {
+    const n = s.limit ? Math.min(s.limit, s.lines.length) : s.lines.length;
+    return { s, n, text: draw(s, n, WHOLE) };
+  });
+  let room = MAP_CHARS - top.join('\n').length,
+    left = parts.length;
+  for (const part of [...parts].sort((a, b) => a.text.length - b.text.length)) {
+    const share = Math.floor(room / left--) - 1; // and the line break before it
+    if (part.text.length > share) {
+      let low = 0,
+        high = part.n - 1;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (draw(part.s, middle, CUT).length <= share) low = middle;
+        else high = middle - 1;
+      }
+      part.text = draw(part.s, low, CUT);
+    }
+    room -= part.text.length + 1;
+  }
+  return [...top, ...parts.map((p) => p.text)].join('\n');
+}
 const graphOnly = (line) => /^[|/\\ +-]*$/.test(line);
 const decoded = (part) => {
   try {
@@ -130,18 +196,20 @@ function schema(db) {
     'DROP TABLE IF EXISTS edges; DROP TABLE IF EXISTS nodes; DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS linkfiles;',
   );
   db.exec(`CREATE TABLE files(path TEXT PRIMARY KEY,mtime REAL NOT NULL,size INTEGER NOT NULL);
-    CREATE TABLE nodes(id TEXT PRIMARY KEY,kind TEXT NOT NULL,session TEXT NOT NULL,stem TEXT NOT NULL,stamp TEXT NOT NULL,file TEXT NOT NULL,body TEXT NOT NULL,hash TEXT NOT NULL,seq INTEGER NOT NULL,branch TEXT NOT NULL DEFAULT '',record TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT '');
+    CREATE TABLE nodes(id TEXT PRIMARY KEY,kind TEXT NOT NULL,session TEXT NOT NULL,stem TEXT NOT NULL,stamp TEXT NOT NULL,file TEXT NOT NULL,body TEXT NOT NULL,hash TEXT NOT NULL,seq INTEGER NOT NULL,branch TEXT NOT NULL DEFAULT '',record TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT '',conversation TEXT NOT NULL DEFAULT '');
     CREATE INDEX nodes_stem ON nodes(session,stem,kind,seq);
     CREATE INDEX nodes_branch ON nodes(session,kind,branch);
+    CREATE INDEX nodes_conversation ON nodes(conversation,kind,stamp);
     CREATE TABLE edges(src TEXT NOT NULL,dst TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(src,dst,kind));
     CREATE INDEX edges_destination ON edges(dst,kind);
+    CREATE INDEX edges_kind ON edges(kind,src);
     CREATE TABLE linkfiles(path TEXT PRIMARY KEY,mtime REAL NOT NULL,size INTEGER NOT NULL);
     CREATE TABLE links(src TEXT NOT NULL,dst TEXT NOT NULL,PRIMARY KEY(src,dst)); PRAGMA user_version=${VERSION};`);
 }
 export function withGraph(project, fn, changedFiles = []) {
   const { root, topics, timezone } = locations(project);
   fs.mkdirSync(root, { recursive: true });
-  const file = noSymlink(path.join(root, 'index-v6.sqlite'));
+  const file = noSymlink(path.join(root, 'index-v7.sqlite'));
   const forced = new Set([...changedFiles].map((f) => noSymlink(f)));
   // Gate schema rebuild and corrupted-file replacement as well as normal operations.
   // History locks are never held by a graph read; writers release them before indexing.
@@ -164,7 +232,7 @@ export function withGraph(project, fn, changedFiles = []) {
     try {
       const shape = {
         files: 'path,mtime,size',
-        nodes: 'id,kind,session,stem,stamp,file,body,hash,seq,branch,record,status',
+        nodes: 'id,kind,session,stem,stamp,file,body,hash,seq,branch,record,status,conversation',
         edges: 'src,dst,kind',
         linkfiles: 'path,mtime,size',
         links: 'src,dst',
@@ -223,6 +291,7 @@ export function memoryGraph(topics, sources) {
     );
     g.forks(diffs);
     g.merges(diffs);
+    g.conversations(diffs);
     g.db.exec('COMMIT');
     return g;
   } catch (e) {
@@ -253,12 +322,13 @@ class Graph {
       branch: row.kind === 'checkpoint' ? row.branch || '' : '',
       record: row.kind === 'checkpoint' ? row.record || '' : '',
       status: row.kind === 'checkpoint' ? row.status || '' : '',
+      conversation: row.kind === 'checkpoint' ? row.conversation || '' : '',
     };
-    if (!old) this.db.prepare('INSERT INTO nodes VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(...Object.values(next));
+    if (!old) this.db.prepare('INSERT INTO nodes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(...Object.values(next));
     else if (Object.keys(next).some((key) => key !== 'body' && next[key] !== old[key]))
       this.db
         .prepare(
-          'UPDATE nodes SET kind=?,session=?,stem=?,stamp=?,file=?,body=?,hash=?,seq=?,branch=?,record=?,status=? WHERE id=?',
+          'UPDATE nodes SET kind=?,session=?,stem=?,stamp=?,file=?,body=?,hash=?,seq=?,branch=?,record=?,status=?,conversation=? WHERE id=?',
         )
         .run(
           next.kind,
@@ -272,6 +342,7 @@ class Graph {
           next.branch,
           next.record,
           next.status,
+          next.conversation,
           next.id,
         );
     else return null;
@@ -366,11 +437,245 @@ class Graph {
     if (!this.short.has(session)) this.short.set(session, shortIds(this.checkpoints(session).map((r) => r.id)));
     return this.short.get(session);
   }
-  byConversation(key) {
+  // The records one conversation left, over every session and branch (or one session), in the
+  // order the conv_next edges follow.
+  byConversation(key, { session } = {}) {
     return this.db
-      .prepare(`SELECT ${NODE_FIELDS} FROM nodes WHERE kind='checkpoint' AND instr(body, ?) > 0`)
-      .all('\n대화: ' + key + '\n')
-      .filter((row) => this.detail(row).conversation === key);
+      .prepare(
+        `SELECT ${NODE_FIELDS} FROM nodes WHERE kind='checkpoint' AND conversation=?${session ? ' AND session=?' : ''}`,
+      )
+      .all(...(session ? [key, session] : [key]))
+      .sort(convOrder);
+  }
+  // The key of the conversation an ID given by a reader names: that ID itself, with or without its
+  // app, else the one it is the beginning of.
+  resolveConversation(id) {
+    const keys = this.db
+      .prepare(
+        "SELECT DISTINCT conversation FROM nodes WHERE kind='checkpoint' AND conversation<>'' ORDER BY conversation",
+      )
+      .all()
+      .map((r) => r.conversation);
+    const part = id.includes(':') ? (key) => key : (key) => key.slice(key.indexOf(':') + 1);
+    const exact = keys.filter((key) => part(key) === id),
+      found = exact.length ? exact : keys.filter((key) => part(key).startsWith(id));
+    if (!found.length) throw new Error(`대화 ID '${id}'의 기록이 없습니다.`);
+    if (found.length > 1)
+      throw new Error(
+        `대화 ID '${id}'가 여러 대화와 겹칩니다(${count(found.length)}개): ${found.slice(0, 10).join(', ')}${found.length > 10 ? ` 외 ${count(found.length - 10)}개` : ''}. 더 길게 주세요.`,
+      );
+    return found[0];
+  }
+  // A record as one line of a view reads it: its summary, or what it closed.
+  told(row) {
+    if (!isMerge(row)) return clip(mapSummary(this.detail(row)).text, VIEW_SUMMARY);
+    if (row.status !== ABANDONED) return clip(`Merge branch '${row.branch}'`, VIEW_SUMMARY);
+    const { reason } = this.detail(row);
+    return clip(`Abandon branch '${row.branch}'${reason ? `: ${reason}` : ''}`, VIEW_SUMMARY);
+  }
+  // The records of a session (or of one branch of it) that are records: without the index lines
+  // earlier versions left on main for a branch save, oldest first.
+  visible(session, stem) {
+    const rows = stem ? this.own(session, stem) : this.checkpoints(session),
+      hidden = branchIndexLines(this, session, rows);
+    return rows.filter((r) => !hidden.has(r.id)).sort(convOrder);
+  }
+  // What one conversation left: where it went, the branches it worked on, its records.
+  // exact: `key` is the conversation itself (the one asking), not an ID to look up.
+  conversationView(key, { session, limit = 30, exact = false } = {}) {
+    checkLimit(limit);
+    if (session) this.session(session);
+    if (!exact) key = this.resolveConversation(key);
+    const rows = this.byConversation(key, { session });
+    if (!rows.length) return `# 대화: ${key}\n(저장한 기록 없음)`;
+    const places = new Map(),
+      steps = [];
+    for (const row of rows) {
+      const place = `${row.session}\0${row.stem}`,
+        last = steps.at(-1);
+      if (last?.place === place) last.n++;
+      else steps.push({ place, session: row.session, stem: row.stem, n: 1 });
+      places.delete(place); // the place it was at last goes last
+      places.set(place, row);
+    }
+    const within = [...new Set(rows.map((r) => r.session))];
+    const at = (p) => `${within.length > 1 ? `${p.session}/` : ''}${stemName(p.stem)}`;
+    // The moves, the oldest left out when the line would be too long.
+    const moves = steps.map((s) => `${clip(at(s), 120)}(${s.n})`);
+    const line = (from) => `이동: ${from ? `(앞 ${from}번) … → ` : ''}${moves.slice(from).join(' → ')}`;
+    let from = 0;
+    while (from < moves.length - 1 && line(from).length > VIEW_MOVES) from++;
+    const branches = [...places.values()]
+      .reverse()
+      .filter((p) => p.stem !== 'main')
+      .map((p) => ({ ...p, header: this.header(p.session, p.stem) }))
+      .filter((p) => p.header);
+    const time = clock(this.timezone);
+    return sections(
+      [
+        `# 대화: ${key}`,
+        `기록 ${rows.length}건 · 거친 자리 ${places.size}곳 · 작업 세션: ${names(within)}`,
+        line(from),
+      ],
+      [
+        ...(branches.length
+          ? [
+              {
+                lines: branches.map((p, i) => {
+                  if (i >= VIEW_BRANCHES) return '';
+                  const [kind, text] = outcomeOf(this, p.session, p.stem, p.header);
+                  return clip(
+                    `- ${clip(at(p), 80)} (${p.header.status}) · 목표: ${clip(p.header.label, 60)}${text ? ` · ${kind}: ${clip(text, VIEW_SUMMARY)}` : ''}`,
+                    VIEW_LINE,
+                  );
+                }),
+                limit: VIEW_BRANCHES,
+                title: () => `## 거친 작업 브랜치 (${branches.length}개)`,
+                rest: (n) => `(외 ${n}개)`,
+              },
+            ]
+          : []),
+        this.recordSection(
+          rows,
+          limit,
+          (r) => `${r.session}/${this.shortIds(r.session).get(r.id)} ${time(r.stamp)} ${clip(r.stem, 80)} · `,
+        ),
+      ],
+    );
+  }
+  // The records of a view, newest on top; lead(row): what stands before the summary.
+  recordSection(rows, limit, lead) {
+    const shown = limit || rows.length;
+    return {
+      // Only those the limit lets through are read.
+      lines: rows.toReversed().map((r, i) => (i < shown ? clip(`- ${lead(r)}${this.told(r)}`, VIEW_LINE) : '')),
+      limit,
+      title: (n) => `## 기록 (최신이 위, 전체 ${rows.length}건 중 ${n}건)`,
+      rest: (n, why) => `(그 앞 ${n}건 — ${why})`,
+    };
+  }
+  // One work branch, or main: the conversations that left a record on it and its own records.
+  branchView(session, stem, { limit = 30 } = {}) {
+    checkLimit(limit);
+    this.session(session);
+    const header = stem === 'main' ? null : this.header(session, stem);
+    if (stem !== 'main' && !header) throw new Error(`작업 브랜치가 없습니다: ${stem}`);
+    const rows = this.visible(session, stem),
+      time = clock(this.timezone),
+      talks = new Map();
+    for (const r of rows)
+      if (r.conversation) {
+        const talk = talks.get(r.conversation) || { first: r, n: 0 };
+        talks.set(r.conversation, { ...talk, last: r, n: talk.n + 1 });
+      }
+    const unknown = rows.filter((r) => !r.conversation).length,
+      recap = header?.recap.split('\n').find((l) => l.trim());
+    const others = this.db.prepare(
+      "SELECT count(*) AS n FROM (SELECT DISTINCT session,stem FROM nodes WHERE kind='checkpoint' AND conversation=?)",
+    );
+    const short = (key) => {
+      const colon = key.indexOf(':');
+      return clip(key.slice(0, colon + 9), 40);
+    };
+    return sections(
+      [
+        `# 작업 브랜치: ${session} / ${stemName(stem)}`,
+        header
+          ? `상태: ${header.status} · 상위: ${stemName(header.parent)} · 목표: ${clip(header.label, VIEW_SUMMARY)}`
+          : '상태: 메인',
+        ...(recap ? [`정리: ${clip(recap, VIEW_SUMMARY)}`] : []),
+        `기록 ${rows.length}건 · 참여 대화 ${talks.size}개${unknown ? ` · 대화 미기록 ${unknown}건` : ''}`,
+      ],
+      [
+        {
+          lines: [...talks].map(([key, { first, last, n }]) => {
+            const away = others.get(key).n - 1;
+            return clip(
+              `- ${clip(key, 160)} · ${n}건 (${time(first.stamp)} ~ ${time(last.stamp)})${away ? ` · 다른 자리 ${away}곳` : ''}`,
+              VIEW_LINE,
+            );
+          }),
+          limit,
+          title: () => `## 참여 대화 (최초 참여 순, ${talks.size}개)`,
+          rest: (n, why) => `(외 ${n}개 — ${why})`,
+        },
+        this.recordSection(
+          rows,
+          limit,
+          (r) =>
+            `${this.shortIds(session).get(r.id)} ${time(r.stamp)} [${r.conversation ? short(r.conversation) : '미기록'}] · `,
+        ),
+      ],
+    );
+  }
+  // Who worked where: the branches and conversations of one session, or (all) every session of the
+  // project and its conversations, the last active first.
+  activityOverview({ session, all = false, limit = 30 } = {}) {
+    checkLimit(limit);
+    if (!all) this.session(session);
+    const time = clock(this.timezone),
+      talks = new Map(),
+      group = () => ({ n: 0, last: null, talks: new Set() });
+    const put = (g, row) => {
+      g.n++;
+      if (!g.last || convOrder(g.last, row) < 0) g.last = row;
+      if (row.conversation) g.talks.add(row.conversation);
+    };
+    const listed = (all ? this.names() : [session]).map((name) => {
+      const branches = this.branches(name),
+        whole = { ...group(), name, branches: branches.length, open: branches.filter((b) => isOpen(b.status)).length },
+        stems = new Map([['main', { ...group(), name: 'main', status: '메인' }]]);
+      for (const b of branches) stems.set(b.name, { ...group(), name: b.name, status: b.status });
+      for (const row of this.visible(name)) {
+        put(whole, row);
+        if (stems.has(row.stem)) put(stems.get(row.stem), row);
+        if (!row.conversation) continue;
+        if (!talks.has(row.conversation))
+          talks.set(row.conversation, { ...group(), name: row.conversation, places: new Map() });
+        const talk = talks.get(row.conversation);
+        put(talk, row);
+        talk.places.set(`${name}\0${row.stem}`, all ? name : stemName(row.stem));
+      }
+      return { ...whole, stems: [...stems.values()] };
+    });
+    const recent = (list) =>
+      list.sort((a, b) => (b.last ? timeOf(b.last) : -1) - (a.last ? timeOf(a.last) : -1) || cmp(a.name, b.name));
+    const sum = (of) => listed.reduce((n, s) => n + of(s), 0),
+      last = (g) => `마지막 ${g.last ? time(g.last.stamp) : '없음'}`,
+      totals = `작업 브랜치 ${sum((s) => s.branches)}개(열림 ${sum((s) => s.open)}) · 기록 ${sum((s) => s.n)}건`;
+    const section = (title, list, line) => ({
+      lines: recent(list).map((x) => clip(line(x), VIEW_LINE)),
+      limit,
+      title: (n) => `## ${title.replace('#', n)}`,
+      rest: (n, why) => `(외 ${n}개 — ${why})`,
+    });
+    const talkLine = (t) =>
+      `- ${clip(t.name, 100)} · 기록 ${t.n}건 · 자리 ${t.places.size}곳 (${names([...new Set(t.places.values())])}) · ${last(t)}`;
+    if (all)
+      return sections(
+        ['# 전체 세션 브랜치·대화 현황', `작업 세션 ${listed.length}개 · ${totals} · 고유 대화 ${talks.size}개`],
+        [
+          section(
+            `작업 세션 (최근 활동 순, ${listed.length}개 중 #개)`,
+            listed,
+            (s) =>
+              `- ${clip(s.name, 160)} · 브랜치 ${s.branches}(열림 ${s.open}) · 기록 ${s.n}건 · 대화 ${s.talks.size}개 · ${last(s)}`,
+          ),
+          section(`최근 활동 대화 (${talks.size}개 중 #개)`, [...talks.values()], talkLine),
+        ],
+      );
+    const [{ stems }] = listed;
+    return sections(
+      [`# 브랜치·대화 현황: ${session}`, `${totals} · 참여 대화 ${talks.size}개`],
+      [
+        section(
+          `작업 브랜치 (최근 활동 순, ${stems.length}개 중 #개)`,
+          stems,
+          (b) => `- ${clip(b.name, 160)} (${b.status}) · 기록 ${b.n}건 · 대화 ${b.talks.size}개 · ${last(b)}`,
+        ),
+        section(`참여 대화 (최근 활동 순, ${talks.size}개 중 #개)`, [...talks.values()], talkLine),
+      ],
+    );
   }
   stampedBetween(fromMs, toMs) {
     return this.db
@@ -684,6 +989,7 @@ class Graph {
     }
     this.forks(diffs);
     this.merges(diffs);
+    this.conversations(diffs);
   }
   // What one file holds, line by line ([[source of the line, its nodes]]): context.md is the
   // session, a branch file of earlier versions one work branch, and history.md main and every
@@ -747,6 +1053,8 @@ class Graph {
         branch: e.branch || '',
         record: e.record || '',
         status: e.status || '',
+        // An index line on main stands for the branch's own record: it is no record of the conversation.
+        conversation: isIndexStub(e) ? '' : e.conversation || '',
       };
     });
   }
@@ -764,8 +1072,11 @@ class Graph {
     const before = prior.filter((r) => r.kind === 'checkpoint').sort((a, b) => a.seq - b.seq);
     const after = candidates.filter((r) => r.kind === 'checkpoint');
     const ids = new Set(candidates.map((r) => r.id));
+    const conversations = new Set(); // whose conv_next chain changes
     for (const row of prior) {
-      if (!ids.has(row.id)) this.removeNode(row.id);
+      if (ids.has(row.id)) continue;
+      this.removeNode(row.id);
+      if (row.conversation) conversations.add(row.conversation);
     }
     const byId = new Map(prior.map((row) => [row.id, row]));
     const afterById = new Map(after.map((row) => [row.id, row]));
@@ -782,6 +1093,13 @@ class Graph {
       if (row.kind === 'branch') newHeader = next || old;
       if (next?.kind === 'checkpoint') {
         changed.push(next);
+        if (old?.conversation && old.conversation !== next.conversation) {
+          // Two deletes, each on its own index: one with OR scans every conv_next edge.
+          this.db.prepare("DELETE FROM edges WHERE kind='conv_next' AND src=?").run(next.id);
+          this.db.prepare("DELETE FROM edges WHERE dst=? AND kind='conv_next'").run(next.id);
+          conversations.add(old.conversation);
+        }
+        if (next.conversation) conversations.add(next.conversation);
         // A seq-only move updates ordering, not the record's references.
         if (!old || Object.keys(next).some((key) => key !== 'body' && key !== 'seq' && next[key] !== old[key]))
           pointChanges.push(next);
@@ -794,6 +1112,7 @@ class Graph {
       moved,
       changed,
       pointChanges,
+      conversations,
       oldHeader: prior.find((r) => r.kind === 'branch'),
       newHeader,
     };
@@ -937,6 +1256,19 @@ class Graph {
         if ((!row.record || row.record === `work/${row.branch}/history.md`) && isMerge(row) && branches.has(row.branch))
           this.edge(stemId(name, row.branch), row.id, 'merge');
       }
+    }
+  }
+  // The conversation axis: each conversation of a changed record is joined again over all sessions,
+  // from the index alone.
+  conversations(diffs) {
+    for (const key of new Set(diffs.flatMap((d) => [...d.conversations]))) {
+      this.db
+        .prepare(
+          "DELETE FROM edges WHERE kind='conv_next' AND src IN (SELECT id FROM nodes WHERE kind='checkpoint' AND conversation=?)",
+        )
+        .run(key);
+      const rows = this.byConversation(key);
+      for (let i = 1; i < rows.length; i++) this.edge(rows[i - 1].id, rows[i].id, 'conv_next');
     }
   }
 }

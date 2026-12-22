@@ -177,7 +177,7 @@ test('record format: header position, unchanged legacy bytes, key validation and
 });
 
 for (const host of ['claude', 'codex', 'antigravity'])
-  test(`${host}: save identifies main and branch records, never index/merge/abandon`, () => {
+  test(`${host}: save, close and abandon name the conversation on every record they write`, () => {
     const { dir, s, main } = fixture(host);
     save(s, 'A', 'main', { history: '대화: claude:zzz' });
     assert.equal(parseHistory(fs.readFileSync(main, 'utf8'))[0].conversation, `${host}:A`);
@@ -185,12 +185,15 @@ for (const host of ['claude', 'codex', 'antigravity'])
     save(s, 'A', 'job', { next: 'continue' });
     save(s, 'A', 'closed', { recap: 'all work' });
     const rows = parseHistory(fs.readFileSync(main, 'utf8'));
-    assert.ok(rows.filter((r) => r.branch).every((r) => !r.conversation));
+    assert.deepEqual(
+      rows.filter((r) => r.branch).map((r) => [r.stem, r.branch, r.conversation]),
+      [['main', 'job', `${host}:A`]],
+    );
     assert.ok(rows.filter((r) => r.stem === 'job').every((r) => r.conversation === `${host}:A`));
     s.branch({ action: 'create', branch: 'drop', conversation_id: 'A' });
     save(s, 'A', 'drop', { next: 'later' });
     s.branch({ action: 'abandon', reason: 'stop', conversation_id: 'A' });
-    assert.equal(parseHistory(fs.readFileSync(main, 'utf8')).at(-1).conversation, '');
+    assert.equal(parseHistory(fs.readFileSync(main, 'utf8')).at(-1).conversation, `${host}:A`);
   });
 
 test('alternating conversations: A owns four records, B two, newest first with the read map IDs', () => {
@@ -553,6 +556,18 @@ test('old record matching never takes a merge or abandon entry: a retried save c
     assert.deepEqual(mapLines(text), []);
     assert.ok(text.includes('(거쳐 온 다른 작업 브랜치의 기록 1개는 뺐다'), text);
     assert.ok(!text.includes('아직 없다'));
+    // The entry on the branch above names the conversation that closed or dropped the branch.
+    const left = parseHistory(fs.readFileSync(path.join(locations(dir).topics, 'demo/history.md'), 'utf8')).at(-1);
+    assert.deepEqual(
+      [left.stem, left.branch, left.status, left.conversation],
+      ['main', 'job', ...(scenario === 'retry-close' ? ['끝남', 'claude:A'] : ['중단', 'claude:B'])],
+    );
+    if (scenario === 'abandon-by-B') {
+      // Only an abandon: no record of B's own.
+      const other = claude(dir, 'B');
+      assert.deepEqual(mapLines(other), []);
+      assert.ok(other.endsWith('(이 대화가 저장한 기록은 아직 없다)'), other);
+    }
   }
 });
 

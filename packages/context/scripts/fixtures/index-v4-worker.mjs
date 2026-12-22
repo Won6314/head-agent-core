@@ -23,10 +23,10 @@ function installLockInstrumentation() {
   };
   fs.mkdirSync = function (p, ...args) {
     if (!String(p).endsWith('.lock')) return mkdir(p, ...args);
-    const index = String(p).endsWith('index-v6.sqlite.lock');
-    if (index && [...held.keys()].some((f) => !f.endsWith('index-v6.sqlite.lock')))
+    const index = String(p).endsWith('index-v7.sqlite.lock');
+    if (index && [...held.keys()].some((f) => !f.endsWith('index-v7.sqlite.lock')))
       throw new Error('history -> index nesting');
-    if (!index && [...held.keys()].some((f) => f.endsWith('index-v6.sqlite.lock')))
+    if (!index && [...held.keys()].some((f) => f.endsWith('index-v7.sqlite.lock')))
       throw new Error('index -> history nesting');
     const start = waiting.get(p) ?? performance.now();
     waiting.set(p, start);
@@ -51,7 +51,7 @@ function installLockInstrumentation() {
     if (held.has(p)) {
       emit({ event: 'release', file: p, hold: performance.now() - held.get(p) });
       held.delete(p);
-      if (barrier && appended && !held.size && !String(p).endsWith('index-v6.sqlite.lock')) {
+      if (barrier && appended && !held.size && !String(p).endsWith('index-v7.sqlite.lock')) {
         appended = false;
         emit({ event: 'paused' });
         while (!fs.existsSync(barrier)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);

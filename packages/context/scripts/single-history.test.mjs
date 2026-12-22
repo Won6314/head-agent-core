@@ -174,7 +174,7 @@ test('random edits: the index after each edit equals one built again', () => {
       }
       fs.writeFileSync(file, items.map((x) => x.text).join(''));
       const updated = capture(dir, [file]);
-      fs.unlinkSync(path.join(dir, '.head/index-v6.sqlite'));
+      fs.unlinkSync(path.join(dir, '.head/index-v7.sqlite'));
       assert.deepEqual(updated, capture(dir, []), `seed ${first} step ${i}`);
     }
   }

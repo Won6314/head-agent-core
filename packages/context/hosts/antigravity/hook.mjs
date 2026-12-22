@@ -172,7 +172,7 @@ export async function runHook() {
           }
           const starts = [{ id, transcript }, ...(cleared ? [{ id: cleared }] : [])];
           if (place) {
-            const content = store.parts(place, { budget: HOOK_BUDGET, starts });
+            const content = store.parts(place, { budget: HOOK_BUDGET, conversation_id: id });
             parts.push(content.head, memory, content.context);
           } else parts.push(UNCONNECTED, memory);
           const defaultTranscript = (cid) =>
