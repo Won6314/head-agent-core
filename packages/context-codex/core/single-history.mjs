@@ -3,7 +3,7 @@
 // Nothing here writes a file; scripts/migrate-single-history.mjs does.
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseHistory, branchBlocks, contentBody, stemSuffix, BRANCH_MARKER } from './history.mjs';
+import { parseHistory, branchBlocks, contentBody, isIndexStub, stemSuffix, BRANCH_MARKER } from './history.mjs';
 import { branchHeader } from './branch-format.mjs';
 import { branchIndexLines, hex } from './map-view.mjs';
 import { checkpointId, memoryGraph, resolveRef } from './graph.mjs';
@@ -52,8 +52,8 @@ const differs = (name) =>
     `작업 브랜치 '${name}'이 history.md와 work/${name}/history.md에 서로 다르게 있습니다. 둘을 비교해 하나로 맞춘 뒤 다시 실행하세요.`,
   );
 // The branch files a conversion stopped halfway left behind: history.md declares the branch and
-// holds every record of the file. Declared but not the same: an error.
-function alreadyIn(session, main, branches) {
+// holds the exact same header and every record body of the file. Declared but not the same: an error.
+function alreadyIn(session, main, branches, isFile) {
   const declared = new Map(branchBlocks(main).map((b) => [b.name, branchHeader(b.body)]));
   if (!branches.some((b) => declared.has(b.name))) return new Set();
   const entries = parseHistory(main);
@@ -61,17 +61,30 @@ function alreadyIn(session, main, branches) {
     branches
       .filter(({ name, text }) => {
         if (!declared.has(name)) return false;
+        if (branchBlocks(text).length > 1) throw differs(name);
         const here = declared.get(name),
           file = branchHeader(text),
-          have = new Set(
+          have = new Map(
             withIds(
               session,
               name,
               entries.filter((e) => e.stem === name),
-            ).map((r) => r.id),
-          );
-        if (here.started !== file.started || here.parent !== file.parent) throw differs(name);
-        if (!withIds(session, name, parseHistory(text)).every((r) => have.has(r.id))) throw differs(name);
+            ).map((r) => [r.id, r.entry.body]),
+          ),
+          fileRows = withIds(session, name, parseHistory(text));
+        if (
+          here.started !== file.started ||
+          here.parent !== file.parent ||
+          here.status !== file.status ||
+          here.label !== file.label ||
+          (here.recap || '') !== (file.recap || '')
+        )
+          throw differs(name);
+        if (
+          have.size !== fileRows.length ||
+          !fileRows.every((r) => have.get(r.id) === branchRecord(r.entry, name, isFile).text)
+        )
+          throw differs(name);
         return true;
       })
       .map((b) => b.name),
@@ -82,7 +95,7 @@ function alreadyIn(session, main, branches) {
 //    points given anew for a line an older plugin wrote after a conversion}
 export function convert({ session, dir, main, branches: files }) {
   const isFile = (file) => resolveRef(file, [dir]) !== null;
-  const done = alreadyIn(session, main, files),
+  const done = alreadyIn(session, main, files, isFile),
     branches = files.filter((b) => !done.has(b.name)),
     converting = new Set(branches.map((b) => b.name));
   const stats = { branches: branches.length, records: 0, index: 0, orphans: 0, anchors: 0, links: 0, repaired: 0 };
@@ -101,10 +114,19 @@ export function convert({ session, dir, main, branches: files }) {
     'main',
     all.filter((e) => e.stem === 'main'),
   );
+  const branchEntries = new Map();
+  for (const { name, text } of branches) {
+    if (branchBlocks(text).length > 1)
+      throw new Error(
+        `work/${name}/history.md 본문에 작업 브랜치 표지 줄(${BRANCH_MARKER})이 들어 있어 변환할 수 없습니다. 해당 줄을 정리한 뒤 다시 실행하세요.`,
+      );
+    branchEntries.set(name, parseHistory(text));
+  }
   for (const r of lines.get('main')) {
     const source = INDEX_SOURCE.exec(r.entry.source)?.[1];
-    if (!source) continue;
-    r.dropped = converting.has(source);
+    if (!source || !isIndexStub(r.entry)) continue;
+    const target = converting.has(source) && (branchEntries.get(source)?.length || 0) > 0;
+    r.dropped = target;
     stats[r.dropped ? 'index' : 'orphans']++;
   }
   for (const b of blocks) {
@@ -121,7 +143,7 @@ export function convert({ session, dir, main, branches: files }) {
         all.filter((e) => e.stem === stem),
       );
   for (const { name, text } of branches) {
-    const entries = parseHistory(text),
+    const entries = branchEntries.get(name),
       head = entries.length ? Buffer.from(text).subarray(0, entries[0].start).toString() : text;
     heads.set(name, { ...branchHeader(text), block: named(head.trimEnd(), name) });
     lineOf(name, entries, (e) => {
