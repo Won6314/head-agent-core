@@ -21,7 +21,7 @@ import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
 import { hookParts, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
-import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
+import { beginTurn, endTurn, endWiki, startWiki, markSeen, readSeen } from '../../core/turn-tail.mjs';
 
 const hookOutput = (parts) => ({
   injectSteps: parts.filter(Boolean).map((text) => ({ systemMessage: { systemMessage: text } })),
@@ -88,6 +88,21 @@ function wikiCheck(project, id, { session, stem }) {
     text = startWiki(project, { host: 'antigravity', id }, activeWiki(project, session, stem));
   });
   return text;
+}
+// The fixed documents of the conversation's place that it was not given yet (core/context-file.mjs fixedBundle), or
+// null: after a load or create in the middle of it, whose answer leaves them out (core/sessions.mjs withFixed).
+// Compared with what would go in: one that found no room is not asked for again, and one that only changed since is
+// not given again. `pending`: what this output gives already.
+function unseenFixed(project, id, pending) {
+  const store = sessions(project, { host: 'antigravity' });
+  const place = store.locate({ conversation_id: id, session_name: process.env.HEAD_CONTEXT_SESSION, origins: [] });
+  if (!place) return null;
+  const { parts, seen } = store.fixed(place);
+  if (!parts.length) return null;
+  const was = { ...readSeen(project, { host: 'antigravity', id }), ...pending };
+  const known =
+    was.pins && Object.keys(seen.pins).every((name) => Object.hasOwn(was.pins, name)) && (!seen.root || was.root);
+  return known ? null : { parts, seen };
 }
 // The conversation this one is a subagent of, or null. What agy says now (rootOf) comes before what was registered:
 // a subagent once registered as a person's conversation is put right. The messages are read once, at the first.
@@ -183,6 +198,13 @@ export async function runHook() {
           console.error(`head-context: ${error.message}`);
           parts.push(`head-context: 재개 블록을 넣지 못했습니다: ${error.message}`);
         }
+      if (!start && !restore && process.env.AGENT_TASK_WORKER !== '1' && !runtimeProblem())
+        told(() => {
+          const fixed = unseenFixed(project, id, seen);
+          if (!fixed) return;
+          parts.push(...fixed.parts);
+          seen = { ...seen, ...fixed.seen };
+        });
       if (start || restore) {
         refreshCore(project);
         parts.push(...coreParts(project));
@@ -307,6 +329,9 @@ export async function runHook() {
             text: input.lastUserInput,
             // The turn runs in the nearest agy (a pps worker), not the presence's front.
             owner: agyOwner(),
+            // The conversation a /clear left: this record's, or the one its start recorded.
+            previous:
+              previous?.replaces ?? sessions(project, { host: 'antigravity' }).connection(id)?.cleared,
           }),
         );
       // The one-line summary only for a conversation that works in a work session; any other, or a

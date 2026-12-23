@@ -377,10 +377,11 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 ## 0.12.0에서 바뀐 것
 
 - 컨텍스트 알림: 마지막 저장이나 알림 뒤로 컨텍스트가 10만 토큰 넘게 늘면 다음 턴 시작에 저장을 권한다(`core/turn-tail.mjs`, `.head/state/turn-tail/`). 늘지 않은 턴에는 아무것도 넣지 않는다.
-- `context.md`와 복원: `context.md` 맨 앞 메타의 `pins`에 적은 문서를 시작·/clear·압축·`load` 때 함께 넣는다. 재개 때는 마지막으로 받은 뒤 바뀐 것만 넣는다. 복원 블록은 첫 기록을 읽으라고 하지 않고 `context.md`를 먼저 보게 한다.
+- `context.md`와 복원: `context.md` 맨 앞 메타의 `pins`에 적은 문서를 시작·/clear·압축·`load` 때 함께 넣는다. Antigravity는 큰 도구 답을 파일로 빼므로 `load`·`create` 답에는 넣지 않고 바로 다음 PreInvocation이 한 번 넣는다. 재개 때는 마지막으로 받은 뒤 바뀐 것만 넣는다. 복원 블록은 첫 기록을 읽으라고 하지 않고 `context.md`를 먼저 보게 한다.
 - 선택형 위키(`core/wiki.mjs`): `wiki/root.md`를 만든 작업에서만 연다. 정본은 마크다운이고 색인은 `~/.local/share/head/<h>/head.sqlite`에 둔다. 위키가 없으면 색인 파일도 만들지 않는다.
 - 할 일: `todo add`에 `due`와 `kind`가 필수다. 기한 지난 할 일이 있으면 작업 브랜치를 닫는 저장과 새 할 일을 막고, `defer`·`drop`으로 정리한다. `scripts/todo-due.mjs`는 전 작업 세션의 기한 된 할 일을 읽기 전용으로 낸다.
 - 관리 TF: `status`와 현황판의 구성원 줄에 앱 프로세스가 살아 있는지, 컨텍스트 크기, 마지막 오류, 자동 컴팩트가 꺼졌다는 경고를 보인다(모르는 값은 뺀다). 현황판 글과 사용자에게 올리는 글의 기준을 "그동안의 일을 모르는 사용자가 읽고 정할 수 있게"로 바꾸고, 정할 것은 대화에서 한 주제씩 묻는다.
+- 자기 상태 보고: 복원만 한 턴은 꼬리표가 무엇이든 앞 보고를 남긴다(오류·중단, 실제 행동, 앞 보고 없음은 새 보고). `/clear`로 새 ID가 된 대화는 앞 대화의 마지막 보고를 이어받는다(연결 파일의 `cleared`, Antigravity 등록의 `replaces`).
 - 사람 대화용 지침: `.head/config.json`의 `"person_instructions": {"file": "<프로젝트 안 상대 경로>", "hosts": ["codex", "antigravity"]}`. 그 앱의 시작 훅이 사람이 연 대화에만 넣는다. Codex는 시작·/clear·압축에, Antigravity는 시작·압축 뒤와 아직 받지 않은 대화의 다음 턴에 한 번 넣는다(`AGENT_TASK_WORKER=1`이면 넣지 않음). 프로젝트 밖 경로나 절대 경로면 설정 오류로 멈춘다. Claude Code에는 넣지 않는다.
 - Antigravity: 서브에이전트를 `rootConversationId`로 먼저 가린다. `.head`가 있는 프로젝트에서 계획 아티팩트(`ArtifactMetadata`가 있거나 아티팩트 폴더 바로 아래 `.md`)를 쓰면 거절하고 작업 세션 문서로 안내한다. `HEAD_CONTEXT_OFF=1`이면 훅이 입력을 읽지 않고 끝나 아무것도 등록하지 않는다.
 - 서버 안내문: Antigravity의 `swarm` 안내를 없애고 `invoke_subagent`(기본)와 `fork_run`을 적었다. Codex에는 위임을 미리 요청한다는 한 줄을 더했다. 길이는 Claude Code 3,702 / Codex 3,652 / Antigravity 3,781자.

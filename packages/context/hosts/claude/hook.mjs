@@ -122,6 +122,8 @@ try {
           text: input.prompt,
           owner: row ? { pid: row.pid, start: row.procStart } : {},
           autoCompactOff: autoCompactOff(),
+          // The conversation /clear replaced, as its start hook recorded it.
+          previous: sessions(project, { host: 'claude' }).connection(input.session_id)?.cleared,
         });
       });
       let grown = '',

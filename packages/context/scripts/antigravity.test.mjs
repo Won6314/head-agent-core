@@ -19,6 +19,7 @@ import { instructionLine } from '../core/instruction.mjs';
 import { take as takeCodex } from '../hosts/codex/threads.mjs';
 import { register as registerClaudeSend } from '../hooks/conversations.mjs';
 import { locations } from '../core/storage.mjs';
+import { readSeen } from '../core/turn-tail.mjs';
 import { agyOwner } from '../hosts/antigravity/process.mjs';
 import { appOf } from './tf.mjs';
 import { processBirth } from '../core/platform.mjs';
@@ -1017,4 +1018,64 @@ test('HEAD_CONTEXT_OFF=1: the Antigravity hook reads, registers and says nothing
     assert.deepEqual(hook(dir, data, { hookEventName }, { HEAD_CONTEXT_OFF: '1' }), []);
   assert.deepEqual(fs.readdirSync(data), []);
   assert.deepEqual(fs.readdirSync(path.join(dir, '.head')), before);
+});
+test('Antigravity: a load in the middle leaves the fixed documents out; the next invocation puts them in once, then nothing', () => {
+  const dir = fresh(),
+    data = path.join(dir, 'data'),
+    store = sessions(dir, { host: 'antigravity' }),
+    self = { host: 'antigravity', id: 'c1' };
+  const pinned = (name, text) => {
+    const folder = path.join(locations(dir).topics, name);
+    fs.mkdirSync(path.join(folder, 'work'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'context.md'), `---\npins:\n  - work/doc.md\n---\n# ${name}\n\n방향-${name}\n`);
+    fs.writeFileSync(path.join(folder, 'work/doc.md'), text);
+    return path.join(folder, 'work/doc.md');
+  };
+  const file = pinned('secretary', `PIN-BODY\n${'비서 자료 한 줄\n'.repeat(2300)}`);
+  pinned('second', 'SECOND-BODY');
+  fs.mkdirSync(path.join(locations(dir).topics, 'plain'));
+  fs.writeFileSync(path.join(locations(dir).topics, 'plain/context.md'), '# plain\n\n방향\n');
+  const next = (invocationNum = 1, env = {}) => hook(dir, data, { invocationNum }, env);
+  const given = (list, word) => {
+    assert.ok(list.length && list.every((text) => text.startsWith('(고정 문서 ')), list.join('\n').slice(0, 200));
+    assert.equal(list.join('\n').split(word).length - 1, 1);
+  };
+  hook(dir, data, { hookEventName: 'SessionStart' });
+  assert.deepEqual(next(0), []);
+  const answer = store.load({ name: 'secretary', conversation_id: 'c1' });
+  assert.match(answer, /방향-secretary/);
+  assert.doesNotMatch(answer, /PIN-BODY|고정 문서/);
+  assert.ok(Buffer.byteLength(answer) < 10_000);
+  assert.ok(readSeen(dir, self).context);
+  assert.equal(readSeen(dir, self).pins, undefined);
+  // A worker's conversation gets none, and it does not count as given.
+  assert.deepEqual(next(1, { AGENT_TASK_WORKER: '1' }), []);
+  given(next(1), 'PIN-BODY');
+  assert.ok(readSeen(dir, self).pins['work/doc.md']);
+  assert.deepEqual([next(2), next(0), next(1)], [[], [], []]);
+  // Loaded again, or changed since: it was given.
+  store.load({ name: 'secretary', conversation_id: 'c1' });
+  fs.appendFileSync(file, 'more\n');
+  assert.deepEqual(next(1), []);
+  // Another work session's document of the same path is another document; create leaves its own out too.
+  store.load({ name: 'second', conversation_id: 'c1' });
+  given(next(3), 'SECOND-BODY');
+  assert.deepEqual(next(0), []);
+  assert.doesNotMatch(store.create({ name: 'made', context: '---\npins:\n  - none.md\n---\n# made\n\n방향', conversation_id: 'c1' }), /none\.md/);
+  given(next(1), '파일 없음');
+  assert.deepEqual(next(1), []);
+  store.load({ name: 'plain', conversation_id: 'c1' });
+  assert.deepEqual([next(1), next(0)], [[], []]);
+  // A document that never finds room is not asked for on every invocation.
+  store.load({ name: 'secretary', conversation_id: 'c1' });
+  fs.writeFileSync(file, 'x'.repeat(50_000));
+  assert.match(next(1).join('\n'), /자리가 모자라/);
+  assert.deepEqual([next(1), next(0)], [[], []]);
+  // The open wiki's root goes in the same way.
+  const wiki = path.join(locations(dir).topics, 'plain/wiki');
+  fs.mkdirSync(wiki, { recursive: true });
+  fs.writeFileSync(path.join(wiki, 'root.md'), '# 위키\n\nROOT-BODY\n');
+  assert.doesNotMatch(store.load({ name: 'plain', conversation_id: 'c1' }), /ROOT-BODY/);
+  given(next(1), 'ROOT-BODY');
+  assert.deepEqual([next(1), next(0)], [[], []]);
 });

@@ -12,6 +12,7 @@ import {
   endReport,
   reportOf,
 } from '../core/self-report.mjs';
+import { sessions } from '../core/sessions.mjs';
 import * as T from '../core/tf.mjs';
 import { hold } from '../core/lock.mjs';
 import { processStart, processBirth } from '../core/platform.mjs';
@@ -210,7 +211,7 @@ test('U3 maintenanceInput: the six restore-only inputs; not the compaction input
     assert.equal(maintenanceInput(text), false, String(text).slice(0, 20));
 });
 
-test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; a turn that only restored keeps last; /clear opens a new file; a second start overwrites', () => {
+test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; a turn that only restored keeps last; a new id opens a new file; a second start overwrites', () => {
   const dir = project();
   claudeOwner('c1');
   // T1
@@ -264,12 +265,14 @@ test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; a turn tha
   const again = readReport(dir, 'claude', 'c1');
   assert.ok(again.active.startedAt > first);
   assert.deepEqual(again.last, before);
-  // T8: after /clear the new id gets its own file (mobile chat's first input: maintenance, last stays null)
+  // T8: a new id gets its own file; with no conversation known to be the one it replaced there is no last report to
+  // keep, so the restore-only turn is a report of its own
   const old = fs.readFileSync(reportPath(dir, 'claude', 'c1'), 'utf8');
   claudeOwner('c2');
   clean(claude.start(dir, 'c2', CLEAR_INPUT));
   clean(claude.stop(dir, 'c2', '복원했습니다.'));
-  assert.deepEqual([readReport(dir, 'claude', 'c2').active, readReport(dir, 'claude', 'c2').last], [null, null]);
+  f = readReport(dir, 'claude', 'c2');
+  assert.deepEqual([f.active, { ...f.last, at: 0 }], [null, { at: 0, outcome: 'ok', kind: null, line: null }]);
   assert.equal(fs.readFileSync(reportPath(dir, 'claude', 'c1'), 'utf8'), old);
   clean(claude.start(dir, 'c2'));
   clean(claude.stop(dir, 'c2', '[[status: report | 새 대화]]'));
@@ -445,16 +448,19 @@ test('U16 a maintenance turn: ended by itself or still running, the last report 
   putReport(dir, 'codex', 'm2', { active: active(S, { maintenance: true }), last: WAIT });
   codexRollout(dir, 'm2', [ev(S + 1000, 'task_complete')]);
   assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm2' }), kept);
+  putReport(dir, 'codex', 'm5', { active: active(S, { maintenance: true }) });
+  codexRollout(dir, 'm5', [ev(S + 1000, 'task_complete')]);
+  assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm5' }), ENDED('ok', 'closed'));
   putReport(dir, 'codex', 'm3', { active: active(S, { maintenance: true }), last: WAIT });
   assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm3' }), { running: false, maintenance: true, last: WAIT, ...UNKNOWN });
 });
 
-test('a restore-only turn: a failure, done/report/wait or something done is a report of its own; only waiting keeps the last', () => {
+test('a restore-only turn keeps the last report whatever its status line says; a failure, something done or no last report makes one of its own', () => {
   const dir = project();
   const owner = { pid: process.pid, start: processStart(process.pid) };
   const me = { host: 'claude', id: 'r1' };
-  const turn = (end) => {
-    putReport(dir, 'claude', 'r1', { last: WAIT });
+  const turn = (end, before = WAIT) => {
+    putReport(dir, 'claude', 'r1', { last: before });
     startReport(dir, { ...me, text: IDLE_CLEAR_INPUT, owner });
     endReport(dir, { ...me, outcome: 'ok', ...end });
     const { outcome, kind, error } = readReport(dir, 'claude', 'r1').last;
@@ -466,14 +472,107 @@ test('a restore-only turn: a failure, done/report/wait or something done is a re
   assert.deepEqual(turn({ text: '[[status: ask | 무엇을 할까요]]' }), last);
   assert.deepEqual(turn({ text: '[[status: ask | 무엇을 할까요]]', acted: true }), ['ok', 'ask']);
   assert.deepEqual(turn({ text: '고쳤습니다.', acted: true }), ['ok', null]);
-  for (const kind of ['done', 'report']) assert.deepEqual(turn({ text: `[[status: ${kind}]]` }), ['ok', kind]);
-  turn({ text: '[[status: wait | 새로 기다림]]' });
-  assert.equal(readReport(dir, 'claude', 'r1').last.line, '새로 기다림');
+  for (const kind of ['done', 'report', 'wait', 'ask']) {
+    const text = `[[status: ${kind} | 새 줄]]`;
+    turn({ text });
+    assert.deepEqual(readReport(dir, 'claude', 'r1').last, WAIT, kind);
+    assert.deepEqual(turn({ text, acted: true }), ['ok', kind]);
+    assert.deepEqual(turn({ text }, null), ['ok', kind]);
+  }
   assert.deepEqual(turn({ outcome: 'error' }), ['error', null]);
   assert.deepEqual(turn({ outcome: 'interrupted' }), ['interrupted', null]);
   assert.deepEqual(turn({ text: '복원', error: { at: Date.now() + 1, text: 'Prompt is\ntoo long' } }), ['error', null, 'Prompt is too long']);
   // An error from before this turn is not this turn's.
   assert.deepEqual(turn({ text: '복원했습니다.', error: { at: S, text: 'old' } }), last);
+});
+
+test('startReport previous: the last report of the conversation /clear replaced goes on until this one has its own', () => {
+  const dir = project();
+  const owner = { pid: process.pid, start: processStart(process.pid) };
+  const me = { host: 'claude', id: 'n1' };
+  const REPORT = { ...WAIT, kind: 'report', line: '앞 보고' };
+  putReport(dir, 'claude', 'old', { last: REPORT });
+  putReport(dir, 'claude', 'empty');
+  putReport(dir, 'codex', 'other', { last: REPORT });
+  const begin = (previous) => {
+    fs.rmSync(reportPath(dir, 'claude', 'n1'), { force: true });
+    startReport(dir, { ...me, text: IDLE_CLEAR_INPUT, owner, previous });
+    return readReport(dir, 'claude', 'n1').last;
+  };
+  for (const none of [undefined, null, [], 'absent', 'empty', 'other', 'n1', '../old', [null, 7]]) assert.equal(begin(none), null);
+  for (const from of ['old', ['old'], ['absent', 'empty', 'old']]) assert.deepEqual(begin(from), REPORT);
+  const ended = (end) => {
+    begin('old');
+    endReport(dir, { ...me, outcome: 'ok', ...end });
+    return readReport(dir, 'claude', 'n1').last;
+  };
+  for (const kind of ['done', 'report']) assert.deepEqual(ended({ text: `[[status: ${kind} | 복원 완료]]` }), REPORT);
+  assert.equal(ended({ text: '[[status: done | 고침]]', acted: true }).line, '고침');
+  assert.equal(ended({ outcome: 'error' }).outcome, 'error');
+  assert.equal(ended({ outcome: 'interrupted' }).outcome, 'interrupted');
+  // Its own last report comes first.
+  startReport(dir, { ...me, text: 'hi', owner, previous: 'old' });
+  assert.equal(readReport(dir, 'claude', 'n1').last.outcome, 'interrupted');
+  assert.deepEqual(readReport(dir, 'claude', 'old').last, REPORT);
+});
+
+test('/clear with a new id, the three hooks: a turn that only restores keeps the report of the conversation it replaced', () => {
+  const dir = project();
+  sessions(dir).create({ name: 'demo', context: '# demo\n\n방향', conversation_id: 'maker' });
+  const REPORT = '[[status: report | 앞 보고]]',
+    RESTORED = '복원했습니다.\n[[status: done | 복원 완료]]';
+  const startFile = (host, id, value) => {
+    const file = path.join(dir, '.head/state/start', `${host}-${id}.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value));
+    return file;
+  };
+  const check = (host, start, stop) => {
+    const before = readReport(dir, host, 'a1').last;
+    assert.equal(before.line, '앞 보고');
+    start(IDLE_CLEAR_INPUT);
+    assert.deepEqual(readReport(dir, host, 'a2').last, before, host);
+    stop(RESTORED);
+    assert.deepEqual(readReport(dir, host, 'a2').last, before, host);
+    start('다음 일');
+    stop('[[status: done | 새 일]]');
+    assert.equal(readReport(dir, host, 'a2').last.line, '새 일', host);
+  };
+  // Claude: the app's process keeps its registry row, now with the new id.
+  const begin = (id, source) => clean(claudeHook(dir, { hook_event_name: 'SessionStart', session_id: id, source }, 'session'));
+  claudeOwner('a1');
+  sessions(dir).load({ name: 'demo', conversation_id: 'a1' });
+  begin('a1', 'startup');
+  clean(claude.start(dir, 'a1'));
+  clean(claude.stop(dir, 'a1', REPORT));
+  claudeOwner('a2');
+  begin('a2', 'clear');
+  check('claude', (text) => clean(claude.start(dir, 'a2', text)), (text) => clean(claude.stop(dir, 'a2', text)));
+  claudeOwner(null);
+  // Codex: the client's start file names it; once that is gone, the connection does.
+  sessions(dir, { host: 'codex' }).load({ name: 'demo', conversation_id: 'a1' });
+  clean(codex.start(dir, 'a1'));
+  clean(codex.stop(dir, 'a1', REPORT));
+  const file = startFile('codex', 'a2', { previous: 'a1' });
+  clean(codexHook(dir, 'session', { hook_event_name: 'SessionStart', session_id: 'a2', source: 'clear' }));
+  const turn = [(text) => clean(codex.start(dir, 'a2', text)), (text) => clean(codex.stop(dir, 'a2', text))];
+  check('codex', ...turn);
+  fs.rmSync(file);
+  fs.rmSync(reportPath(dir, 'codex', 'a2'));
+  check('codex', ...turn);
+  // Antigravity: the start file is read once, at the start; the conversation's record keeps it.
+  const o = { data: fresh('agydata') };
+  const answer = (text) => ({ transcriptPath: agyRows(dir, [userInput('hi'), { type: 'PLANNER_RESPONSE', content: text }]) });
+  sessions(dir, { host: 'antigravity' }).load({ name: 'demo', conversation_id: 'a1' });
+  clean(agy.start(dir, 'a1', 'hi', {}, o));
+  clean(agy.stop(dir, 'a1', 'NO_TOOL_CALL', answer(REPORT), o));
+  startFile('antigravity', 'a2', { previous: 'a1' });
+  clean(agyHook(dir, { conversationId: 'a2', hookEventName: 'SessionStart' }, o));
+  check(
+    'antigravity',
+    (text) => clean(agy.start(dir, 'a2', text, {}, o)),
+    (text) => clean(agy.stop(dir, 'a2', 'NO_TOOL_CALL', answer(text), o)),
+  );
 });
 
 test('the physical state beside the report: the owner kept after the end, the context size, the error in one line, compaction off', () => {

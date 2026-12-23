@@ -118,9 +118,21 @@ export function parseStatusFooter(text) {
 // An input that only restores the conversation after mobile chat compacted or cleared it (core/instruction.mjs).
 export { maintenanceInput };
 
+// The last report of the first of `previous` that has one, or null.
+function inherited(project, host, id, previous) {
+  for (const from of [previous].flat()) {
+    if (typeof from !== 'string' || !ID.test(from) || from === id) continue;
+    const last = readReport(reportFile(project, host, from), host, from)?.value.last;
+    if (last) return last;
+  }
+  return null;
+}
+
 // The start hook: the turn running now. owner: the app process that runs the conversation ({pid, start});
 // without its pid nothing is written (a turn left open with no owner to check would never end).
-export function startReport(project, { host, id, text, owner, autoCompactOff } = {}) {
+// previous: the conversation a /clear replaced with this one (an id, or a list of them, nearest first). While this
+// one has no last report of its own it goes on from that one's.
+export function startReport(project, { host, id, text, owner, autoCompactOff, previous } = {}) {
   if (!kept(project) || !id || !owner?.pid) return;
   const maintenance = (typeof text === 'string' && text.trim() === '/compact') || maintenanceInput(text);
   const file = reportFile(project, host, id);
@@ -130,7 +142,7 @@ export function startReport(project, { host, id, text, owner, autoCompactOff } =
     host,
     id,
     active: { startedAt: Date.now(), ownerPid: owner.pid, ownerStart: start, maintenance },
-    last: was.last,
+    last: was.last ?? inherited(project, host, id, previous),
     ...facts(was, { owner: { pid: owner.pid, start }, autoCompactOff }),
   });
 }
@@ -141,9 +153,9 @@ export const reportOwner = (project, { host, id }) =>
 // The end hook: outcome ok (text: the answer, its status line read), error or interrupted. tokens, error ({at, text}:
 // the last error the turn did not get over) and acted come from core/turn-tail.mjs, all left out when it could not
 // be read; an error of this turn makes the outcome error whatever the hook said. A turn that only restored
-// (maintenance: nothing done, waiting for the user again) keeps the last report as it was; one that failed, said
-// done, report or wait, or acted is a report of its own. The file is written again all the same (its mtime says a
-// hook saw the turn).
+// (maintenance: ended well, nothing done) keeps the last report as it was, whatever its status line says of the
+// restoring; one that failed or acted, or that has no last report to keep, is a report of its own. The file is
+// written again all the same (its mtime says a hook saw the turn).
 export function endReport(
   project,
   { host, id, outcome, text, maintenanceHint, tokens = null, error = null, acted = false, autoCompactOff } = {},
@@ -159,7 +171,7 @@ export function endReport(
   const said = outcome === 'ok' ? parseStatusFooter(text) : { kind: null, line: null };
   const why = outcome === 'error' && failed ? Array.from(oneLine(failed.text)).slice(0, ERROR_MAX).join('') : '';
   const maintenance = was.active?.maintenance === true || maintenanceHint === true;
-  const restoredOnly = maintenance && outcome === 'ok' && !(said.kind && said.kind !== 'ask') && !acted;
+  const restoredOnly = maintenance && outcome === 'ok' && !acted && Boolean(was.last);
   const last = restoredOnly
     ? was.last
     : { at: Date.now(), outcome, kind: said.kind, line: said.line, ...(why ? { error: why } : {}) };
@@ -232,9 +244,10 @@ export function reportOf(project, { host, id, idleSince } = {}) {
       return {
         running: false,
         maintenance: false,
-        // A restoring turn that ended by itself did no more than restore, as far as can be told.
+        // A restoring turn that ended by itself did no more than restore, as far as can be told: the last report
+        // stays, when there is one (as endReport).
         last:
-          maintenance && ended.outcome === 'ok'
+          maintenance && ended.outcome === 'ok' && last
             ? last
             : { at: null, outcome: ended.outcome, kind: null, line: null, derived: ended.derived },
         ...known,
