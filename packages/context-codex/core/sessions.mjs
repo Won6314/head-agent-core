@@ -411,8 +411,10 @@ export function sessions(
     return place && activeWiki(project, place.session, place.stem);
   };
   // A tool answer that holds the work context, with the fixed documents of the conversation's place after it and what
-  // is wrong with its wiki.
-  const withFixed = (text, conversation_id) => {
+  // is wrong with its wiki. Antigravity moves a large tool answer to a file the model does not read: there the
+  // documents stay out, not counted as seen, and its next PreInvocation puts them in (hosts/antigravity/hook.mjs).
+  // before: the conversation's connection before this call; the documents seen at another place are not this one's.
+  const withFixed = (text, conversation_id, before) => {
     const place = conversation_id && locate({ conversation_id });
     if (!place) return text;
     let check = '';
@@ -420,6 +422,19 @@ export function sessions(
       const wiki = activeWiki(project, place.session, place.stem);
       check = startWiki(project, { host, id: conversation_id }, wiki, { tool: true });
     });
+    if (host === 'antigravity') {
+      const bound = connection(conversation_id),
+        moved = before?.session !== bound?.session || (before?.branch ?? null) !== (bound?.branch ?? null);
+      aside(() =>
+        markSeen(
+          project,
+          { host, id: conversation_id },
+          { context: contextSeen(place.session), ...(moved ? { root: undefined, pins: undefined } : {}) },
+          { tool: true },
+        ),
+      );
+      return [text, check].filter(Boolean).join('\n\n');
+    }
     const { parts, seen } = fixedBundle(project, place);
     aside(() =>
       markSeen(project, { host, id: conversation_id }, { context: contextSeen(place.session), ...seen }, { tool: true }),
@@ -848,9 +863,10 @@ export function sessions(
     },
     // The load tool's answer carries the work session's fixed documents and memory; the loads inside
     // branch do not (they would go in again on every branch opened).
-    load: (args = {}) =>
-      [
-        withFixed(load(args), args.conversation_id),
+    load: (args = {}) => {
+      const before = connection(args.conversation_id);
+      return [
+        withFixed(load(args), args.conversation_id, before),
         memoryPart({
           conversation_id: args.conversation_id,
           session: connection(args.conversation_id)?.session,
@@ -858,7 +874,8 @@ export function sessions(
         }),
       ]
         .filter(Boolean)
-        .join('\n\n'),
+        .join('\n\n');
+    },
     save,
     todo,
     conversations,
@@ -894,7 +911,8 @@ export function sessions(
       }
       fs.writeFileSync(path.join(dir, 'context.md'), context, { flag: 'wx' });
       withGraph(project, () => {}, [path.join(dir, 'context.md')]);
-      return withFixed(load({ name, conversation_id }), conversation_id);
+      const before = connection(conversation_id);
+      return withFixed(load({ name, conversation_id }), conversation_id, before);
     },
     branch({ action, branch, parent, goal, conversation_id, reason }) {
       if (action === 'attach') {
@@ -1057,12 +1075,15 @@ export function sessions(
         .filter((l) => l.kind === 'continued' || l.kind === 'clear')
         .map((l) => l.conversation_id)
         .filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id));
-      bind(
-        place.session,
-        place.stem,
-        conversation_id,
-        previous.length ? { ...info, memory: m, previous } : { ...info, memory: m },
-      );
+      // `previous` holds both kinds; the one a /clear replaced is also kept by itself, for its report
+      // (core/self-report.mjs startReport).
+      const cleared = origins.find((l) => l.kind === 'clear')?.conversation_id;
+      bind(place.session, place.stem, conversation_id, {
+        ...info,
+        memory: m,
+        ...(previous.length ? { previous } : {}),
+        ...(previous.includes(cleared) ? { cleared } : {}),
+      });
       return place;
     },
     // What a turn's start tells a conversation whose context grew by `grown` tokens since its last save or notice

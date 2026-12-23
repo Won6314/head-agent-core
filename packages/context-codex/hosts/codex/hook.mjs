@@ -240,11 +240,19 @@ try {
   else if (input.hook_event_name === 'UserPromptSubmit' && part === 'inbox' && id && project && !input.agent_id) {
     told(() => {
       const engine = engineOf();
+      // The conversation /clear replaced: the start file's, or the one its start hook recorded.
+      let start = null;
+      try {
+        start = readStart(project, id, 'codex');
+      } catch {
+        /* a bad start file is told by the session part */
+      }
       startReport(project, {
         host: 'codex',
         id,
         text: input.prompt,
         owner: engine.pid ? { pid: engine.pid, start: processStart(engine.pid) } : {},
+        previous: start?.previous ?? sessions(project, { host: 'codex' }).connection(id)?.cleared,
       });
     });
     // Written again on every prompt. A conversation whose start hook wrote none (hooks
