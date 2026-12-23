@@ -8,27 +8,30 @@ import { MAP_CHARS } from './graph.mjs';
 export const INSTRUCTIONS = `Load the start-job skill first when starting work. A conversation that was told at startup that it is not connected to a work session loads it on receiving the first message too.
 
 Work Session
-- What: a bundle of work that will be continued in the next conversation or keeps being used. Its purpose is in context.md. What the host calls a "session" is this conversation and is different from a work session.
-- When: an unconnected conversation proposes one while answering the first message (start-job). Whether the work is to be continued is decided by the user; context.md is edited after the user agrees.
+- What: a bundle of work that will be continued in the next conversation or keeps being used. Its purpose and settled criteria are in context.md. What the host calls a "session" is this conversation and is different from a work session.
+- When: an unconnected conversation proposes one while answering the first message (start-job). Whether the work is to be continued is decided by the user; update working status in context.md in place, and change what the user settled only after the user agrees.
 
 Work Branch
 - What: one piece of work opened and closed inside a work session. Several can be open at the same time; closing merges it into the branch it was opened from (main if none) and returns this conversation there.
-- When: open one when starting aligned work that is to be continued (start-job): \`save\` with a new \`branch\` name; work that ends quickly need not have one. If the loaded working context has a work branch to continue, pick it and continue.
+- When: open one when starting aligned work that is to be continued (start-job): \`save\` with a new \`branch\` name. If the loaded working context has a work branch to continue, pick it and continue.
 
 Save
 - What: one record on a work branch or main, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
 - When: leave one when a result or decision arises. Write file paths anywhere in a record as full paths starting with \`~/\`. Every save names its \`branch\` (null only for main) and \`files\` ([] only when none). \`next\`, \`recap\` and the living outline follow the save tool.
-- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. Move work that has grown to work/<work name>/ and also fix the paths in the records that pointed to those files. When delegating to a fork or agent, set the result file path by this rule.
+- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. When delegating to a fork or agent, set the result file path by this rule.
 
 Read
 - When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`read(action: find)\` with one or two words from the question, then \`read(action: recent)\` if nothing matches. A living outline that the context links is read first (start-job).
 
 Todo
-- What: work to do later that stays on the work session, even when a work branch closes.
-- When: when the user says to do something later or deferred work arises (\`todo add\`); \`todo done\` when it is finished.
+- What: work for a later date, kept on the work session. What this work does next goes in \`next\`.
+- When: the user defers something or later work arises (\`todo add\` with \`due\` and \`kind\`). One past its date is settled first: \`done\`, \`defer\` or \`drop\`.
 
 Memory
-- When: the user corrects you or settles a preference, or an option is rejected or a pitfall found that a new conversation would get wrong: follow the memory tool.
+- When: the user corrects how you talk or work, whatever the topic: follow the memory tool. Figures and criteria of a task go in its own document.
+
+Wiki
+- When: only a large task without a product graph whose criteria interlock across several documents (start-job).
 
 Other Conversations
 - When: to pass a message to another conversation or know what it is doing, look at the list (\`conversations\`) first, and give its recipient as it is to this app's send tool.`;
@@ -38,7 +41,8 @@ export const APP_INSTRUCTIONS = {
   antigravity: `Tools in this app (Antigravity)
 - Call the record tools as the tools of the plugin MCP server head-context_session, through call_mcp_tool.
 - Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (the ACP client that holds the conversation wakes it, or a terminal conversation that has finished wake registration is woken right away) or queued (received at the next input). An ACP conversation with no client that wakes it, an unregistered terminal conversation, and the desktop app are queued.
-- Fork (calling a subagent so that it takes over this conversation's context): swarm with action "add", fork "coordinator", and the command with its return format in brief; wait for the reply within the same turn (schedule, then read_board). The swarm fork has file and command tools but no MCP servers; MCP-dependent work stays in this conversation or goes to an agent.`,
+- Agent (calling a subagent with a new context): invoke_subagent, the default way to delegate. It returns its result with send_message.
+- Fork (calling a subagent so that it takes over this conversation's context): fork_run, where installed, only for work that needs this whole conversation. It starts after this turn ends; the result arrives as a new input.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
 - Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps. Fork an execution when doing it here would pull a lot of intermediate output into this conversation: long fix-and-rerun loops where only the final working result matters, many steps you will not judge from, or large raw output a script cannot reduce. Every fork call re-reads this conversation's whole context, so it pays off only when it keeps tens of thousands of tokens out of here; otherwise do the execution directly.
@@ -46,7 +50,8 @@ export const APP_INSTRUCTIONS = {
   codex: `Tools in this app (Codex)
 - Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Codex's send_message_to_thread cannot send to Claude Code conversations, so use send for messages between conversations.
 - Default fork (calling a subagent so that it takes over this conversation's context): spawn_agent with fork_turns "all" (the default). The same model takes over this conversation, so it does not cross apps.
-- Agent (calling a subagent with a new context): spawn_agent with fork_turns "none". Give the brief in message.`,
+- Agent (calling a subagent with a new context): spawn_agent with fork_turns "none". Give the brief in message.
+- In the main conversation, delegation is requested here: when the start-job execution mode calls for a fork or an agent, spawn it without a further request from the user, and collect its result with wait_agent before ending the turn.`,
 };
 // The instructions one app's model reads: the shared part, then that app's part (none for a
 // host without one).

@@ -5,7 +5,7 @@ import { readStart } from '../../core/start.mjs';
 import { recentPart } from './recent.mjs';
 import { HOOK_BUDGET, UNCONNECTED, resumePart } from '../../core/recovery.mjs';
 import { instructionsFor, SUBAGENT_NOTICE } from '../../core/mcp.mjs';
-import { guide, refreshCore, coreParts } from '../../core/project.mjs';
+import { guide, refreshCore, coreParts, personPart } from '../../core/project.mjs';
 import { register, registered } from './register.mjs';
 import { engineOf } from './mode.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
@@ -22,6 +22,7 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 // hooks/codex-hooks.json turns its output cap off.
 // SessionStart (`start`: one process gives the parts below joined, in this order; a failed part
 // is one line in its place and the others still go in. Each part also runs alone by its name):
+//   person       — the project's own instructions for a conversation a person opened (core/project.mjs personPart).
 //   core         — the core instructions, whole.
 //   instructions — what the tool server says about its tools (Codex does not give a
 //     server's instructions to the model at the start).
@@ -72,7 +73,7 @@ const out = (text, event = 'SessionStart', tail = '') => {
 };
 // The SessionStart parts, in the order their texts go in. `start` runs them all in one process
 // (what hooks/codex-hooks.json runs); each name alone runs that part (tests, the graph run).
-const START_PARTS = ['core', 'instructions', 'session', 'pins', 'memory', 'context', 'recovery', 'tf'];
+const START_PARTS = ['person', 'core', 'instructions', 'session', 'pins', 'memory', 'context', 'recovery', 'tf'];
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const told = (fn) => {
   try {
@@ -128,9 +129,10 @@ function startState(input) {
 function startPart(name, s) {
   const { input, project, source, id, quiet } = s;
   // An older Node cannot read the work session: one line says why (the core and the guide still go in).
-  if (name !== 'core' && name !== 'instructions' && runtimeProblem())
+  if (!['person', 'core', 'instructions'].includes(name) && runtimeProblem())
     return name === 'session' ? runtimeProblem() : null;
   if (!id || !project) return null;
+  if (name === 'person') return quiet || input.agent_id ? null : personPart(project, 'codex') || null;
   if (name === 'core') return quiet ? null : coreParts(project)[0] || '';
   if (name === 'instructions') return quiet ? null : instructionsFor('codex');
   if (name === 'tf') {

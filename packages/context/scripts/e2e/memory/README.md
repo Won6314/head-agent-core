@@ -40,7 +40,7 @@ node same.mjs "$ROOT4/base/packages/context" "$PKG" "$ROOT4"                    
 | 5 | `same.mjs 5 codex/antigravity (hook level)` | 같은 입력을 두 판의 시작 hook script에 준다(앱 없음). 안내문은 Memory 절이 일부러 더해졌으므로 앞 판의 안내문을 이 판 것으로 바꿔 놓고 비교한다 |
 
 - 안내문이 바뀌므로 `../instructions-pps`의 K1~K3도 다시 돌린다. 격리 HOME에서 돌리려면 K1은 `env -i PATH=… HOME=<빈 폴더> CLAUDE_CODE_OAUTH_TOKEN=<access token>`, K2는 `env -i PATH=… HOME=<빈 폴더> CODEX_HOME=<auth.json 복사본(refresh 자리표시)만 든 폴더>`로 띄운다.
-- 확인하지 않는 것: Antigravity 하위 에이전트의 `memory` 호출(swarm fork에는 MCP 서버가 없다, `APP_INSTRUCTIONS.antigravity`). 하위 에이전트가 root 대화의 범위로 거절되는 것은 단위 시험이 도구 서버로 본다.
+- 확인하지 않는 것: Antigravity 하위 에이전트의 `memory` 호출(실제 앱에서 돌리지 않는다). 하위 에이전트가 root 대화의 범위로 거절되는 것은 단위 시험이 도구 서버로 본다.
 
 ## 남는 것
 

@@ -367,7 +367,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.doesNotMatch(skill, /apart from the single run below|A single change whose exact content/);
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
   assert.match(skill, /Reading the facts a judgment will use follows the `research` skill\./);
-  assert.match(INSTRUCTIONS, /- When: open one when starting aligned work that is to be continued \(start-job\): `save` with a new `branch` name; work that ends quickly need not have one\./);
+  assert.match(INSTRUCTIONS, /- When: open one when starting aligned work that is to be continued \(start-job\): `save` with a new `branch` name\./);
   // 0.10.12: the living outline rule is the save tool's; the shared text points there.
   assert.match(
     INSTRUCTIONS,
@@ -380,7 +380,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   );
   assert.match(
     skill,
-    /When loaded context or `context\.md` already links a living outline for the active work, read that outline first[^\n]+To find current or past work \(what was done, what was decided\), look first in the work session records with `read`: `read\(action: find\)` with one or two words from the question, and `read\(action: recent\)` if nothing matches\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\./,
+    /When loaded context or `context\.md` already links a living outline \(or the wiki root when one is open\) for the active work, read that outline first[^\n]+To find current or past work \(what was done, what was decided\), look first in the work session records with `read`: `read\(action: find\)` with one or two words from the question, and `read\(action: recent\)` if nothing matches\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\./,
   );
   assert.match(skill, /### Maintain a Living Outline for Evolving or Long-Running Deliverables/);
   for (const step of [
@@ -406,7 +406,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
     assert.doesNotMatch(INSTRUCTIONS, new RegExp(old, 'i'));
   assert.match(
     INSTRUCTIONS,
-    /\n\nTodo\n- What: work to do later that stays on the work session, even when a work branch closes\.\n- When: [^\n]+todo add[^\n]+todo done/,
+    /\n\nTodo\n- What: work for a later date, kept on the work session\.[^\n]+\n- When: [^\n]+todo add[^\n]+`done`, `defer` or `drop`\./,
   );
   assert.match(
     INSTRUCTIONS,
@@ -415,7 +415,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   const save = DEFINITIONS.find((t) => t.name === 'save').description;
   assert.match(
     INSTRUCTIONS,
-    /- Work files: when leaving work content as a file, put it at work\/YYYY-MM\/YYYY-MM-DD-<name>\.md in the work session folder \([^\n]+\)[^\n]+work\/<work name>\/[^\n]+set the result file path by this rule\./,
+    /- Work files: when leaving work content as a file, put it at work\/YYYY-MM\/YYYY-MM-DD-<name>\.md in the work session folder \([^\n]+\)[^\n]+set the result file path by this rule\./,
   );
   // 0.9.7: what a record is for and its fields; what to keep is the saver's judgment.
   assert.match(INSTRUCTIONS, /- What: one record on a work branch or main, read by the conversation that continues this work next\./);

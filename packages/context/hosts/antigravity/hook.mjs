@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sessions } from '../../core/sessions.mjs';
 import { activeWiki } from '../../core/wiki.mjs';
-import { coreParts, guide, refreshCore } from '../../core/project.mjs';
+import { coreParts, guide, personPart, refreshCore } from '../../core/project.mjs';
 import { instructionsFor, SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { UNCONNECTED, HOOK_BUDGET, resumePart } from '../../core/recovery.mjs';
 import { locations, takeNotices } from '../../core/storage.mjs';
@@ -11,7 +11,7 @@ import { runtimeProblem, processOf } from '../../core/platform.mjs';
 import { compactInstruction } from '../claude/compact.mjs';
 import { register, registered, replacedChain } from './register.mjs';
 import { writePresence, dropPresence, readPresence, take } from './threads.mjs';
-import { parentOf } from './subagent.mjs';
+import { parentOf, rootOf } from './subagent.mjs';
 import { asMessage } from '../../core/inbox.mjs';
 import { steps, checkpointOf, recentPart, agySaves } from './transcript.mjs';
 import { takeStart } from './start.mjs';
@@ -89,13 +89,16 @@ function wikiCheck(project, id, { session, stem }) {
   });
   return text;
 }
+// The conversation this one is a subagent of, or null. What agy says now (rootOf) comes before what was registered:
+// a subagent once registered as a person's conversation is put right. The messages are read once, at the first.
+const parentIn = (input, previous) =>
+  rootOf(input) ?? (previous && 'parent' in previous ? previous.parent : parentOf(input));
 // Stop is told apart from everything else the hook does: no presence, no inbox, no registration, no output.
 function stopTurn(input) {
   told(() => {
     const { conversationId: id, cwd: project } = input;
     const previous = registered(id);
-    const parent = previous && 'parent' in previous ? previous.parent : parentOf(input);
-    if (parent) return;
+    if (parentIn(input, previous)) return;
     const reason = input.terminationReason;
     const outcome = Object.hasOwn(STOP_OUTCOME, reason ?? '') ? STOP_OUTCOME[reason] : 'error';
     const self = { host: 'antigravity', id };
@@ -133,11 +136,12 @@ export async function runHook() {
     if (event === 'Stop') return stopTurn(input);
     const previous = registered(id);
     const start = event === 'SessionStart';
-    const parent = !start && previous && 'parent' in previous ? previous.parent : parentOf(input);
+    const parent = parentIn(input, start ? null : previous);
     const rows = steps(transcript),
       checkpoint = checkpointOf(rows);
     const restore = !start && checkpoint !== null && checkpoint !== previous?.checkpoint;
     const parts = [];
+    let person = false; // the project's person instructions are in this output
     if (parent) {
       dropPresence(project, id);
       if (start || restore) parts.push(SUBAGENT_NOTICE);
@@ -152,6 +156,17 @@ export async function runHook() {
         said: input.lastUserInput,
       });
       if (start) told(() => pruneReports(project));
+      // The project's instructions for a person's conversation: at a start, after a compaction, and once in a
+      // conversation that never got them (opened before the setting). A worker's conversation gets none.
+      if (process.env.AGENT_TASK_WORKER !== '1' && (start || restore || !previous?.person))
+        try {
+          const text = personPart(project, 'antigravity');
+          parts.push(text);
+          person = Boolean(text);
+        } catch (error) {
+          console.error(`head-context: ${error.message}`);
+          parts.push(`head-context: 사람 대화용 지침을 넣지 못했습니다: ${error.message}`);
+        }
       if (resumed && !runtimeProblem())
         try {
           const place = sessions(project, { host: 'antigravity' }).locate({
@@ -362,6 +377,7 @@ export async function runHook() {
       checkpoint: start || restore ? checkpoint : (previous?.checkpoint ?? null),
       parent: parent ?? null,
       ...(start ? { begun: true } : {}),
+      ...(person ? { person } : {}),
       ...((cleared ?? previous?.replaces) ? { replaces: cleared ?? previous.replaces } : {}),
     });
     if (seen && !parent) told(() => markSeen(project, { host: 'antigravity', id }, seen));

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { optionalRead, readSettings, atomicText, atomicJSON, noSymlink, projectRoot } from './storage.mjs';
+import { optionalRead, readSettings, atomicText, atomicJSON, noSymlink, projectRoot, locations } from './storage.mjs';
 import { locked } from './lock.mjs';
 // Project first run. Three steps, each asked once per project: setup (the core instructions
 // turned on for the project), method (the head-method add-on from the same marketplace,
@@ -178,6 +178,12 @@ export function refreshCore(project) {
 // The tag the first core part carries when given in parts; a conversation's records holding
 // it got the core from the start hook.
 export const CORE_MARK = '(HEAD Core 1/';
+// The project's own instructions for a conversation a person opened (.head/config.json person_instructions:
+// {file, hosts}), whole; '' when the project names none for this app. A file that cannot be read fails the caller.
+export function personPart(project, host) {
+  const { person } = locations(project);
+  return person?.hosts.includes(host) ? fs.readFileSync(person.file, 'utf8').trim() : '';
+}
 export function coreParts(project, count = 1, budget = Infinity) {
   if (firstRun(project).setup !== 'done') return [];
   const body = fs.readFileSync(CORE_SOURCE, 'utf8').trimEnd();

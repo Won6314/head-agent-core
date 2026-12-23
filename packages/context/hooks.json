@@ -12,7 +12,7 @@
   "head-context-pretool": {
     "PreToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "run_command|write_file",
         "hooks": [
           { "type": "command", "command": "node scripts/antigravity-pretool.mjs", "timeout": 10 }
         ]

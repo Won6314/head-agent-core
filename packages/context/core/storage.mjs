@@ -127,6 +127,19 @@ export function locations(project) {
       throw new Error('timezone은 IANA 시간대 이름이어야 합니다 (예: Asia/Seoul).');
     }
   }
+  // The project's own instructions for a conversation a person opened (core/project.mjs personPart), and the apps
+  // whose start hook puts them in.
+  const person = config.person_instructions;
+  if (person !== undefined) {
+    const inside =
+      typeof person?.file === 'string' && person.file && !path.isAbsolute(person.file)
+        ? path.relative(actual, path.resolve(actual, person.file))
+        : '';
+    if (!inside || inside === '..' || inside.startsWith('..' + path.sep) || path.isAbsolute(inside))
+      throw new Error('person_instructions.file은 프로젝트 안의 상대 경로여야 합니다.');
+    if (!Array.isArray(person.hosts) || !person.hosts.every((h) => typeof h === 'string' && /^[a-z][a-z0-9]*$/.test(h)))
+      throw new Error('person_instructions.hosts는 앱 이름 목록이어야 합니다 (예: ["codex", "antigravity"]).');
+  }
   // An absolute sessions_dir may spell the host's original project path, or a
   // sibling under the same shortcut. Resolve only their shared project ancestor;
   // never the record folder or a path component below that trusted boundary.
@@ -148,6 +161,7 @@ export function locations(project) {
     state: path.join(root, 'state'),
     standbyDays: config.standby_days,
     timezone: config.timezone,
+    person: person ? { file: path.resolve(actual, person.file), hosts: person.hosts } : null,
   };
 }
 export function recordFile(state, kind, id, host) {

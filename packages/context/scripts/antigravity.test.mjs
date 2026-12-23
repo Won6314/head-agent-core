@@ -107,7 +107,7 @@ const hook = (dir, data, input = {}, env = {}, error = false) => {
       invocationNum: 0,
       ...input,
     }),
-    env: { ...process.env, PLUGIN_DATA: data, ...env },
+    env: { ...process.env, AGENT_TASK_WORKER: '', PLUGIN_DATA: data, ...env },
     encoding: 'utf8',
   });
   assert.equal(r.status, 0);
@@ -723,7 +723,7 @@ test('PreToolUse decides', () => {
   }
   const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks.json'), 'utf8'));
   const entry = hooks['head-context-pretool'].PreToolUse[0];
-  assert.equal(entry.matcher, 'run_command');
+  assert.equal(entry.matcher, 'run_command|write_file');
   // agy runs a hook command without a shell, in the plugin's folder, and does not expand
   // ${PLUGIN_ROOT} there on Windows: the command is a relative path, run here the same way.
   assert.equal(entry.hooks[0].command, 'node scripts/antigravity-pretool.mjs');
@@ -930,4 +930,91 @@ test("Antigravity said: the wake line, an agent-task result and a restore-only i
   for (const said of ['다른 대화에서 메시지가 도착했습니다.', '[quick task 결과]\n완료', RESTORE, '/compact'])
     assert.equal(writePresence(dir, { conversation_id: 'c1', said }).said, '이 문서를 고쳐줘', said);
   assert.equal(readPresence(dir, 'c1').said, '이 문서를 고쳐줘');
+});
+
+// 0.12.0
+const recordOf = (data, id = 'c1') => JSON.parse(fs.readFileSync(path.join(data, `conversations/${id}.json`), 'utf8'));
+const personProject = () => {
+  const dir = fresh();
+  fs.mkdirSync(path.join(dir, '.head'));
+  fs.writeFileSync(path.join(dir, 'PERSON.md'), 'PERSON_SENTINEL\n');
+  fs.writeFileSync(
+    path.join(dir, '.head/config.json'),
+    JSON.stringify({ person_instructions: { file: 'PERSON.md', hosts: ['codex', 'antigravity'] } }),
+  );
+  return dir;
+};
+test('Antigravity rootConversationId: another root is a subagent, also one registered as a person\'s; the same or none is not', () => {
+  const dir = personProject(), data = fresh();
+  assert.deepEqual(hook(dir, data, { hookEventName: 'SessionStart', rootConversationId: PARENT }), [SUBAGENT_NOTICE]);
+  assert.equal(recordOf(data).parent, PARENT);
+  assert.equal(readPresence(dir, 'c1'), null);
+  // Registered wrongly before: put right at the next invocation, its presence gone.
+  hook(dir, data, { conversationId: 'c2', hookEventName: 'SessionStart' });
+  assert.equal(recordOf(data, 'c2').parent, null);
+  assert.ok(readPresence(dir, 'c2'));
+  assert.deepEqual(hook(dir, data, { conversationId: 'c2', rootConversationId: PARENT }), []);
+  assert.equal(recordOf(data, 'c2').parent, PARENT);
+  assert.equal(readPresence(dir, 'c2'), null);
+  hook(dir, data, { conversationId: 'c3', rootConversationId: 'c3', hookEventName: 'SessionStart' });
+  assert.equal(recordOf(data, 'c3').parent, null);
+  assert.ok(readPresence(dir, 'c3'));
+});
+test('Antigravity person instructions: at a start and once in a conversation without them, kept as given; none for a worker; a failure is not given', () => {
+  const dir = personProject(), data = fresh();
+  const given = (input, env) => hook(dir, data, input, env).filter((s) => s === 'PERSON_SENTINEL').length;
+  assert.equal(given({ hookEventName: 'SessionStart' }), 1);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(given({ invocationNum: i }), 0);
+    assert.equal(recordOf(data).person, true);
+  }
+  // Opened before the setting: once, at its next turn.
+  fs.writeFileSync(path.join(data, 'conversations/old.json'), JSON.stringify({ cwd: dir, checkpoint: null, parent: null }));
+  assert.equal(given({ conversationId: 'old' }), 1);
+  assert.equal(given({ conversationId: 'old' }), 0);
+  assert.equal(recordOf(data, 'old').person, true);
+  // After a compaction again.
+  const transcriptPath = path.join(dir, 'transcript.jsonl');
+  fs.writeFileSync(transcriptPath, JSON.stringify({ step_index: 0, type: 'CHECKPOINT', content: 'x', source: 'SYSTEM', status: 'DONE', created_at: '2026-12-20T10:00:00Z' }) + '\n');
+  assert.equal(given({ transcriptPath }), 1);
+  assert.equal(given({ transcriptPath }), 0);
+  assert.equal(given({ conversationId: 'worker', hookEventName: 'SessionStart' }, { AGENT_TASK_WORKER: '1' }), 0);
+  assert.equal('person' in recordOf(data, 'worker'), false);
+  fs.rmSync(path.join(dir, 'PERSON.md'));
+  assert.match(hook(dir, data, { conversationId: 'lost', hookEventName: 'SessionStart' }, {}, true).join('\n'), /사람 대화용 지침을 넣지 못했습니다/);
+  assert.equal('person' in recordOf(data, 'lost'), false);
+});
+test('person_instructions: a relative path inside the project and a list of apps, or an error', () => {
+  const dir = personProject(), config = path.join(dir, '.head/config.json');
+  assert.deepEqual(locations(dir).person, { file: path.join(fs.realpathSync(dir), 'PERSON.md'), hosts: ['codex', 'antigravity'] });
+  for (const bad of ['PERSON.md', null, { hosts: ['codex'] }, { file: '', hosts: [] }, { file: '.', hosts: [] }, { file: '../x.md', hosts: [] }, { file: path.join(dir, 'PERSON.md'), hosts: [] }, { file: 'PERSON.md' }, { file: 'PERSON.md', hosts: 'codex' }]) {
+    fs.writeFileSync(config, JSON.stringify({ person_instructions: bad }));
+    assert.throws(() => locations(dir), /person_instructions/, JSON.stringify(bad));
+  }
+});
+test('PreToolUse denies an artifact in a project with HEAD records; scratch, another project and anything unread are allowed', () => {
+  const dir = personProject(), other = fresh(), artifactDirectoryPath = brain('c1', []);
+  const write = (args, cwd = dir, name = 'write_file') => decide({ cwd, artifactDirectoryPath, toolCall: { name, args } }, {});
+  const plan = { Path: path.join(artifactDirectoryPath, 'plan.md') };
+  const meta = { Path: path.join(dir, 'a.txt'), ArtifactMetadata: { Summary: 'x' } };
+  for (const args of [plan, meta]) {
+    const said = write(args);
+    assert.equal(said.decision, 'deny');
+    assert.match(said.reason, /^계획과 정리 문서는 여기에 두지 않습니다\./);
+    assert.deepEqual(write(args, other), { decision: 'allow' });
+    assert.deepEqual(write(args, dir, 'view_file'), { decision: 'allow' });
+  }
+  for (const Path of [path.join(artifactDirectoryPath, 'scratch/note.md'), path.join(artifactDirectoryPath, 'data.json'), path.join(dir, 'README.md'), undefined])
+    assert.deepEqual(write({ Path }), { decision: 'allow' });
+  const run = (env) => spawnSync(process.execPath, [PRETOOL], { input: JSON.stringify({ cwd: dir, artifactDirectoryPath, toolCall: { name: 'write_file', args: plan } }), encoding: 'utf8', env: { ...process.env, ...env } });
+  assert.equal(JSON.parse(run({}).stdout).decision, 'deny');
+  assert.equal(run({ HEAD_CONTEXT_OFF: '1' }).stdout, '{"decision":"allow"}\n');
+});
+test('HEAD_CONTEXT_OFF=1: the Antigravity hook reads, registers and says nothing', () => {
+  const dir = personProject(), data = fresh();
+  const before = fs.readdirSync(path.join(dir, '.head'));
+  for (const hookEventName of ['SessionStart', 'PreInvocation', 'Stop'])
+    assert.deepEqual(hook(dir, data, { hookEventName }, { HEAD_CONTEXT_OFF: '1' }), []);
+  assert.deepEqual(fs.readdirSync(data), []);
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.head')), before);
 });

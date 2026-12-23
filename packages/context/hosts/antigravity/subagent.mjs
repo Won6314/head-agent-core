@@ -1,12 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// agy puts the parent's first message in a subagent's own messages folder before the
+// agy gives every hook the conversation at the root of the tree beside the conversation itself: another id means a
+// subagent of it (the same rule as the tool server's, register.mjs callerOf). Null when it is the same or not given.
+export const rootOf = ({ conversationId: id, rootConversationId: root } = {}) =>
+  root && id && root !== id ? root : null;
+// Without it, by messages: agy puts the parent's first message in a subagent's own messages folder before the
 // subagent's SessionStart; a conversation a person opened has no such message. Unknown → null
 // (handled as a person's conversation): misreading a person as a subagent costs HEAD its context.
 const PARENT_TITLE = 'Message from Parent Agent';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export function parentOf({ conversationId: id, artifactDirectoryPath: dir } = {}) {
+export function parentOf(input = {}) {
+  const root = rootOf(input);
+  if (root) return root;
+  const { conversationId: id, artifactDirectoryPath: dir } = input;
   if (typeof dir !== 'string' || !path.isAbsolute(dir) || path.basename(dir) !== id) return null;
   const folder = path.join(dir, '.system_generated', 'messages');
   let names;

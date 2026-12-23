@@ -22,9 +22,12 @@ export function replacedChain(id) {
   }
   return [...seen].slice(1);
 }
+// The record is written whole. person (the project's instructions for a person's conversation went in, hook.mjs) stays
+// once set: a turn that did not put them in again must not lose it, or they would go in every turn.
 export function register(id, value) {
   if (!path.isAbsolute(value.cwd || '')) throw new Error('절대 작업 폴더가 필요합니다.');
-  atomicJSON(fileOf(id), value);
+  const person = value.person ?? registered(id)?.person;
+  atomicJSON(fileOf(id), { ...value, ...(person === undefined ? {} : { person }) });
 }
 export function callerOf(request) {
   const meta = request?.params?._meta || {};

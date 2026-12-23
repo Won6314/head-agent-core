@@ -70,6 +70,20 @@ const startFile = (dir, id, value) => {
   fs.writeFileSync(path.join(dir, '.head/state/start', `codex-${id}.json`), JSON.stringify(value));
 };
 
+test('Codex: the project\'s person instructions come first at startup, /clear and compaction; not on resume or fork, nor for another app', () => {
+  const dir = fresh(), data = fresh();
+  fs.mkdirSync(path.join(dir, '.head'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'PERSON.md'), 'PERSON_SENTINEL\n');
+  const hosts = (list) =>
+    fs.writeFileSync(path.join(dir, '.head/config.json'), JSON.stringify({ person_instructions: { file: 'PERSON.md', hosts: list } }));
+  hosts(['codex']);
+  for (const source of ['startup', 'clear', 'compact'])
+    assert.ok(codex(dir, 'start', { source, data }).startsWith('PERSON_SENTINEL\n\n'), source);
+  for (const source of ['resume', 'fork']) assert.doesNotMatch(codex(dir, 'start', { source, data }), /PERSON_SENTINEL/, source);
+  hosts(['antigravity']);
+  assert.doesNotMatch(codex(dir, 'start', { data }), /PERSON_SENTINEL/);
+});
+
 test('Claude: the core comes from the start hook after setup, whole across the named parts, each under the cap; not on resume or fork', () => {
   const dir = fresh();
   assert.deepEqual(claudeCore(dir), ['', '']);

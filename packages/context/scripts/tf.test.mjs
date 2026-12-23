@@ -9,6 +9,7 @@ import { sessions } from '../core/sessions.mjs';
 import { HOOK_BUDGET } from '../core/recovery.mjs';
 import * as T from '../core/tf.mjs';
 import { caller, appOf, actions, deps } from './tf.mjs';
+import { startReport, endReport } from '../core/self-report.mjs';
 import { runHook } from './hook-run.mjs';
 import { hold } from '../core/lock.mjs';
 import { queue as queueCodex } from '../hosts/codex/threads.mjs';
@@ -873,7 +874,7 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
     data = path.join(dir, '.head/tf/tfb/board.js');
   const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   const plugin = JSON.parse(fs.readFileSync(path.resolve('plugin.json'), 'utf8')).version;
-  assert.equal(T.boardVersion(asset), '0.11.1');
+  assert.equal(T.boardVersion(asset), '0.12.0');
   assert.equal(T.newerBoard(T.boardVersion(asset), plugin), false, 'the page is not newer than the plugin');
   assert.equal(fs.readFileSync(page, 'utf8'), asset);
   // An older core (no mark) drew its page: the next drawing puts this one back.
@@ -1089,13 +1090,13 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   const added = ok(tf(dir, 'claude', 'm1', ['add', '--role', '조사', '--conversation', 'claude:g1']));
   for (const said of [
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
-    '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 아래 네 항목을 완결된 문장으로 정리한다: (1) 결정 사항 (2) 선택지와 추천 (3) 대기 작업 (4) 병행 가능한 작업. 상세 로그와 문서는 본문에 풀지 말고 파일 경로로 남긴다.',
+    '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 그동안의 일을 모르는 사용자가 읽고 바로 정할 수 있게 쓴다: 무슨 일이 있었는지, 무엇을 정하면 되는지(선택지와 추천), 답을 기다리는 일과 그동안 계속할 일. 동료에게 말하듯 평범한 문장으로 쓰고, 요점이 여럿이면 불릿 하나에 한 가지씩 적는다. 시험 수치·커밋·파일명·내부 단계 이름은 판단이 달라질 때만 본문에 두고 나머지는 파일 경로로 남긴다.',
     '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',
   ])
     assert.ok(added.includes(said), said);
   // The same notice at the member's start (start hook), and for one that joins itself.
   const hooked = T.hookText(dir, { host: 'claude', id: 'g1' });
-  assert.match(hooked, /관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다\. 올릴 때는 아래 네 항목을 완결된 문장으로 정리한다/);
+  assert.match(hooked, /관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다\. 올릴 때는 그동안의 일을 모르는 사용자가 읽고 바로 정할 수 있게 쓴다/);
   assert.doesNotMatch(hooked, /사용자 결정이 필요하면 관리자를 거친다/);
   const manager = T.hookText(dir, { host: 'claude', id: 'm1', radar: false });
   assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
@@ -1106,7 +1107,8 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
     '`board --part checkpoint --member <role> --member <role> … [--title <short name, ≤20 chars>]`',
     'When only some have come back, do not raise.',
     '`board --part raise --text <one-line gist of what is raised>`',
-    '- When the user answers all at once, split the answers by member and pass them on',
+    'write only the first topic, the one that holds up the most work',
+    '- Pass each answer to the member concerned and take the item down with `answer`',
     '- Must-check (`필수 확인`): only when the user has directly pointed out that they themselves must check something, attach it to that decision item or member row',
     '--text <the notify condition the user stated, in the user\'s own words>`',
     'The manager does not attach one by itself because something looks important, and does not make up a condition (there is no default).',
@@ -1114,7 +1116,7 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   ])
     assert.ok(manager.includes(said), said);
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(skill, /When a user decision is needed, do not stop; raise it to the manager and continue\. When raising, write four things/);
+  assert.match(skill, /When a user decision is needed, do not stop; raise it to the manager and continue\. Write it so that a user who did not follow the work can decide from it/);
   assert.match(skill, /`marks \[--name <TF>\]`/);
   assert.match(skill, /`told --name <TF> \(--key <decision item> \| --role <role>\) \[--via <where it was notified>\]`/);
 });
@@ -1763,4 +1765,57 @@ test('a value out of its form is refused in one line (E44-E46) and writes nothin
   const { asks, rows } = boardOf(dir, 'tfs');
   assert.deepEqual(asks, read(dir, 'tfs').asks);
   assert.deepEqual([Object.keys(asks[0]), 'refs' in rows[0]], [['key', 'title', 'recommend', 'text', 'waiting', 'at', 'since'], false]);
+});
+
+// 0.12.0: what a member's report says of its app process, context size, automatic compaction and last error.
+test('0.12.0 the physical state of a member on status and the board: only what is known; a manager with automatic compaction off is warned', () => {
+  const dir = project();
+  for (const id of ['p1', 'p2', 'p3', 'p4']) connect(dir, 'claude', id);
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfp']));
+  for (const [role, id] of [['산', 'p1'], ['죽은', 'p2'], ['옛', 'p3'], ['없음', 'p4']])
+    ok(tf(dir, 'claude', 'm1', ['add', '--role', role, '--conversation', `claude:${id}`]));
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  const said = (id, pid, end) => {
+    startReport(dir, { host: 'claude', id, text: '일', owner: { pid }, autoCompactOff: end.autoCompactOff });
+    endReport(dir, { host: 'claude', id, outcome: 'ok', text: '끝', ...end });
+  };
+  said('p1', process.pid, { tokens: 187_000, autoCompactOff: false });
+  said('p2', gone, { tokens: 976_559, autoCompactOff: true, error: { at: Infinity, text: 'Prompt is too long' } });
+  // A report written before 0.12.0.
+  fs.writeFileSync(
+    path.join(dir, '.head/state/report/claude-p3.json'),
+    JSON.stringify({ host: 'claude', id: 'p3', active: null, last: { at: 1, outcome: 'ok', kind: null, line: null } }),
+  );
+  const WARNING = '경고: 자동 컴팩트가 꺼져 있음(DISABLE_AUTO_COMPACT=1). 한도에 닿으면 멈춥니다';
+  const state = read(dir, 'tfp');
+  const line = (role) => T.statusItem(dir, state, { role });
+  assert.ok(line('산').endsWith(' · 앱 프로세스: 살아 있음 · 컨텍스트 19만 토큰'), line('산'));
+  assert.ok(line('죽은').endsWith(` · 앱 프로세스: 없음 · 컨텍스트 98만 토큰 · 오류: Prompt is too long · ${WARNING}`), line('죽은'));
+  for (const role of ['옛', '없음']) assert.doesNotMatch(line(role), /앱 프로세스|토큰|오류|경고/);
+  const none = { alive: null, tokens: null, autoCompactOff: null, error: null };
+  assert.deepEqual(
+    T.boardData(dir, state).rows.map(({ alive, tokens, autoCompactOff, error }) => ({ alive, tokens, autoCompactOff, error })),
+    [
+      { alive: true, tokens: 187_000, autoCompactOff: false, error: null },
+      { alive: false, tokens: 976_559, autoCompactOff: true, error: 'Prompt is too long' },
+      none,
+      none,
+    ],
+  );
+  // The manager's own environment: the same warning at the head of its instructions, still within one output.
+  const text = (value) => {
+    const was = process.env.DISABLE_AUTO_COMPACT;
+    if (value === undefined) delete process.env.DISABLE_AUTO_COMPACT;
+    else process.env.DISABLE_AUTO_COMPACT = value;
+    try {
+      return T.managerText(dir, state);
+    } finally {
+      if (was === undefined) delete process.env.DISABLE_AUTO_COMPACT;
+      else process.env.DISABLE_AUTO_COMPACT = was;
+    }
+  };
+  assert.ok(!text(undefined).includes(WARNING));
+  const warned = text('1');
+  assert.ok(warned.indexOf(WARNING) > 0 && warned.indexOf(WARNING) < warned.indexOf(MANAGER_BODY));
+  assert.ok(warned.length <= HOOK_BUDGET, String(warned.length));
 });

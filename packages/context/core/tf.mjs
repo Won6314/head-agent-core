@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { locations, atomicJSON, atomicText, readState, validName, noSymlink, line } from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
 import { sessions } from './sessions.mjs';
-import { reportOf } from './self-report.mjs';
+import { reportOf, autoCompactOff } from './self-report.mjs';
 
 // The managed TF (관리 TF): one manager conversation that runs member conversations, with a
 // board the user reads beside it. Its records live in the project, .head/tf/<name>/:
@@ -808,6 +808,27 @@ export function lastReport(project, host, id) {
     ? { kind: r.last.kind, line: r.last.line ?? null, at: r.last.at }
     : null;
 }
+// What the member's report says of its app process, context size, automatic compaction and last error
+// (core/self-report.mjs); null for what is not known.
+function physical(project, m) {
+  const r = m.id ? reportOf(project, { host: m.host, id: m.id }) : null;
+  return {
+    alive: r?.alive ?? null,
+    tokens: r?.tokens ?? null,
+    autoCompactOff: r?.autoCompactOff ?? null,
+    error: r?.last?.error ?? null,
+  };
+}
+const COMPACT_OFF = '경고: 자동 컴팩트가 꺼져 있음(DISABLE_AUTO_COMPACT=1). 한도에 닿으면 멈춥니다';
+function physicalLines(project, m) {
+  const p = physical(project, m);
+  return [
+    ...(p.alive === null ? [] : [`앱 프로세스: ${p.alive ? '살아 있음' : '없음'}`]),
+    ...(p.tokens === null ? [] : [`컨텍스트 ${Math.round(p.tokens / 10000)}만 토큰`]),
+    ...(p.error ? [`오류: ${p.error}`] : []),
+    ...(p.autoCompactOff ? [COMPACT_OFF] : []),
+  ];
+}
 const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 
 // ②-9 the board: board.html (the asset, written again when it differs) and board.js.
@@ -834,6 +855,7 @@ export function boardData(project, tf) {
       pending: !m.id,
       running: running(project, m),
       report: lastReport(project, m.host, m.id) || null,
+      ...physical(project, m),
       updated_at: m.updated_at || null,
       status_at: m.status_at || null,
       ...(m.refs ? { refs: m.refs } : {}),
@@ -904,6 +926,7 @@ function memberLine(project, m) {
     ...(running(project, m) ? ['도는 중'] : []),
     ...(last ? [`마지막 턴: ${last.result}${last.ended ? ` ${last.ended}` : ''}`] : []),
     ...(report ? [`자가보고: [${report.kind}]${report.line ? ` ${report.line}` : ''}`] : []),
+    ...physicalLines(project, m),
     ...(m.must ? [markLine(m.must, m.status === '기다림' && m.status_at ? m.status_at : m.must.at)] : []),
   ].join(' · ');
   if (!blocks) return head;
@@ -1057,10 +1080,12 @@ export function radarTurn(project, { host, id }) {
 }
 // The manager's text: who it is and the manager instructions (instructions/TF_MANAGER.md), whole. The radar
 // (startRadar) goes with it, never the status: promote prints both; the start hook puts both in again after a
-// compact, /clear or restart.
+// compact, /clear or restart. It runs in the manager's own environment (its hook, its shell): a Claude manager whose
+// automatic compaction is off is warned here.
 export function managerText(project, tf, { pluginRoot = PLUGIN } = {}) {
   const head = `# 관리 TF 관리자\n이 대화는 관리 TF '${tf.title}'(${tf.name})의 관리자다. 현황판: \`${boardFile(project, tf.name)}\` 관리 스크립트: \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}\``;
-  return `${head}\n\n${fs.readFileSync(MANAGER_FILE, 'utf8').trim()}`;
+  const warned = tf.manager?.host === 'claude' && autoCompactOff() ? `\n${COMPACT_OFF}` : '';
+  return `${head}${warned}\n\n${fs.readFileSync(MANAGER_FILE, 'utf8').trim()}`;
 }
 // Where the manager works, as its connection says: '<work session>/<work branch>' (main: '<session>/메인').
 function managerPlace(project, tf) {
@@ -1081,7 +1106,7 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
     `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')} address 관리자\`로 다시 받는다).`,
     '- 결과·막힘·질문은 관리자에게 보고한다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다(목록에 없으면 위 주소).',
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
-    '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 아래 네 항목을 완결된 문장으로 정리한다: (1) 결정 사항 (2) 선택지와 추천 (3) 대기 작업 (4) 병행 가능한 작업. 상세 로그와 문서는 본문에 풀지 말고 파일 경로로 남긴다.',
+    '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 그동안의 일을 모르는 사용자가 읽고 바로 정할 수 있게 쓴다: 무슨 일이 있었는지, 무엇을 정하면 되는지(선택지와 추천), 답을 기다리는 일과 그동안 계속할 일. 동료에게 말하듯 평범한 문장으로 쓰고, 요점이 여럿이면 불릿 하나에 한 가지씩 적는다. 시험 수치·커밋·파일명·내부 단계 이름은 판단이 달라질 때만 본문에 두고 나머지는 파일 경로로 남긴다.',
     '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',
   ].join('\n');
 }
