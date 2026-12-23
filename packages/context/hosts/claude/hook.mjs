@@ -17,7 +17,7 @@ import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK 
 import { hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
 import { startReport, endReport, pruneReports, autoCompactOff } from '../../core/self-report.mjs';
-import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
+import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
 // for a task running inside it (fork, subagent) its agent id (writes are refused there).
@@ -28,7 +28,8 @@ import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
 // measured on 2.1.303) and runs them side by side in no fixed order:
 //   session — the work session, context.md whole, this conversation's work branch. It
 //     gives the conversation its place and must always arrive. On resume the conversation holds what it was
-//     given: it gets what changed since then and where its work stands (core/recovery.mjs resumePart).
+//     given: it gets what changed since then and where its work stands (core/recovery.mjs resumePart). At every start
+//     but a fork it indexes the open wiki and says what is wrong with it (core/turn-tail.mjs startWiki).
 //   pins    — the fixed documents of the place (core/context-file.mjs), run as `pins <i> <n>`: part i of n, each
 //     process cutting them the same way. Not on resume or fork.
 //   memory  — the short permanent memory (core/memory.mjs): the work session's layer and the
@@ -58,10 +59,11 @@ import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
 // radar when it changed since it last saw it (core/tf.mjs radarTurn); anything else gets nothing. A failure is
 // one line on stderr and the prompt goes on (exit code 0, no output). Before the radar it marks the turn started in
 // the conversation's report (core/self-report.mjs startReport; its owner: the registry row's process).
-// After the radar it says so when the context grew much since the last save or notice (core/turn-tail.mjs beginTurn).
+// After the radar it says so when the context grew much since the last save or notice, and what was wrong with the open
+// wiki when the last turn ended (core/turn-tail.mjs beginTurn).
 // Stop, StopFailure and Interrupt (`turn-end`) bring that count up to date (endTurn), then write how the turn ended
 // to the report (endReport: ok with the answer's status line, error, interrupted), then draw a member's board again
-// (boardTurn); they output nothing. A conversation run by a program (claude -p) keeps no count: it saves nothing. The
+// (boardTurn), then index the open wiki (endWiki); they output nothing. A conversation run by a program (claude -p) keeps no count: it saves nothing. The
 // session part of a new start or /clear removes reports not changed for 30 days (pruneReports). A task inside the
 // conversation (agent_id) writes none.
 // Each of these fails on its own: one line on stderr, the rest of the hook goes on.
@@ -122,17 +124,25 @@ try {
           autoCompactOff: autoCompactOff(),
         });
       });
-      let grown = '';
+      let grown = '',
+        wiki = '';
       if (!copy)
         told(() => {
-          const by = beginTurn(project, { ...self, transcript: input.transcript_path, text: input.prompt });
-          if (by) grown = sessions(project, { host: 'claude' }).growthNotice({ conversation_id: self.id, grown: by });
+          const turn = beginTurn(project, {
+            ...self,
+            transcript: input.transcript_path,
+            text: input.prompt,
+            openWiki: () => sessions(project, { host: 'claude' }).openWiki(self.id),
+          });
+          wiki = turn.notice;
+          if (turn.grown)
+            grown = sessions(project, { host: 'claude' }).growthNotice({ conversation_id: self.id, grown: turn.grown });
         });
       let radar = '';
       told(() => {
         radar = radarTurn(project, self);
       });
-      out('UserPromptSubmit', [radar, grown].filter(Boolean).join('\n\n'));
+      out('UserPromptSubmit', [radar, grown, wiki].filter(Boolean).join('\n\n'));
     }
   } else if (Object.hasOwn(TURN_END, event ?? '')) {
     if (part === 'turn-end' && !input.agent_id) {
@@ -151,6 +161,7 @@ try {
         }),
       );
       told(() => boardTurn(project, self));
+      if (!copy) told(() => endWiki(project, self, sessions(project, { host: 'claude' }).openWiki(self.id)));
     }
   } else if (event === 'PreToolUse' && TOOL.test(input.tool_name || '')) {
     const { agent_id: _ignored, ...rest } = input.tool_input || {};
@@ -213,19 +224,21 @@ try {
         console.error(`head-context: ${error.message}`);
       }
       let head = '',
-        seen = null;
+        seen = null,
+        check = '';
+      if (place && !copy && source !== 'fork')
+        told(() => {
+          check = startWiki(project, self, store.openWiki(self.id));
+        });
       if (!place) head = copy ? '' : UNCONNECTED;
       else if (!quiet) {
         const { head: text, contextFile } = store.parts(place);
-        const tail = `\n…(context.md 뒷부분 생략 — 전문: ${contextFile})`;
-        head = fit(
-          text,
-          HOOK_BUDGET - first.length - 2,
-          () => text.slice(0, Math.max(0, HOOK_BUDGET - first.length - tail.length - 2)) + tail,
-        );
+        const tail = `\n…(context.md 뒷부분 생략 — 전문: ${contextFile})`,
+          room = HOOK_BUDGET - first.length - check.length - 4;
+        head = fit(text, room, () => text.slice(0, Math.max(0, room - tail.length)) + tail);
         seen = { context: store.contextSeen(place.session) };
-      } else if (source === 'resume') ({ text: head, seen } = resumePart(project, place, self));
-      out('SessionStart', [head, first].filter(Boolean).join('\n\n'));
+      } else if (source === 'resume') ({ text: head, seen } = resumePart(project, place, { ...self, check }));
+      out('SessionStart', [head, quiet ? '' : check, first].filter(Boolean).join('\n\n'));
       if (seen && !copy) told(() => markSeen(project, self, seen));
     } else if (part === 'pins' && !quiet) {
       const place = store.locate(where());

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sessions } from '../../core/sessions.mjs';
+import { activeWiki } from '../../core/wiki.mjs';
 import { coreParts, guide, refreshCore } from '../../core/project.mjs';
 import { instructionsFor, SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { UNCONNECTED, HOOK_BUDGET, resumePart } from '../../core/recovery.mjs';
@@ -20,7 +21,7 @@ import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
 import { hookParts, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
-import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
+import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
 const hookOutput = (parts) => ({
   injectSteps: parts.filter(Boolean).map((text) => ({ systemMessage: { systemMessage: text } })),
@@ -43,7 +44,7 @@ const told = (fn) => {
 };
 // The conversation's report (core/self-report.mjs): the first invocation of a turn (PreInvocation, invocationNum 0)
 // marks it started, Stop writes how it ended (after the context size, core/turn-tail.mjs endTurn, and before a
-// member's board, core/tf.mjs boardTurn), and a new start removes reports not changed for 30 days. A subagent
+// member's board, core/tf.mjs boardTurn; the open wiki is indexed last, endWiki), and a new start removes reports not changed for 30 days. A subagent
 // (parent) writes none.
 // Stop's reason: NO_TOOL_CALL ended the turn (its answer's status line read), USER_CANCELED interrupted it, anything
 // else is an error. /compact and mobile chat's restore-only inputs are maintenance turns that keep the last report.
@@ -80,6 +81,14 @@ function answerOf(rows) {
     .findLast((r) => r?.type === 'PLANNER_RESPONSE' && typeof r.content === 'string' && r.content.trim() !== '');
   return row ? row.content : null;
 }
+// The wiki open at a place, indexed: what is wrong with it (core/turn-tail.mjs startWiki). It fails on its own.
+function wikiCheck(project, id, { session, stem }) {
+  let text = '';
+  told(() => {
+    text = startWiki(project, { host: 'antigravity', id }, activeWiki(project, session, stem));
+  });
+  return text;
+}
 // Stop is told apart from everything else the hook does: no presence, no inbox, no registration, no output.
 function stopTurn(input) {
   told(() => {
@@ -105,6 +114,7 @@ function stopTurn(input) {
       maintenanceHint: maintenance(input.lastUserInput),
     });
     told(() => boardTurn(project, self));
+    told(() => endWiki(project, self, sessions(project, { host: 'antigravity' }).openWiki(id)));
   });
 }
 
@@ -150,7 +160,7 @@ export async function runHook() {
             origins: [],
           });
           if (place) {
-            const block = resumePart(project, place, { host: 'antigravity', id });
+            const block = resumePart(project, place, { host: 'antigravity', id, check: wikiCheck(project, id, place) });
             parts.push(block.text);
             seen = block.seen;
           }
@@ -219,6 +229,7 @@ export async function runHook() {
           const starts = [{ id, transcript }, ...(cleared ? [{ id: cleared }] : [])];
           if (place) {
             const content = store.parts(place, { budget: HOOK_BUDGET, conversation_id: id });
+            const check = wikiCheck(project, id, place);
             let fixed = '';
             seen = { context: store.contextSeen(place.session) };
             try {
@@ -229,7 +240,7 @@ export async function runHook() {
               console.error(`head-context: ${error.message}`);
               fixed = `head-context: 고정 문서를 넣지 못했습니다: ${error.message}`;
             }
-            parts.push(content.head, fixed, memory, content.context);
+            parts.push(content.head, fixed, check, memory, content.context);
           } else parts.push(UNCONNECTED, memory);
           const defaultTranscript = (cid) =>
             path.join(appData(), 'brain', cid, '.system_generated', 'logs', 'transcript_full.jsonl');
@@ -326,12 +337,19 @@ export async function runHook() {
         } catch (error) {
           console.error(`head-context: ${error.message}`);
         }
-      // The context grew much since the last save or notice (core/turn-tail.mjs).
+      // The context grew much since the last save or notice; what was wrong with the open wiki (core/turn-tail.mjs).
       if (!parent && input.invocationNum === 0)
         told(() => {
-          const grown = beginTurn(project, { host: 'antigravity', id, transcript, text: input.lastUserInput });
-          if (grown)
-            parts.push(sessions(project, { host: 'antigravity' }).growthNotice({ conversation_id: id, grown }));
+          const store = () => sessions(project, { host: 'antigravity' });
+          const { grown, notice } = beginTurn(project, {
+            host: 'antigravity',
+            id,
+            transcript,
+            text: input.lastUserInput,
+            openWiki: () => store().openWiki(id),
+          });
+          if (grown) parts.push(store().growthNotice({ conversation_id: id, grown }));
+          parts.push(notice);
         });
     }
     parts.push(...takeNotices());

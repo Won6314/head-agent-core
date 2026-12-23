@@ -48,8 +48,9 @@ import {
   line,
 } from './storage.mjs';
 import { locked } from './lock.mjs';
-import { markSaved, markSeen } from './turn-tail.mjs';
-import { fixedBundle, contextHash, parseContext } from './context-file.mjs';
+import { markSaved, markSeen, startWiki } from './turn-tail.mjs';
+import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
+import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
   MEMORY_LIMITS,
   narrowestScope,
@@ -401,15 +402,29 @@ export function sessions(
       work(g, placed.session, placed.stem, { count: history_count, limit: map_limit, conversation_id }),
     );
   };
-  // A tool answer that holds the work context, with the fixed documents of the conversation's place after it.
+  // The wiki open where a conversation is (core/wiki.mjs activeWiki), or null. Where that is is asked only of a work
+  // session that has a wiki.
+  const openWiki = (conversation_id) => {
+    const session = connection(conversation_id)?.session;
+    if (!session || !hasWiki(project, session)) return null;
+    const place = locate({ conversation_id });
+    return place && activeWiki(project, place.session, place.stem);
+  };
+  // A tool answer that holds the work context, with the fixed documents of the conversation's place after it and what
+  // is wrong with its wiki.
   const withFixed = (text, conversation_id) => {
     const place = conversation_id && locate({ conversation_id });
     if (!place) return text;
+    let check = '';
+    aside(() => {
+      const wiki = activeWiki(project, place.session, place.stem);
+      check = startWiki(project, { host, id: conversation_id }, wiki, { tool: true });
+    });
     const { parts, seen } = fixedBundle(project, place);
     aside(() =>
       markSeen(project, { host, id: conversation_id }, { context: contextSeen(place.session), ...seen }, { tool: true }),
     );
-    return [text, ...parts].join('\n\n');
+    return [text, ...parts, check].filter(Boolean).join('\n\n');
   };
   const contextSeen = (name) =>
     contextHash(parseContext(optionalRead(path.join(directory(name), 'context.md'))).body);
@@ -824,6 +839,13 @@ export function sessions(
     memoryScope,
     memoryPart,
     memory,
+    openWiki,
+    wiki({ conversation_id, ...args }) {
+      const { session, stem } = withGraphRead(project, (g) => resolve(conversation_id, g)),
+        wiki = activeWiki(project, session, stem);
+      if (!wiki) throw new Error(noWiki(directory(session)));
+      return wikiAction(project, wiki, args, { day: today(timezone, now()) });
+    },
     // The load tool's answer carries the work session's fixed documents and memory; the loads inside
     // branch do not (they would go in again on every branch opened).
     load: (args = {}) =>
@@ -1044,16 +1066,24 @@ export function sessions(
       return place;
     },
     // What a turn's start tells a conversation whose context grew by `grown` tokens since its last save or notice
-    // (core/turn-tail.mjs beginTurn): to save, with the to-dos that keep being put off; one that works in no work
-    // session, to propose one.
+    // (core/turn-tail.mjs beginTurn): to save, with the to-dos that keep being put off and the root of the open
+    // wiki (its first ROOT_CHARS characters); one that works in no work session, to propose one.
     growthNotice({ conversation_id, grown }) {
       const amount = Math.round(grown / 10000),
         session = connection(conversation_id)?.session;
       if (!session || !fs.existsSync(path.join(directory(session), 'context.md')))
         return `head-context: 이 대화의 컨텍스트가 약 ${amount}만 토큰 늘었습니다. 이번 대화로 끝날 일인지 돌아보고, 이어지거나 기준이 쌓일 일이면 작업 세션으로 묶자고 사용자에게 제안하세요.`;
+      let root = null;
+      aside(() => {
+        const place = hasWiki(project, session) && locate({ conversation_id });
+        if (place) root = wikiRoot(project, place);
+      });
+      const text = root && Array.from(root.text);
       return [
         `head-context: 마지막 저장이나 알림 뒤로 컨텍스트가 약 ${amount}만 토큰 늘었습니다. 세부로 시야가 좁아지기 전에 지금까지의 판단·결론과 다음 할 일을 save로 정리하세요.`,
         stuckLines(todos(session), today(timezone, now())).join('\n'),
+        root &&
+          `## 열린 위키의 루트: ${root.path}\n${text.slice(0, ROOT_CHARS).join('')}${text.length > ROOT_CHARS ? `\n…(뒷부분 생략 — 전문: ${path.join(directory(session), root.path)})` : ''}`,
       ]
         .filter(Boolean)
         .join('\n\n');

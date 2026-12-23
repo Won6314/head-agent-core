@@ -141,7 +141,7 @@ export function recoveryBlock(g, place, source, { records = [], wiki = false } =
 export function recoveryText(g, { project, place, source, host, chain, calls, trail = [] }) {
   if (!place) return '';
   const records = conversationRecords(g, { host, chain, calls });
-  const block = recoveryBlock(g, place, source, { records, wiki: Boolean(wikiRoot(project, place)) });
+  const block = recoveryBlock(g, place, source, { records, wiki: Boolean(wikiRoot(project, place, { graph: g })) });
   const map = renderConversationMap(g, records, { ...place, trail }).join('\n');
   return [block, map].filter(Boolean).join('\n\n');
 }

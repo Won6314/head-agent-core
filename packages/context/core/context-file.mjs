@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { locations, validName, noSymlink } from './storage.mjs';
 import { HOOK_BUDGET } from './recovery.mjs';
+import { activeWiki } from './wiki.mjs';
 
 // A work session's context.md may begin with a front matter that names documents to put in beside it:
 //   ---
@@ -38,8 +39,15 @@ export function parseContext(text) {
 }
 
 // The root document of the wiki open at a place, as {path (from the work session folder), text}; null when none is.
-export function wikiRoot(_project, _place) {
-  return null;
+// graph: the record index when the caller holds it (core/wiki.mjs activeWiki).
+export function wikiRoot(project, { session, stem }, options) {
+  const wiki = activeWiki(project, session, stem, options);
+  return (
+    wiki && {
+      path: path.relative(wiki.folder, wiki.root).split(path.sep).join('/'),
+      text: fs.readFileSync(wiki.root, 'utf8').replace(/\s+$/, ''),
+    }
+  );
 }
 
 // One pinned document: {path, text, hash}, or {path, note} when it cannot go in.

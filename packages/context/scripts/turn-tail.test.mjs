@@ -125,19 +125,19 @@ const readTail = (dir, host, id) => JSON.parse(fs.readFileSync(tailFile(dir, hos
 
 test('+99,999 is quiet and +100,000 is told once, counted on from there; /compact and restore-only inputs wait a turn', () => {
   const dir = project(), transcript = path.join(dir, 'c.jsonl'), me = { host: 'claude', id: 'c', transcript };
-  assert.equal(beginTurn(dir, me), 0); // no record yet
+  assert.equal(beginTurn(dir, me).grown, 0); // no record yet
   append(transcript, [claude(T0, 50000), claude(T0 + 1, 149999)]);
   assert.deepEqual(endTurn(dir, me), { tokens: 149999, error: null, acted: false });
-  assert.equal(beginTurn(dir, me), 0);
+  assert.equal(beginTurn(dir, me).grown, 0);
   append(transcript, [claude(T0 + 2, 150000, [use('Bash')])]);
   assert.equal(endTurn(dir, me).acted, true);
-  for (const text of ['/compact', '(자동 입력 · 유휴 컴팩트 직후) 복원만 해라.']) assert.equal(beginTurn(dir, { ...me, text }), 0);
+  for (const text of ['/compact', '(자동 입력 · 유휴 컴팩트 직후) 복원만 해라.']) assert.equal(beginTurn(dir, { ...me, text }).grown, 0);
   assert.equal(readTail(dir, 'claude', 'c').anchor, 50000);
-  assert.equal(beginTurn(dir, me), 100000);
-  assert.equal(beginTurn(dir, me), 0);
+  assert.equal(beginTurn(dir, me).grown, 100000);
+  assert.equal(beginTurn(dir, me).grown, 0);
   assert.equal(readTail(dir, 'claude', 'c').acted, false);
   append(transcript, [claude(T0 + 3, 250000)]);
-  assert.equal(beginTurn(dir, me), 100000); // told again for as much again
+  assert.equal(beginTurn(dir, me).grown, 100000); // told again for as much again
   // A line still being written is read when it is whole.
   const line = JSON.stringify(claude(T0 + 4, 260000));
   fs.appendFileSync(transcript, line.slice(0, 40));
@@ -149,10 +149,10 @@ test('+99,999 is quiet and +100,000 is told once, counted on from there; /compac
 test('a conversation already long when first seen counts from its size now; so does one whose record was replaced', () => {
   const dir = project(), transcript = path.join(dir, 'r.jsonl'), me = { host: 'codex', id: 'r', transcript };
   append(transcript, [codex(T0, 20000), codex(T0 + 1, 700000), { type: 'response_item', timestamp: iso(T0), payload: { text: 'x'.repeat(600 * 1024) } }]);
-  assert.equal(beginTurn(dir, me), 0);
+  assert.equal(beginTurn(dir, me).grown, 0);
   assert.deepEqual(at(readTail(dir, 'codex', 'r')), [700000, 700000, null]);
   fs.writeFileSync(transcript, JSON.stringify(codex(T0 + 2, 30000)) + '\n');
-  assert.equal(beginTurn(dir, me), 0);
+  assert.equal(beginTurn(dir, me).grown, 0);
   assert.deepEqual(at(readTail(dir, 'codex', 'r')), [30000, 30000, null]);
 });
 
@@ -179,7 +179,7 @@ test('a hook goes without the count while another holds it, within its time', ()
   markSaved(dir, me);
   const held = hold(tailFile(dir, 'claude', 'h')), from = Date.now();
   assert.equal(endTurn(dir, me), null);
-  assert.equal(beginTurn(dir, me), 0);
+  assert.equal(beginTurn(dir, me).grown, 0);
   assert.ok(Date.now() - from < 2500);
   held.release();
   assert.notEqual(endTurn(dir, me), null);

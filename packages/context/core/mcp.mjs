@@ -86,6 +86,7 @@ const WRITES = {
   branch: true,
   todo: (args) => args.action !== 'list',
   memory: (args) => args.action !== 'list',
+  wiki: (args) => args.action !== 'read' && args.action !== 'pack',
 };
 export const FORK_WRITE_REFUSED =
   'This task does not write work records (read-only). Return the result and the conversation that called it will check and save it.';
@@ -210,6 +211,20 @@ export const DEFINITIONS = [
       text: string,
       evidence: string,
       id: { type: 'string', description: 'The item to remove, such as m3.' },
+    },
+    ['action'],
+  ],
+  [
+    'wiki',
+    'The documents of the wiki open for this work (a folder with root.md); `node` is a path in it without .md. `read`: one document with its state, the approved criteria it refers to, and what refers to it (default `root`). `pack`: the root, the documents above, `node`, and the criteria they refer to, as context for a new agent. `confirm`: seals the `## 사용자 확정` section after the user approved it; `basis` quotes the approval, `content` or `items` replaces the section; documents that depend on it are marked for review. `move`: renames `from` to `to` and fixes the links.',
+    {
+      action: { type: 'string', enum: ['read', 'pack', 'confirm', 'move'] },
+      node: string,
+      basis: string,
+      content: string,
+      items: { type: 'array', items: string },
+      from: string,
+      to: string,
     },
     ['action'],
   ],

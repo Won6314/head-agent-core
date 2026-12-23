@@ -3,6 +3,7 @@ import path from 'node:path';
 import { locations, recordFile, atomicJSON, readLoose } from './storage.mjs';
 import { locked, hold } from './lock.mjs';
 import { maintenanceInput } from './instruction.mjs';
+import { checkWiki, noticeOf } from './wiki.mjs';
 import { usageOf as claudeUsage, USAGE_LINE as CLAUDE_LINE } from '../hosts/claude/turn.mjs';
 import { usageOf as codexUsage, USAGE_LINE as CODEX_LINE } from '../hosts/codex/turn.mjs';
 import { usageOf as agyUsage, USAGE_LINE as AGY_LINE } from '../hosts/antigravity/turn.mjs';
@@ -15,7 +16,10 @@ import { usageOf as agyUsage, USAGE_LINE as AGY_LINE } from '../hosts/antigravit
 //   lastSaveCall — {at, tokens} of the last call that asked for a save;
 //   error — {at, text} of the last error no later call got over; acted — this turn did more than read to restore;
 //   seen — {context, root, pins: {path: hash}}: the fixed documents last put into this conversation;
-//   notice, told — the wiki notice waiting for the next turn, and the last one given.
+//   notice — what was wrong with the open wiki when the last turn ended, waiting for the next one: {session, wiki,
+//     print, text, once} (core/wiki.mjs noticeOf); told — the ones this conversation was given: [{session, wiki, print}];
+//   wikiSyncPending — the last turn's end could not index the wiki (its lock was held): the next turn does.
+// No other lock is waited for while a state is held.
 // This module is the only writer. A hook takes the file's lock for at most 0.5 seconds and goes without on a miss.
 export const GROWTH = 100_000;
 const SAVE_WINDOW = 120_000;
@@ -48,7 +52,8 @@ const blank = (host, id) => ({
   acted: false,
   seen: null,
   notice: null,
-  told: null,
+  told: [],
+  wikiSyncPending: false,
 });
 const readState = (file, host, id) => ({ ...blank(host, id), ...readLoose(file), host, id });
 
@@ -142,8 +147,8 @@ function linesFrom(fd, offset, size) {
 // A conversation without a state (or whose record is another file now, or a shorter one): what its last calls
 // say, read from the end. Its size now is where the count begins, so one long already does not ring at once.
 function begin(state, fd, size, transcript) {
-  const { host, id, seen, notice, told, savedAt } = state;
-  const fresh = { ...blank(host, id), seen, notice, told, savedAt, transcript };
+  const { host, id, seen, notice, told, wikiSyncPending, savedAt } = state;
+  const fresh = { ...blank(host, id), seen, notice, told, wikiSyncPending, savedAt, transcript };
   for (let bytes = BACKFILL_MIN; ; bytes *= 4) {
     const from = Math.max(0, size - Math.min(bytes, BACKFILL_MAX));
     const read = linesFrom(fd, from, size);
@@ -202,24 +207,92 @@ function change(project, { host, id }, fn, { tool = false } = {}) {
   return undefined;
 }
 
-// A turn starts: how many tokens to tell the conversation it grew by, or 0. The count starts again from here before
-// anything is said: a notice that fails to go out is missed once, never repeated on every turn. An input that only
-// compacts or restores is not told; the next turn is.
-export function beginTurn(project, { host, id, transcript, text }) {
+const sameWiki = (a, b) => Boolean(a && b && a.session === b.session && a.wiki === b.wiki);
+const saidOnce = (state, notice) => (sameWiki(state.notice, notice) ? state.notice.once || [] : []);
+const given = (state, { session, wiki, print }) => {
+  const was = (state.told || []).filter((t) => !(sameWiki(t, { session, wiki }) && t.print === print));
+  return { ...state, told: [...was, { session, wiki, print }] };
+};
+// A check of the open wiki (core/wiki.mjs checkWiki; null: none is open) kept for the next turn. The same set of
+// problems is given to a conversation once; what is said once and was not given yet stays with it.
+function waiting(state, check) {
+  const next = { ...state, wikiSyncPending: false };
+  if (!check) return next;
+  const notice = noticeOf(check, saidOnce(state, check)),
+    told = (state.told || []).some((t) => sameWiki(t, notice) && t.print === notice.print);
+  return { ...next, notice: notice.text && (notice.once.length || !told) ? notice : null };
+}
+// The wiki notice waiting for this turn, given once and only while the wiki it is about is the one open; an index
+// put off at the last turn's end is made first. '' for none.
+function wikiNotice(project, who, state, openWiki) {
+  const wiki = openWiki();
+  const check = state.wikiSyncPending ? wiki && checkWiki(project, wiki, { hook: true }) : undefined;
+  let text = '';
+  change(project, who, (now) => {
+    const next = check === undefined ? now : waiting(now, check),
+      notice = next.notice;
+    text = '';
+    if (!notice || !sameWiki(notice, wiki)) return { ...next, notice: null };
+    text = notice.text;
+    return { ...given(next, notice), notice: null };
+  });
+  return text;
+}
+
+// A turn starts: {grown: how many tokens to tell the conversation it grew by, or 0, notice: the wiki notice, or ''}.
+// The count starts again from here before anything is said: a notice that fails to go out is missed once, never
+// repeated on every turn. An input that only compacts or restores is told nothing; the next turn is.
+// openWiki: the wiki open where the conversation is (core/wiki.mjs activeWiki), asked only when something waits.
+export function beginTurn(project, { host, id, transcript, text, openWiki = () => null }) {
   const quiet = (typeof text === 'string' && text.trim() === '/compact') || maintenanceInput(text);
-  let grown = 0;
-  change(project, { host, id }, (state) => {
+  let grown = 0,
+    notice = '';
+  const state = change(project, { host, id }, (state) => {
     const next = { ...catchUp(state, transcript), acted: false };
     if (quiet || growth(next) < GROWTH) return next;
     grown = growth(next);
     return { ...next, anchor: next.current };
   });
-  return grown;
+  if (!quiet && (state?.notice || state?.wikiSyncPending))
+    try {
+      notice = wikiNotice(project, { host, id }, state, openWiki);
+    } catch (error) {
+      console.error(`head-context: ${error.message}`); // the growth found above is still told
+    }
+  return { grown, notice };
 }
 // A turn ended: {tokens, error, acted} for its report (core/self-report.mjs); null when the state was held.
 export function endTurn(project, { host, id, transcript }) {
   const state = change(project, { host, id }, (was) => catchUp(was, transcript));
   return state ? { tokens: state.current, error: state.error, acted: state.acted } : null;
+}
+// A turn ended with a wiki open (null: none): it is indexed, and what is wrong with it waits for the next turn.
+export function endWiki(project, { host, id }, wiki) {
+  if (!wiki) return;
+  const check = checkWiki(project, wiki, { hook: true });
+  change(project, { host, id }, (state) => (check ? waiting(state, check) : { ...state, wikiSyncPending: true }));
+}
+// The open wiki (null: none) indexed as a conversation is given its context: what is wrong with it, said here even
+// when it was before, and nothing left waiting. '' for nothing.
+export function startWiki(project, { host, id }, wiki, { tool = false } = {}) {
+  if (!wiki) return '';
+  const check = checkWiki(project, wiki, { hook: !tool });
+  if (!check) {
+    console.error('head-context: 위키 잠금을 얻지 못해 색인하지 않았습니다.');
+    return '';
+  }
+  let { text } = noticeOf(check);
+  change(
+    project,
+    { host, id },
+    (state) => {
+      const notice = noticeOf(check, saidOnce(state, check));
+      text = notice.text;
+      return { ...(text ? given(state, notice) : state), notice: null, wikiSyncPending: false };
+    },
+    { tool },
+  );
+  return text;
 }
 // The conversation wrote a new record (core/sessions.mjs save): the call that did is found at the next read.
 export const markSaved = (project, { host, id, at = Date.now() }) =>

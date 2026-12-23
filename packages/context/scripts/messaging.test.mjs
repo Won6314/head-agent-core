@@ -199,7 +199,7 @@ const registerThread = (data, id, cwd) => {
 test('names: the tools drop their session_/project_ heads; Codex alone gets send, shaped like its own', async () => {
   assert.deepEqual(
     DEFINITIONS.map((t) => t.name),
-    ['list', 'load', 'create', 'save', 'branch', 'read', 'todo', 'memory', 'conversations', 'setup'],
+    ['list', 'load', 'create', 'save', 'branch', 'read', 'todo', 'memory', 'wiki', 'conversations', 'setup'],
   );
   const dir = fresh('names'),
     data = path.join(dir, '_data');

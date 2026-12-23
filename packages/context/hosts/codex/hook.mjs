@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
-import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
+import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
 // Codex hooks. Codex says which start it is (source: startup, resume, clear, compact, fork);
 // hooks/codex-hooks.json turns its output cap off.
@@ -28,7 +28,8 @@ import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
 //   session      — registers the conversation's folder for the tool server and, for the
 //     project, which engine runs it (presence: the list of conversations and messages to it
 //     read it); then the work session part (or the not-connected line) and the first-run guide. On resume,
-//     what changed since the conversation was last given it and where its work stands (resumePart).
+//     what changed since the conversation was last given it and where its work stands (resumePart). It indexes the
+//     open wiki and says what is wrong with it (core/turn-tail.mjs startWiki).
 //   pins         — the fixed documents of the place (core/context-file.mjs), joined.
 //   memory       — the short permanent memory (core/memory.mjs) within this conversation's memory
 //     scope: the HEAD_CONTEXT_MEMORY variable, the start file's memory and the connection's (the session
@@ -47,10 +48,11 @@ import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
 //     manager, the TF's radar when it changed since it last saw it (core/tf.mjs radarTurn). A radar that
 //     fails is one line on stderr; the messages still go in. Before all that it marks the turn started in the
 //     conversation's report (core/self-report.mjs startReport; its owner: the Codex engine among the ancestors).
-//     Last, a notice when the context grew much since the last save or notice (core/turn-tail.mjs beginTurn).
+//     Last, a notice when the context grew much since the last save or notice, and what was wrong with the open wiki when the
+//     last turn ended (core/turn-tail.mjs beginTurn).
 // Stop:
 //   stop         — brings that count up to date (endTurn), then how the turn ended, with the answer's status line,
-//     to that report (endReport), then a member's board (boardTurn); no output.
+//     to that report (endReport), then a member's board (boardTurn), then the open wiki is indexed (endWiki); no output.
 // The session part of a new start or /clear removes reports not changed for 30 days (pruneReports). A task
 // inside the conversation (agent_id) writes none. Each fails on its own: one line on stderr.
 // SubagentStart:
@@ -172,15 +174,20 @@ function startPart(name, s) {
     } catch (error) {
       console.error(`head-context: ${error.message}`);
     }
+    let check = '';
+    if (place && source !== 'fork' && !input.agent_id)
+      told(() => {
+        check = startWiki(project, { host: 'codex', id }, store.openWiki(id));
+      });
     if (source === 'resume' && place) {
-      const { text, seen } = resumePart(project, place, { host: 'codex', id });
+      const { text, seen } = resumePart(project, place, { host: 'codex', id, check });
       Object.assign(s.seen, seen);
       return text;
     }
     if (quiet) return null;
     const parts = place ? store.parts(place) : null;
     if (place) s.seen.context = store.contextSeen(place.session);
-    return [startProblem, parts ? parts.head : UNCONNECTED, first].filter(Boolean).join('\n\n');
+    return [startProblem, parts ? parts.head : UNCONNECTED, check, first].filter(Boolean).join('\n\n');
   }
   if (name === 'pins') {
     if (quiet || input.agent_id) return null;
@@ -270,12 +277,23 @@ try {
     } catch (error) {
       console.error(`head-context: ${error.message}`);
     }
-    let grown = '';
+    let grown = '',
+      wiki = '';
     told(() => {
-      const by = beginTurn(project, { host: 'codex', id, transcript: input.transcript_path, text: input.prompt });
-      if (by) grown = sessions(project, { host: 'codex' }).growthNotice({ conversation_id: id, grown: by });
+      const turn = beginTurn(project, {
+        host: 'codex',
+        id,
+        transcript: input.transcript_path,
+        text: input.prompt,
+        openWiki: () => sessions(project, { host: 'codex' }).openWiki(id),
+      });
+      wiki = turn.notice;
+      if (turn.grown)
+        grown = sessions(project, { host: 'codex' }).growthNotice({ conversation_id: id, grown: turn.grown });
     });
-    const given = [...waiting.messages.map(asMessage), ...lost, radar, grown, ...takeNotices()].filter(Boolean).join('\n\n');
+    const given = [...waiting.messages.map(asMessage), ...lost, radar, grown, wiki, ...takeNotices()]
+      .filter(Boolean)
+      .join('\n\n');
     if (given) fs.writeSync(1, `${hookOutput('UserPromptSubmit', { additionalContext: given })}\n`);
     waiting.done();
   } else if (input.hook_event_name === 'Stop' && part === 'stop' && id && project && !input.agent_id) {
@@ -285,6 +303,7 @@ try {
     });
     told(() => endReport(project, { host: 'codex', id, ...end, outcome: 'ok', text: input.last_assistant_message }));
     told(() => boardTurn(project, { host: 'codex', id }));
+    told(() => endWiki(project, { host: 'codex', id }, sessions(project, { host: 'codex' }).openWiki(id)));
   } else if (input.hook_event_name === 'SessionStart' && (part === 'start' || START_PARTS.includes(part))) {
     const s = startState(input);
     if (part === 'start') {
