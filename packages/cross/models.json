@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "runtimes": {
+    "claude": {
+      "label": "Claude",
+      "provider": "Anthropic",
+      "syntax": "pass alias or full model id (no effort suffix)",
+      "autoRoute": "default runtime"
+    },
+    "antigravity": {
+      "label": "Antigravity",
+      "provider": "Google DeepMind",
+      "syntax": "append -<thought_level> where supported",
+      "autoRoute": "bare gemini-* without slash selects antigravity"
+    },
+    "codex": {
+      "label": "Codex",
+      "provider": "OpenAI",
+      "syntax": "append -<effort>",
+      "autoRoute": "bare gpt-* or openai/<id> selects codex (openai/ dropped)"
+    }
+  },
+  "models": {
+    "claude": {
+      "opus": {
+        "summary": "Anthropic flagship for complex engineering, architecture, large-codebase analysis, and everyday work."
+      },
+      "fable": {
+        "summary": "Anthropic top-tier reasoning model for the hardest technical problems, deep synthesis, and long-horizon work; draws from a separate, limited weekly Fable quota, while opus (Opus 5.6) is the primary flagship for normal and complex engineering."
+      },
+      "sonnet": {
+        "summary": "Anthropic balanced mid-tier model for straightforward implementation and efficient everyday tasks."
+      },
+      "haiku": {
+        "summary": "Anthropic fast lightweight model for quick lookups, classification, and low-latency tasks."
+      }
+    },
+    "antigravity": {
+      "gemini-4-neon": {
+        "summary": "Google DeepMind flagship Gemini 4 reasoning model for deep architecture, complex debugging, and cross-family analysis."
+      },
+      "gemini-4-carbon": {
+        "summary": "Google DeepMind frontier Gemini 4 model for heavy reasoning, design review, and cross-family critique."
+      },
+      "gemini-helium": {
+        "summary": "Google DeepMind fast high-efficiency Gemini model for focused execution, high-frequency coding, and parallel subagent work."
+      },
+      "gemini-4-hydrogen": {
+        "summary": "Google DeepMind lightweight Gemini 4 model for routine edits, scaffolding, docs, and quick tasks."
+      },
+      "gemini-pro-orchestrator-neon": {
+        "summary": "Antigravity dual-model mode pairing Gemini Neon as planner with a faster executor (Helium/Hydrogen)."
+      },
+      "gemini-pro-orchestrator": {
+        "summary": "Antigravity dual-model mode pairing Gemini Carbon as planner with a faster executor (Helium/Hydrogen)."
+      },
+      "claude-opus-5-5": {
+        "partner": true,
+        "summary": "Previous-generation Anthropic Opus hosted via Antigravity (requires explicit runtime=antigravity)."
+      },
+      "claude-sonnet-5-5": {
+        "partner": true,
+        "summary": "Previous-generation Anthropic Sonnet hosted via Antigravity (requires explicit runtime=antigravity)."
+      }
+    },
+    "codex": {
+      "gpt-6.3-astra": {
+        "summary": "OpenAI latest flagship reasoning and coding model for complex multi-file engineering, deep debugging, and cross-family critique."
+      },
+      "gpt-6.2-astra": {
+        "summary": "OpenAI previous-generation Astra flagship for complex coding and professional work."
+      },
+      "gpt-6.2-sol": {
+        "summary": "OpenAI fast everyday coding and general engineering model balancing speed and capability."
+      },
+      "gpt-6.1-terra": {
+        "summary": "OpenAI efficient model specialized in visual understanding and computer-use tasks."
+      },
+      "gpt-6.1-sol": {
+        "summary": "OpenAI previous-generation Sol model for everyday coding work."
+      },
+      "gpt-6-luna": {
+        "summary": "OpenAI fast lightweight model for simpler, lower-cost tasks."
+      },
+      "gpt-6-astra": {
+        "legacy": true,
+        "summary": "OpenAI older-generation Astra model for complex coding."
+      },
+      "gpt-6-sol": {
+        "legacy": true,
+        "summary": "OpenAI legacy Sol model for everyday coding."
+      },
+      "gpt-5.6-luna": {
+        "legacy": true,
+        "summary": "OpenAI legacy lightweight model for simpler tasks."
+      }
+    }
+  },
+  "families": {
+    "claude": [
+      { "pattern": "^claude-fable-", "summary": "Anthropic Fable series for top-tier technical reasoning and long-horizon work." },
+      { "pattern": "^claude-opus-", "summary": "Anthropic Opus series for complex engineering and analysis." },
+      { "pattern": "^claude-sonnet-", "summary": "Anthropic Sonnet series for balanced everyday tasks." },
+      { "pattern": "^claude-haiku-", "summary": "Anthropic Haiku series for fast lightweight tasks." }
+    ],
+    "antigravity": [
+      { "pattern": "^gemini-pro-orchestrator", "summary": "Antigravity dual-model orchestrator pairing a planner model with a faster executor." },
+      { "pattern": "^gemini-", "summary": "Google DeepMind Gemini model on Antigravity." },
+      { "pattern": "^claude-", "partner": true, "summary": "Anthropic partner model hosted on Antigravity (requires explicit runtime=antigravity)." }
+    ],
+    "codex": [
+      { "pattern": "^gpt-[0-9.]+-astra$", "summary": "OpenAI Astra flagship tier for complex coding and deep reasoning." },
+      { "pattern": "^gpt-[0-9.]+-sol$", "summary": "OpenAI Sol everyday tier for fast coding and routine engineering." },
+      { "pattern": "^gpt-[0-9.]+-terra$", "summary": "OpenAI Terra tier for visual understanding and computer use." },
+      { "pattern": "^gpt-[0-9.]+-luna$", "summary": "OpenAI Luna lightweight tier for fast, simpler tasks." }
+    ]
+  }
+}

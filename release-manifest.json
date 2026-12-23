@@ -40,6 +40,12 @@
       "paths": [
         "packages/head-runtime"
       ]
+    },
+    {
+      "name": "cross",
+      "paths": [
+        "packages/cross"
+      ]
     }
   ]
 }
