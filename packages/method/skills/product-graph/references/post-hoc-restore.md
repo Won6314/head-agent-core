@@ -74,4 +74,5 @@ Read all the sources (A's screens and operation records, B's Layer 3 actual thin
 ## F. Switch to the Baseline Version and Join the Everyday Cycle
 
 - With human approval, switch to it as the first baseline snapshot. If there are old IDs that the existing operations records pointed to, connect them with a mapping table. If commits were newly deployed during the restoration, carry that difference in before opening.
+- Before handing the baseline graph to everyday use, write the product's Graph README (`SKILL.md` Section 3 — product landscape, what only this graph holds, outside sources and known structural gaps, and task entry points) at the front of the project's graph guidance so new contexts start with the whole picture and know the current gaps.
 - After the switch, every change goes through the everyday cycle (for the comparison before and after deploy, see [release-sync.md](release-sync.md)). The module boundary and multiple-writer violations (`⚠`) of the existing code are only recorded in the first version, and are reinforced gradually starting from the sections that later work touches.

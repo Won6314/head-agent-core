@@ -1,18 +1,20 @@
 ---
 name: product-graph
-description: Read when starting planning in an app that has a product graph, and when investigating that app's internals (screens, features, code, data, policies, metrics). An app has a graph if the project instructions or docs give guidance on querying a graph. Also start here, and go on to the matching procedure, when comparing and replacing the graph before and after a deploy, or when first setting up a graph for an existing product whose docs are missing or outdated. Covers what a product graph is, why to look at it first, and how to go down from the graph to the primary sources.
+description: Read when starting planning in an app that has a product graph, and when investigating that app's internals (screens, features, code, data, policies, metrics). An app has a graph if the project instructions or docs give guidance on querying a graph. Also start here, and go on to the matching procedure, when writing or updating a product's Graph README, when comparing and replacing the graph before and after a deploy, or when first setting up a graph for an existing product whose docs are missing or outdated. Covers what a product graph is, what belongs in a Graph README before the query manual, and how to go down from the graph to the primary sources.
 ---
 
 # Product Graph
 
 ## 1. Why a Product Graph Is Needed
 
-An LLM reads a single piece of code well, but it has no context for tying the whole product together and does not know what the user goes through. So it rebuilds a feature that already exists, changes things against a policy that was already decided, and, when changing one place, misses the places that must change with it. The product graph is used to prevent these problems.
+An LLM reads a single piece of code well, but code alone does not explain how the whole product fits together, which behaviors are settled policy rather than accidents, or what other initiatives are already in flight. As a result, a fresh context can duplicate an existing feature, change behavior against a decided policy, collide with an active experiment, or miss cross-layer links between screens, rules, and data.
 
-- **It finds the related code location from a person's words**: a remark like "something is off when a free user sends the fourth message" is followed in the order user activity -> screen element -> feature -> code -> DB to find the actual code location.
-- **It lets you check the policy as originally decided**: from the code alone you cannot tell whether the current behavior is intended, but in the graph you can check the linked policy alongside it.
-- **It shows what a change affects**: following the links gathers the screens, features, policies, data, and metrics that will change together.
-- **It shows the overall structure first**: it shows at a glance which feature is where, so an existing feature is not built again.
+- **It exposes approved intent that code alone cannot confirm**: code shows what runs today, not whether it was decided on purpose or why; the graph links behavior to approved policies and decision records.
+- **It surfaces reverse cross-layer connections**: starting from a screen, policy, or table, you can gather incoming links, screens that obey a policy, and features that read or write a table in one step.
+- **It keeps active and pending work in view**: paired with the operations graph, it shows unreleased initiatives and experiments awaiting verdict so new planning does not conflict with them.
+- **It maps user language to code and shows overall structure**: a user-facing description follows user activity -> screen element -> feature -> code -> DB to narrow where to look in the primary sources.
+
+A graph does not replace reading primary sources or querying live operational data. Use it for the context code search lacks and to narrow where to read next, then verify current facts directly in code, documents, and live data.
 
 ## 2. Three Eye-Level Layers and the Time-Axis Operations Graph
 
@@ -28,28 +30,35 @@ Queries follow two lines.
 - **Experience -> implementation**: `Layer 1 table of contents (product core · user journey · IA, plus the operations graph's work in progress) -> Layer 2 (user activity · screen · screen element · policy · core design bundle) <-> Layer 3 (feature -> module·code -> DB / data / external connection)`. Where to enter depends on how open the task is. Planning, investigation, or blank-slate review whose scope is still open enters at the Layer 1 table of contents and opens only the sections and areas it needs. A lookup or change whose target node is already known goes straight to that node's layer and checks which area, activity, and work in progress the node belongs to.
 - **Observation -> measurement**: `product core·main user journey -> observation purpose -> metric definition (Layer 1) -> DB / tracking event (Layer 3)`. A metric computed from the DB links to the DB, and only the parts of the journey that leave nothing in the DB link to tracking events.
 
-## 3. The Primary Source Comes First and the Graph Is an Index
+## 3. The Graph README Before the Query Manual
+
+Handing an agent only a graph store and a command manual forces it to issue queries without a mental picture of the product, while leaving unclear which questions the graph actually answers better than code search and which facts live outside the graph altogether. Every product graph therefore places a short, plain-prose **Graph README** (그래프 리드미 / 서문) at the front of its graph entry guidance, ahead of the query command reference and table of contents.
+
+Write the Graph README in direct, plain prose without metaphors, invented terms, or fake formulas, covering four parts:
+
+1. **Product landscape at a glance**: what the service is, who uses it, its core value, how monetization works structurally, its major areas, and how the main user flows fit together. Describe structure rather than volatile numbers or detailed rules, and point straight to the Layer 1 or policy queries that hold the authoritative details.
+2. **What only this graph holds**: the approved policies and decision reasons that cannot be read from code alone, the reverse cross-layer connections (incoming links to a screen, screens obeying a policy, features touching a table), and the active or hypothesis-pending initiatives in the operations graph.
+3. **What is outside this graph and known structural gaps**: facts that must be checked directly in other sources — live operational counts and baselines (real user, content, or conversion volumes from the production DB or analytics), current runtime constants and detailed branches (primary source code), and off-app dashboards or operational scripts — together with this graph's current structural gaps and query pitfalls (such as unsupported reverse-lookup inputs, missing intermediate module layers, unlinked edges, or sync lag).
+4. **First entry point by task**: for each common task shape — new planning, change-impact checking, and bug or root-cause tracing — which query to start from, how to step down, and which outside sources to check alongside it.
+
+**Avoid the summary illusion.** A Graph README orients a fresh reader before its first query; it does not replace opening the graph's nodes or primary sources. If the README packs in specific pricing numbers, quota limits, exception conditions, or long item lists, readers treat the preface as sufficient and skip opening Layer 1 sections, policies, core design bundles, or source code — and the README quickly drifts out of date. Keep the README at structural resolution, point to the exact command or primary source whenever exact rules, numbers, or live state matter, and keep the narrative preface cleanly separated from the command manual that follows it.
+
+**When to update.** Because the Graph README stays structural, it does not change on minor copy or parameter tweaks. Update it alongside Layer 1 primary sources whenever the product's identity, monetization structure, major areas or user flows, graph tooling, or known structural gaps change materially. When external or remote readers receive a single packaged usage document, include a reader-safe version of the four parts at the top of that document without local-only paths or commands they cannot run.
+
+## 4. The Primary Source Comes First and the Graph Is an Index
 
 - Do not edit the graph store by hand. To change the graph, fix the primary source and rebuild with the tool.
 - For Layers 1 and 2, the planning and design documents and the policy files are the primary source. For Layer 3, the actual code and the Layer 3 auxiliary sources (module declarations, coding guidelines, meaning files) are the primary source.
 - The graph is an index built by reading the primary sources. When the graph and a primary source differ, the job is to fix the primary source and rebuild, not to edit the graph to match.
 - Query commands follow that project's graph guidance.
 
-## 4. Start with the Graph and Confirm in the Primary Source
+## 5. Start with the Graph and Confirm in the Primary Source
 
-**Rationale**
-When you search by scanning files directly, it is hard to know whether there is related code or policy you have not yet found. The graph gathers related things widely in one query and shows the policies already decided and the affected places together. But the graph is a map as of its last update, and it does not hold everything about the product. So use the graph to decide where to look, and confirm the present facts in the primary source.
+Scanning repository files directly makes it easy to miss settled policies, reverse links, or parallel initiatives. At the same time, the graph is a snapshot as of its last update and omits live operational volumes, off-app tools, and changes made since the last build. Start from the product's Graph README and graph queries to see the current flow, approved policies, active work, and related code, data, and metrics, then read the narrowed primary sources directly to confirm present facts (following the `research` skill for evidence).
 
-**Rules**
-- When starting planning or investigating an app's internals, first check in the graph the current behavior flow of that part, the existing policies, and the related code, data, and metrics.
-- After narrowing with the graph which primary sources (code, documents, data) to read, read those sources directly to confirm. How to read and attach evidence follows the `research` skill. Investigate directly in the primary sources whatever was not found in the graph, and note along with it that it was not in the graph.
-- If the graph's code or data information differs from the actual primary source, the graph has not been updated yet, so take the primary source as the standard.
-- If the graph's policy or planning-document content differs from how the actual code behaves, you cannot conclude whether it is a bug or the plan has changed. If that difference affects the judgment being made now, confirm with the user.
-- When recording or reporting, write separately what was confirmed in the primary source and what was seen only in the graph. Write the differences found in the work log of the current work.
+Investigate directly in primary sources whatever was not found in the graph, and record that gap alongside the finding. When the graph's code or schema differs from the actual primary source, the graph lags behind, so take the primary source as current fact. When a graph policy or planning document differs from how the actual code behaves, do not assume either side won — if that difference affects the decision being made, confirm with a human whether it is a bug or a changed plan. In records and reports, keep what was confirmed in primary sources separate from what was seen only in the graph, and note any discrepancies in the work log. For an app without a product graph, investigate primary sources directly as the `research` skill says.
 
-**Scope**: Planning for an app with a product graph, investigating its internal structure, code, policies, and metrics, and judging whether the current behavior is intended. For an app without a graph, investigate the primary sources directly as the `research` skill says.
-
-## 5. Take the Procedure That Fits the Situation
+## 6. Take the Procedure That Fits the Situation
 
 - When comparing a release candidate with this release's graph patch, and when applying the changes to the primary sources and replacing the snapshot after deploy: [references/release-sync.md](references/release-sync.md).
 - When setting up the first baseline graph for an existing product that is already in operation but whose docs are missing or outdated: [references/post-hoc-restore.md](references/post-hoc-restore.md).
