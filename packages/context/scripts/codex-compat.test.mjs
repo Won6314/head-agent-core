@@ -42,6 +42,9 @@ for (const [writer, reader, name] of [
     // Records and index: a Codex conversation of the writer sets up, creates, branches, saves, adds a todo.
     const hook = codexHook(writer, 'start', start('w1', dir), env);
     assert.equal(hook.stderr, '');
+    // `kind` came with 0.12.0: given to a writer that knows it.
+    const { DEFINITIONS } = await load(writer, 'core/mcp.mjs');
+    const kind = DEFINITIONS.find((t) => t.name === 'todo').inputSchema.properties.kind ? { kind: 'needs_decision' } : {};
     const writes = server(
       writer,
       'codex-mcp.mjs',
@@ -56,7 +59,7 @@ for (const [writer, reader, name] of [
           next: 'CROSS NEXT',
           files: [],
         }),
-        codexCall('w1', 'todo', { action: 'add', text: 'CROSS TODO' }),
+        codexCall('w1', 'todo', { action: 'add', text: 'CROSS TODO', due: '2099-01-05', ...kind }),
       ],
       env,
     );

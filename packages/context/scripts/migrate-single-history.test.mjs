@@ -329,7 +329,7 @@ test('a session not converted yet is read as before and refuses every write with
     });
   assert.deepEqual(snapshot(folder), before);
   assert.equal(s.connection('c').branch, 'B');
-  s.todo({ action: 'add', text: '할 일', ...c });
+  s.todo({ action: 'add', text: '할 일', due: '2099-01-05', kind: 'needs_decision', ...c });
   assert.equal(run(dir).status, 0);
   assert.match(
     s.save({ branch: 'B', summary: '이어서', history: 'y', next: 'n', files: [], ...c }),

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sessions } from '../../core/sessions.mjs';
-import { HOOK_BUDGET, UNCONNECTED } from '../../core/recovery.mjs';
+import { HOOK_BUDGET, UNCONNECTED, resumePart } from '../../core/recovery.mjs';
 import { locations, takeNotices } from '../../core/storage.mjs';
 import { ancestry, copiedFrom } from './recovery.mjs';
 import { isCopy } from '../../core/instruction.mjs';
@@ -14,19 +14,23 @@ import { SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
-import { hookText, radarTurn } from '../../core/tf.mjs';
+import { hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
-import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
+import { startReport, endReport, pruneReports, autoCompactOff } from '../../core/self-report.mjs';
+import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
 // for a task running inside it (fork, subagent) its agent id (writes are refused there).
 // SubagentStart tells such a task once that it reads records but does not write them. PreCompact turns the
 // host's summary into one pointer line, for a conversation that works in a work session only (any other
-// keeps the host's summary). SessionStart runs three times, once per part,
+// keeps the host's summary). SessionStart runs once per part,
 // because the host caps each hook output separately (about 10,000 characters each,
 // measured on 2.1.303) and runs them side by side in no fixed order:
 //   session — the work session, context.md whole, this conversation's work branch. It
-//     gives the conversation its place and must always arrive.
+//     gives the conversation its place and must always arrive. On resume the conversation holds what it was
+//     given: it gets what changed since then and where its work stands (core/recovery.mjs resumePart).
+//   pins    — the fixed documents of the place (core/context-file.mjs), run as `pins <i> <n>`: part i of n, each
+//     process cutting them the same way. Not on resume or fork.
 //   memory  — the short permanent memory (core/memory.mjs): the work session's layer and the
 //     project's, within this conversation's memory scope (the HEAD_CONTEXT_MEMORY variable and
 //     what its connection or the conversation it takes over holds). An output of its own, so it
@@ -54,9 +58,12 @@ import { startReport, endReport, pruneReports } from '../../core/self-report.mjs
 // radar when it changed since it last saw it (core/tf.mjs radarTurn); anything else gets nothing. A failure is
 // one line on stderr and the prompt goes on (exit code 0, no output). Before the radar it marks the turn started in
 // the conversation's report (core/self-report.mjs startReport; its owner: the registry row's process).
-// Stop, StopFailure and Interrupt (`turn-end`) write how the turn ended to that report (endReport: ok with the
-// answer's status line, error, interrupted); they output nothing. The session part of a new start or /clear
-// removes reports not changed for 30 days (pruneReports). A task inside the conversation (agent_id) writes none.
+// After the radar it says so when the context grew much since the last save or notice (core/turn-tail.mjs beginTurn).
+// Stop, StopFailure and Interrupt (`turn-end`) bring that count up to date (endTurn), then write how the turn ended
+// to the report (endReport: ok with the answer's status line, error, interrupted), then draw a member's board again
+// (boardTurn); they output nothing. A conversation run by a program (claude -p) keeps no count: it saves nothing. The
+// session part of a new start or /clear removes reports not changed for 30 days (pruneReports). A task inside the
+// conversation (agent_id) writes none.
 // Each of these fails on its own: one line on stderr, the rest of the hook goes on.
 // Every tool of this server but setup (a project's, not a conversation's).
 const TOOL = /^mcp__plugin_head-context_session__(?!setup$)/;
@@ -75,6 +82,8 @@ const out = (event, text, tail = '') => {
   if (text) console.log(hookOutput(event, { additionalContext: text }));
 };
 let event = null;
+// A conversation a program runs (claude -p) that its starter did not mark as a person's.
+const copy = isCopy(process.env.CLAUDE_CODE_ENTRYPOINT) && process.env.HEAD_CONTEXT_PERSON !== '1';
 const fit = (text, budget, shorter) => (text.length > budget ? shorter() : text);
 const TURN_END = { Stop: 'ok', StopFailure: 'error', Interrupt: 'interrupted' };
 const told = (fn) => {
@@ -89,6 +98,7 @@ try {
   const project = process.env.CLAUDE_PROJECT_DIR || input.cwd;
   event = input.hook_event_name;
   const source = input.source || 'startup';
+  const self = { host: 'claude', id: input.session_id };
   let store = null;
   const where = () => ({
     conversation_id: input.session_id,
@@ -109,20 +119,39 @@ try {
           id: input.session_id,
           text: input.prompt,
           owner: row ? { pid: row.pid, start: row.procStart } : {},
+          autoCompactOff: autoCompactOff(),
         });
       });
-      out('UserPromptSubmit', radarTurn(project, { host: 'claude', id: input.session_id }));
+      let grown = '';
+      if (!copy)
+        told(() => {
+          const by = beginTurn(project, { ...self, transcript: input.transcript_path, text: input.prompt });
+          if (by) grown = sessions(project, { host: 'claude' }).growthNotice({ conversation_id: self.id, grown: by });
+        });
+      let radar = '';
+      told(() => {
+        radar = radarTurn(project, self);
+      });
+      out('UserPromptSubmit', [radar, grown].filter(Boolean).join('\n\n'));
     }
   } else if (Object.hasOwn(TURN_END, event ?? '')) {
-    if (part === 'turn-end' && !input.agent_id)
+    if (part === 'turn-end' && !input.agent_id) {
+      let end = null;
+      if (!copy)
+        told(() => {
+          end = endTurn(project, { ...self, transcript: input.transcript_path });
+        });
       told(() =>
         endReport(project, {
-          host: 'claude',
-          id: input.session_id,
+          ...self,
+          ...end,
           outcome: TURN_END[event],
+          autoCompactOff: autoCompactOff(),
           ...(event === 'Stop' ? { text: input.last_assistant_message } : {}),
         }),
       );
+      told(() => boardTurn(project, self));
+    }
   } else if (event === 'PreToolUse' && TOOL.test(input.tool_name || '')) {
     const { agent_id: _ignored, ...rest } = input.tool_input || {};
     const updatedInput = {
@@ -165,7 +194,6 @@ try {
       // The app that holds this conversation (mobile chat): never run from the command line.
       const client = process.env.HEAD_CONTEXT_CLIENT || '';
       if (client) info.client = client;
-      const copy = isCopy(entrypoint) && !person;
       if (copy) {
         const parent =
           process.env.HEAD_CONTEXT_PARENT ||
@@ -184,7 +212,8 @@ try {
       } catch (error) {
         console.error(`head-context: ${error.message}`);
       }
-      let head = '';
+      let head = '',
+        seen = null;
       if (!place) head = copy ? '' : UNCONNECTED;
       else if (!quiet) {
         const { head: text, contextFile } = store.parts(place);
@@ -194,11 +223,21 @@ try {
           HOOK_BUDGET - first.length - 2,
           () => text.slice(0, Math.max(0, HOOK_BUDGET - first.length - tail.length - 2)) + tail,
         );
-      }
+        seen = { context: store.contextSeen(place.session) };
+      } else if (source === 'resume') ({ text: head, seen } = resumePart(project, place, self));
       out('SessionStart', [head, first].filter(Boolean).join('\n\n'));
+      if (seen && !copy) told(() => markSeen(project, self, seen));
+    } else if (part === 'pins' && !quiet) {
+      const place = store.locate(where());
+      if (place) {
+        const { parts, seen } = store.fixed(place);
+        const index = Number(process.argv[3]) || 1;
+        out('SessionStart', parts[index - 1] || '');
+        // One of the parts says what went in: each of them cuts the documents the same way.
+        if (index === 1 && !copy) told(() => markSeen(project, self, seen));
+      }
     } else if (part === 'memory' && !quiet) {
       const place = store.locate(where());
-      const copy = isCopy(process.env.CLAUDE_CODE_ENTRYPOINT) && process.env.HEAD_CONTEXT_PERSON !== '1';
       if (place || !copy)
         out(
           'SessionStart',
@@ -228,8 +267,6 @@ try {
       }
       if (!claudeImports(project)) out('SessionStart', coreParts(project, count, HOOK_BUDGET)[index - 1] || '');
     } else if (part === 'recovery' && (source === 'compact' || source === 'clear')) {
-      const entrypoint = process.env.CLAUDE_CODE_ENTRYPOINT;
-      const copy = isCopy(entrypoint) && process.env.HEAD_CONTEXT_PERSON !== '1';
       if (!copy) {
         const w = where();
         const place = store.locate(w);

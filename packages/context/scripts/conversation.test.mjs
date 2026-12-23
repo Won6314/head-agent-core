@@ -194,7 +194,10 @@ test('the start hook: a fork or subagent start is skipped, a tool call gets the 
   const env = { env: { CLAUDE_PROJECT_DIR: st.dir } };
   assert.match(runStart({ session_id: 'c', source: 'compact', cwd: st.dir }, env).parts.session, /HOOK DIRECTION/);
   assert.equal(runStart({ session_id: 'c', agent_id: 'a1', source: 'startup', cwd: st.dir }, env).text, '');
-  assert.equal(runStart({ session_id: 'c', source: 'resume', cwd: st.dir }, env).text, ''); // a resume already holds its context
+  assert.equal(
+    runStart({ session_id: 'c', source: 'resume', cwd: st.dir }, env).text,
+    '## 재개 — 이 대화가 마지막으로 받은 뒤 바뀐 것\n\n이 대화의 작업 브랜치: 없음(메인)',
+  ); // a resume already holds its context
   assert.match(
     run({ hook_event_name: 'PreCompact', session_id: 'c', cwd: st.dir }).stdout,
     /^OVERRIDE FOR THIS SUMMARY[\s\S]*이전 대화는 요약하지 않는다\. 압축 직전의 최근 대화/,
@@ -244,7 +247,7 @@ test('the start hook: a fork or subagent start is skipped, a tool call gets the 
   assert.match(SUBAGENT_NOTICE, /read-only/i);
   const hooks = JSON.parse(fs.readFileSync(path.resolve('hooks/hooks.json'), 'utf8')).hooks;
   assert.ok(hooks.SubagentStart);
-  assert.deepEqual(fs.readdirSync(path.join(st.dir, '.head/state')), ['conversations']); // no activity, no subtasks
+  assert.deepEqual(fs.readdirSync(path.join(st.dir, '.head/state')), ['conversations', 'turn-tail']); // no activity, no subtasks
 });
 test('alive conversations: a running process anywhere, a desktop conversation active within 7 days; listed under session and branch', (t) => {
   t.after(after);
@@ -338,7 +341,7 @@ test('the three start parts: the work session always, the work context, and afte
   });
   s.branch({ action: 'create', branch: 'job', conversation_id: 'c' });
   s.save({ branch: 'job', files: [], summary: 'job 1', history: 'JOB-BODY', next: 'job next', conversation_id: 'c' });
-  s.todo({ action: 'add', text: 'TODO-ONE', conversation_id: 'c' });
+  s.todo({ action: 'add', text: 'TODO-ONE', due: '2099-01-05', kind: 'needs_decision', conversation_id: 'c' });
   const at = (i) => `2026-10-19T0${i}:00:00.000Z`;
   const lines = [said('c', 'EARLY-WORDS', at(0)), shown('c', 'early answer')];
   for (let i = 1; i <= 7; i++) lines.push(said('c', `ASK-${i}`, at(i)), ...busy('c'), shown('c', `ANSWER-${i}`));
@@ -685,7 +688,7 @@ test('0.7.1: a conversation run by claude -p reads records but its writes are re
   const refused = call('sdk-cli', 'save', { branch: null, summary: 'x', history: 'y', files: [] });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /read-only/i);
-  assert.equal(call('sdk-cli', 'todo', { action: 'add', text: 't' }).isError, true);
+  assert.equal(call('sdk-cli', 'todo', { action: 'add', text: 't', due: '2099-01-05', kind: 'needs_decision' }).isError, true);
   assert.equal(call('sdk-cli', 'list', {}).isError, undefined);
   assert.equal(call('sdk-cli', 'todo', { action: 'list' }).isError, undefined);
   assert.equal(call('cli', 'save', { branch: null, summary: 'x', history: 'y', files: [] }).isError, undefined);

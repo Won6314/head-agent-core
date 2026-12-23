@@ -3,7 +3,21 @@ import { mapSummary, contentBody } from './history.mjs';
 import { renderMap, clock, shortStem, branchIndexLines } from './map-view.mjs';
 import { isOpen, isMerge } from './lifecycle.mjs';
 import { trailLines, TRAIL_COUNT } from './trail.mjs';
-import { todoLine, dueSoon } from './todo.mjs';
+import {
+  todoLine,
+  dueSoon,
+  overdue,
+  overdueLines,
+  openTodos,
+  stuck,
+  stuckLines,
+  today as dayIn,
+  STUCK_COUNT,
+} from './todo.mjs';
+import { locations, optionalRead } from './storage.mjs';
+import { withGraphRead } from './graph.mjs';
+import { contextHash, fixedDocs, parseContext } from './context-file.mjs';
+import { readSeen } from './turn-tail.mjs';
 export const RECENT_COUNT = 3;
 export const SUMMARY_LIMIT = 30;
 export const TODO_COUNT = 3;
@@ -105,6 +119,36 @@ function sessionSaves(g, name, count) {
     hidden = branchIndexLines(g, name, rows);
   return rows.filter((r) => !hidden.has(r.id)).slice(-count);
 }
+// The open work branches of a session, a line each. stem: the one this conversation is on, always among the shown
+// ones (null: no conversation's); branchCount: at most how many (null: all).
+function branchLines(g, name, { stem, branchCount = null, fit = (text) => text }) {
+  const open = openBranches(g, name),
+    time = clock(g.timezone);
+  if (!open.length) return [];
+  const mine = open.filter((b) => b.name === stem),
+    shown =
+      branchCount === null || open.length <= branchCount
+        ? open
+        : [...mine, ...open.filter((b) => b.name !== stem).slice(0, branchCount - mine.length)].sort(
+            (a, b) => open.indexOf(a) - open.indexOf(b),
+          );
+  return [
+    `## 열린 작업 브랜치 (${open.length})`,
+    ...shown.map((b) =>
+      fit(
+        `- ${b.title}${b.name === stem ? ' (이 대화)' : ''} · 마지막 ${b.saves ? time(b.last_at) : '저장 없음'}${b.next ? ` · 다음: ${b.next}` : ''}`,
+      ),
+    ),
+    ...(shown.length < open.length ? [`(외 ${open.length - shown.length}개 — 전부는 load)`] : []),
+  ];
+}
+// The flow map of a session (renderMap), with its heading; [] when there is no record.
+function mapLines(g, name, { limit, current, fit = (text) => text }) {
+  const { lines, omitted } = renderMap(g, name, { limit, current });
+  return lines.length
+    ? ['## 흐름 (최신이 위)', ...lines.map(fit), ...(omitted ? [`그 앞 ${omitted}개 — read map`] : [])]
+    : [];
+}
 export function contextPart(
   g,
   {
@@ -127,47 +171,30 @@ export function contextPart(
     map: withMap = true,
   },
 ) {
-  const time = clock(g.timezone),
-    lines = [],
-    fit = (text) => (lineChars === null ? text : cut(text, lineChars));
-  const open = openBranches(g, name);
-  if (open.length) {
-    // This conversation's branch is always among the shown ones.
-    const shown =
-      branchCount === null || open.length <= branchCount
-        ? open
-        : [
-            ...open.filter((b) => b.name === stem),
-            ...open.filter((b) => b.name !== stem).slice(0, branchCount - (open.some((b) => b.name === stem) ? 1 : 0)),
-          ].sort((a, b) => open.indexOf(a) - open.indexOf(b));
-    lines.push(`## 열린 작업 브랜치 (${open.length})`);
-    for (const b of shown)
-      lines.push(
-        fit(
-          `- ${b.title}${!overview && b.name === stem ? ' (이 대화)' : ''} · 마지막 ${b.saves ? time(b.last_at) : '저장 없음'}${b.next ? ` · 다음: ${b.next}` : ''}`,
-        ),
-      );
-    if (shown.length < open.length) lines.push(`(외 ${open.length - shown.length}개 — 전부는 load)`);
-  }
-  if (todos.length) {
-    const due = todos.filter((t) => dueSoon(t, today)),
+  const fit = (text) => (lineChars === null ? text : cut(text, lineChars)),
+    lines = branchLines(g, name, { stem: overview ? null : stem, branchCount, fit });
+  // The ones left undone again and again stand apart, above the rest, and are not listed twice.
+  const stuckCount = Math.min(STUCK_COUNT, soonCount ?? STUCK_COUNT),
+    apart = stuckLines(todos, today, { count: stuckCount, show: (t) => cut(t, 160) }),
+    above = new Set(todos.filter((t) => stuck(t, today)).slice(0, stuckCount)),
+    others = todos.filter((t) => !above.has(t));
+  if (apart.length) lines.push(...(lines.length ? [''] : []), ...apart);
+  if (others.length) {
+    const due = others.filter((t) => dueSoon(t, today)),
       soon = soonCount === null ? due : due.slice(0, soonCount),
-      rest = todos.filter((t) => !dueSoon(t, today)).slice(0, Math.max(0, TODO_COUNT - soon.length));
+      rest = others.filter((t) => !dueSoon(t, today)).slice(0, Math.max(0, TODO_COUNT - soon.length));
     lines.push(
       ...(lines.length ? [''] : []),
       `## 할 일 (열린 ${todos.length}개${due.length ? `, 기한 임박 ${due.length}개` : ''})`,
       ...[...soon, ...rest].map((t) => cut(todoLine(t), 120)),
     );
-    if (todos.length > soon.length + rest.length) lines.push('(전체: todo list)');
+    if (others.length > soon.length + rest.length) lines.push('(전체: todo list)');
   }
   const walked = overview ? [] : trailLines(g, trail, { session: name, stem, count: trailCount, lineChars });
   if (walked.length) lines.push(...(lines.length ? [''] : []), ...walked);
   if (withMap) {
-    const { lines: map, omitted } = renderMap(g, name, { limit, current: overview ? undefined : stem });
-    if (map.length) {
-      lines.push(...(lines.length ? [''] : []), '## 흐름 (최신이 위)', ...map.map(fit));
-      if (omitted) lines.push(`그 앞 ${omitted}개 — read map`);
-    }
+    const map = mapLines(g, name, { limit, current: overview ? undefined : stem, fit });
+    if (map.length) lines.push(...(lines.length ? [''] : []), ...map);
   } else lines.push(...(lines.length ? [''] : []), '## 흐름 — 줄여서 뺐습니다(read map)');
   if (overview) {
     const rows = count === 0 ? [] : sessionSaves(g, name, count);
@@ -233,6 +260,83 @@ export function overview(g, options) {
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+// How the branches and the map of a resume block give way when it is long, before anything is taken out.
+const RESUME_STEPS = [
+  { limit: 15 },
+  { limit: 5, branchCount: 10, lineChars: 200 },
+  { limit: 0, branchCount: 5, lineChars: 150 },
+];
+// What a resumed conversation gets: it still holds what it was given, so only what changed since then, what is late,
+// and where its work stands. {text, seen}: seen is what went in whole (core/turn-tail.mjs markSeen, once it is out).
+//   check — a line about the open wiki's state, given at every resume ('' for none).
+// Over the budget the last parts go first, each to a line with its path.
+export function resumePart(project, { session, stem }, { host, id, now = Date.now(), check = '' } = {}) {
+  const { topics, timezone } = locations(project),
+    dir = path.join(topics, session),
+    day = dayIn(timezone, now),
+    was = readSeen(project, { host, id }) || {},
+    { root, pins } = fixedDocs(project, { session, stem }),
+    context = parseContext(optionalRead(path.join(dir, 'context.md'))).body,
+    seen = { context: contextHash(context), ...(root ? { root: root.hash } : {}) },
+    todos = openTodos(dir),
+    late = todos.filter((t) => overdue(t, day) && !stuck(t, day)),
+    changed = pins.filter((d) => was.pins?.[d.path] !== d.hash);
+  const where = (step) =>
+    withGraphRead(project, (g) => {
+      const fit = (text) => (step.lineChars ? cut(text, step.lineChars) : text),
+        time = clock(g.timezone),
+        ids = g.shortIds(session),
+        next = lastOwn(g, session, stem)?.next,
+        recent = g.own(session, stem).slice(-RECENT_COUNT);
+      const title = stem === 'main' ? '없음(메인)' : branchTitle({ name: stem, ...g.header(session, stem) });
+      return [
+        `이 대화의 작업 브랜치: ${title}`,
+        ...(next ? [`${stem === 'main' ? '메인의 마지막 다음(다른 대화 것일 수 있다)' : '마지막 다음'}: ${fit(next)}`] : []),
+        ...(recent.length ? ['최근 기록:'] : []),
+        ...recent.map((r) => fit(`- ${ids.get(r.id)} ${time(r.stamp)} ${mapSummary(g.detail(r)).text}`)),
+        ...branchLines(g, session, { stem, branchCount: step.branchCount ?? null, fit }),
+        ...(step.limit ? mapLines(g, session, { limit: step.limit, current: stem, fit }) : []),
+      ].join('\n');
+    });
+  const parts = [
+    was.context !== seen.context && {
+      key: 'context',
+      text: `### context.md (바뀜)\n${context.trim()}`,
+      path: path.join(dir, 'context.md'),
+    },
+    root &&
+      was.root !== root.hash && {
+        key: 'root',
+        text: `### 위키 루트 (바뀜): ${root.path}\n${root.text}`,
+        path: path.join(dir, root.path),
+      },
+    check && { text: check, path: path.join(dir, 'wiki') },
+    (todos.some((t) => stuck(t, day)) || late.length) && {
+      text: [
+        ...stuckLines(todos, day),
+        ...(late.length
+          ? [`## 기한 지난 할 일 (${late.length})`, ...overdueLines(late, day, { count: 5, kind: true })]
+          : []),
+      ].join('\n'),
+      path: path.join(dir, 'todo.md'),
+    },
+    { where: true, text: where(RESUME_STEPS[0]), path: path.join(dir, 'history.md') },
+    changed.length && {
+      text: ['바뀐 고정 문서(필요할 때 읽는다):', ...changed.map((d) => `- ${path.join(dir, d.path)}`)].join('\n'),
+      path: path.join(dir, 'context.md'),
+    },
+  ].filter(Boolean);
+  const render = () =>
+    [
+      '## 재개 — 이 대화가 마지막으로 받은 뒤 바뀐 것',
+      ...parts.map((p) => (p.short ? `(길어서 뺌 — ${p.path})` : p.text)),
+    ].join('\n\n');
+  const place = parts.find((p) => p.where);
+  for (const step of RESUME_STEPS.slice(1)) if (render().length > HOOK_BUDGET) place.text = where(step);
+  for (const p of [...parts].reverse()) if (render().length > HOOK_BUDGET) p.short = true;
+  for (const key of ['context', 'root']) if (parts.some((p) => p.key === key && p.short)) delete seen[key];
+  return { text: render(), seen };
 }
 // Work session list (list): name, the first sentence of context.md, the newest
 // record summary of the whole session, and how many work branches are open; most recently recorded first.

@@ -13,6 +13,7 @@ import {
   reportOf,
 } from '../core/self-report.mjs';
 import * as T from '../core/tf.mjs';
+import { hold } from '../core/lock.mjs';
 import { processStart, processBirth } from '../core/platform.mjs';
 import { queue as queueCodex } from '../hosts/codex/threads.mjs';
 import { queue as queueAgy } from '../hosts/antigravity/threads.mjs';
@@ -46,11 +47,14 @@ const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
 const ALIVE = { ownerPid: process.pid, ownerStart: processStart(process.pid) };
 const active = (startedAt, extra = {}) => ({ startedAt, ...ALIVE, maintenance: false, ...extra });
 const WAIT = { at: 1797303720114, outcome: 'ok', kind: 'wait', line: '구성원 4명 중 2명 수합' };
-const RUNNING = (last = null) => ({ running: true, maintenance: false, last });
+// A report without the fields 0.12.0 added: not known.
+const UNKNOWN = { alive: null, tokens: null, autoCompactOff: null };
+const RUNNING = (last = null) => ({ running: true, maintenance: false, last, ...UNKNOWN });
 const ENDED = (outcome, derived) => ({
   running: false,
   maintenance: false,
   last: { at: null, outcome, kind: null, line: null, derived },
+  ...UNKNOWN,
 });
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -206,7 +210,7 @@ test('U3 maintenanceInput: the six restore-only inputs; not the compaction input
     assert.equal(maintenanceInput(text), false, String(text).slice(0, 20));
 });
 
-test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; maintenance keeps last; /clear opens a new file; a second start overwrites', () => {
+test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; a turn that only restored keeps last; /clear opens a new file; a second start overwrites', () => {
   const dir = project();
   claudeOwner('c1');
   // T1
@@ -217,6 +221,8 @@ test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; maintenanc
     id: 'c1',
     active: { startedAt: started.active.startedAt, ownerPid: process.pid, ownerStart: processStart(process.pid), maintenance: false },
     last: null,
+    owner: { pid: process.pid, start: processStart(process.pid) },
+    autoCompactOff: false,
   });
   assert.ok(Number.isFinite(started.active.startedAt));
   assert.equal(clean(claude.stop(dir, 'c1', FOOTED)), '');
@@ -246,8 +252,9 @@ test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; maintenanc
   assert.equal(readReport(dir, 'claude', 'c1').active.maintenance, true);
   assert.deepEqual(readReport(dir, 'claude', 'c1').last, before);
   age(reportPath(dir, 'claude', 'c1'), 600_000);
-  clean(claude.stop(dir, 'c1', '복원했습니다.\n[[status: done | 다른 것]]'));
-  assert.deepEqual(readReport(dir, 'claude', 'c1'), { host: 'claude', id: 'c1', active: null, last: before });
+  clean(claude.stop(dir, 'c1', '복원했습니다.\n[[status: ask | 기다립니다]]'));
+  const restored = readReport(dir, 'claude', 'c1');
+  assert.deepEqual([restored.active, restored.last], [null, before]);
   assert.ok(mtime(reportPath(dir, 'claude', 'c1')) > Date.now() - 60_000);
   // T12: a second start overwrites the first, last as it was
   clean(claude.start(dir, 'c1'));
@@ -261,8 +268,8 @@ test('U4 transitions, Claude: UPS → Stop / StopFailure / Interrupt; maintenanc
   const old = fs.readFileSync(reportPath(dir, 'claude', 'c1'), 'utf8');
   claudeOwner('c2');
   clean(claude.start(dir, 'c2', CLEAR_INPUT));
-  clean(claude.stop(dir, 'c2', FOOTED));
-  assert.deepEqual(readReport(dir, 'claude', 'c2'), { host: 'claude', id: 'c2', active: null, last: null });
+  clean(claude.stop(dir, 'c2', '복원했습니다.'));
+  assert.deepEqual([readReport(dir, 'claude', 'c2').active, readReport(dir, 'claude', 'c2').last], [null, null]);
   assert.equal(fs.readFileSync(reportPath(dir, 'claude', 'c1'), 'utf8'), old);
   clean(claude.start(dir, 'c2'));
   clean(claude.stop(dir, 'c2', '[[status: report | 새 대화]]'));
@@ -283,10 +290,11 @@ test('U8 reportOf with no turn open: stale only when the file is more than 5 sec
     running: false,
     maintenance: false,
     last: { at: null, outcome: 'ok', kind: null, line: null, derived: 'stale' },
+    ...UNKNOWN,
   });
   for (const idleSince of [m + 4000, m + 5000, undefined, NaN, Infinity, String(m + 6000)])
-    assert.deepEqual(reportOf(dir, { host: 'claude', id: 'u8', idleSince }), { running: false, maintenance: false, last: WAIT });
-  assert.deepEqual(reportOf(dir, { host: 'claude', id: 'u8' }), { running: false, maintenance: false, last: WAIT });
+    assert.deepEqual(reportOf(dir, { host: 'claude', id: 'u8', idleSince }), { running: false, maintenance: false, last: WAIT, ...UNKNOWN });
+  assert.deepEqual(reportOf(dir, { host: 'claude', id: 'u8' }), { running: false, maintenance: false, last: WAIT, ...UNKNOWN });
 });
 
 test('U9 a maintenance turn rewrites the file: idleSince after it still gives the last report', () => {
@@ -296,9 +304,10 @@ test('U9 a maintenance turn rewrites the file: idleSince after it still gives th
   const last = readReport(dir, 'codex', 'u9').last;
   age(reportPath(dir, 'codex', 'u9'), 600_000);
   startReport(dir, { host: 'codex', id: 'u9', text: IDLE_COMPACT_INPUT, owner });
-  endReport(dir, { host: 'codex', id: 'u9', outcome: 'ok', text: '[[status: done]]' });
+  endReport(dir, { host: 'codex', id: 'u9', outcome: 'ok', text: '복원했습니다.' });
   const end = Date.now();
-  assert.deepEqual(reportOf(dir, { host: 'codex', id: 'u9', idleSince: end + 1000 }), { running: false, maintenance: false, last });
+  const { running, maintenance, last: read } = reportOf(dir, { host: 'codex', id: 'u9', idleSince: end + 1000 });
+  assert.deepEqual({ running, maintenance, last: read }, { running: false, maintenance: false, last });
   assert.equal(last.kind, 'wait');
 });
 
@@ -425,16 +434,60 @@ test('U15 Claude registry: idle after the start ends the turn (ok, closed); busy
   assert.deepEqual(reportOf(dir, { host: 'claude', id: 'k2' }), RUNNING(WAIT));
 });
 
-test('U16 a maintenance turn that ended (dead or closed) or runs: never running, the last report as it was', () => {
+test('U16 a maintenance turn: ended by itself or still running, the last report as it was; its owner gone or interrupted, that', () => {
   const dir = project();
-  const kept = { running: false, maintenance: false, last: WAIT };
+  const kept = { running: false, maintenance: false, last: WAIT, ...UNKNOWN };
   putReport(dir, 'codex', 'm1', { active: active(S, { ownerPid: deadPid(), maintenance: true }), last: WAIT });
-  assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm1' }), kept);
+  assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm1' }), ENDED('error', 'dead'));
+  putReport(dir, 'codex', 'm4', { active: active(S, { maintenance: true }), last: WAIT });
+  codexRollout(dir, 'm4', [ev(S + 1000, 'turn_aborted')]);
+  assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm4' }), ENDED('interrupted', 'closed'));
   putReport(dir, 'codex', 'm2', { active: active(S, { maintenance: true }), last: WAIT });
   codexRollout(dir, 'm2', [ev(S + 1000, 'task_complete')]);
   assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm2' }), kept);
   putReport(dir, 'codex', 'm3', { active: active(S, { maintenance: true }), last: WAIT });
-  assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm3' }), { running: false, maintenance: true, last: WAIT });
+  assert.deepEqual(reportOf(dir, { host: 'codex', id: 'm3' }), { running: false, maintenance: true, last: WAIT, ...UNKNOWN });
+});
+
+test('a restore-only turn: a failure, done/report/wait or something done is a report of its own; only waiting keeps the last', () => {
+  const dir = project();
+  const owner = { pid: process.pid, start: processStart(process.pid) };
+  const me = { host: 'claude', id: 'r1' };
+  const turn = (end) => {
+    putReport(dir, 'claude', 'r1', { last: WAIT });
+    startReport(dir, { ...me, text: IDLE_CLEAR_INPUT, owner });
+    endReport(dir, { ...me, outcome: 'ok', ...end });
+    const { outcome, kind, error } = readReport(dir, 'claude', 'r1').last;
+    return [outcome, kind, ...(error ? [error] : [])];
+  };
+  const last = ['ok', 'wait'];
+  assert.deepEqual(turn({ text: '복원했습니다.' }), last);
+  assert.deepEqual(readReport(dir, 'claude', 'r1').last, WAIT);
+  assert.deepEqual(turn({ text: '[[status: ask | 무엇을 할까요]]' }), last);
+  assert.deepEqual(turn({ text: '[[status: ask | 무엇을 할까요]]', acted: true }), ['ok', 'ask']);
+  assert.deepEqual(turn({ text: '고쳤습니다.', acted: true }), ['ok', null]);
+  for (const kind of ['done', 'report']) assert.deepEqual(turn({ text: `[[status: ${kind}]]` }), ['ok', kind]);
+  turn({ text: '[[status: wait | 새로 기다림]]' });
+  assert.equal(readReport(dir, 'claude', 'r1').last.line, '새로 기다림');
+  assert.deepEqual(turn({ outcome: 'error' }), ['error', null]);
+  assert.deepEqual(turn({ outcome: 'interrupted' }), ['interrupted', null]);
+  assert.deepEqual(turn({ text: '복원', error: { at: Date.now() + 1, text: 'Prompt is\ntoo long' } }), ['error', null, 'Prompt is too long']);
+  // An error from before this turn is not this turn's.
+  assert.deepEqual(turn({ text: '복원했습니다.', error: { at: S, text: 'old' } }), last);
+});
+
+test('the physical state beside the report: the owner kept after the end, the context size, the error in one line, compaction off', () => {
+  const dir = project();
+  const me = { host: 'claude', id: 'p1' };
+  startReport(dir, { ...me, text: 'hi', owner: { pid: process.pid, start: processStart(process.pid) }, autoCompactOff: true });
+  endReport(dir, { ...me, outcome: 'ok', text: '답', tokens: 976559, error: { at: Date.now() + 1, text: `a\n${'b'.repeat(300)}` }, autoCompactOff: true });
+  const r = reportOf(dir, me);
+  assert.deepEqual([r.alive, r.tokens, r.autoCompactOff, r.last.outcome], [true, 976559, true, 'error']);
+  assert.equal(r.last.error.length, 160);
+  assert.ok(r.last.error.startsWith('a b'));
+  // The app gone after the turn ended.
+  putReport(dir, 'claude', 'p2', { last: WAIT, owner: { pid: deadPid(), start: '1' }, tokens: null });
+  assert.deepEqual([reportOf(dir, { host: 'claude', id: 'p2' }).alive, reportOf(dir, { host: 'claude', id: 'p2' }).tokens], [false, null]);
 });
 
 test('U17 reportOf never throws: no file, broken JSON, a bad host or id, another host inside, a bad shape: null', () => {
@@ -574,4 +627,23 @@ test('U25 lastTurn: the later of the command-line turn and the report; a derived
   fs.rmSync(T.turnBase(dir, 'claude', 'c1') + '.jsonl');
   fs.rmSync(reportPath(dir, 'claude', 'c1'));
   assert.equal(T.lastTurn(dir, 'claude', 'c1'), null);
+});
+
+test('a member\'s turn end draws its board again; records held, a manager or a stranger: nothing', () => {
+  const { dir } = tfWith([['가', 'c1']], { name: 'tfb' });
+  const board = path.join(dir, '.head/tf/tfb/board.js');
+  const drawn = (id) => {
+    fs.writeFileSync(board, 'old');
+    claudeOwner(id);
+    clean(claude.start(dir, id));
+    clean(claude.stop(dir, id, FOOTED));
+    claudeOwner(null);
+    return fs.readFileSync(board, 'utf8') !== 'old';
+  };
+  assert.equal(drawn('c1'), true);
+  assert.match(fs.readFileSync(board, 'utf8'), /"kind":"wait"/);
+  for (const id of ['m1', 'stranger']) assert.equal(drawn(id), false, id);
+  const held = hold(path.join(dir, '.head/tf/.all'));
+  assert.equal(drawn('c1'), false);
+  held.release();
 });

@@ -292,7 +292,7 @@ test('Antigravity hook: camelCase -> injectSteps, consent, registration; ordinar
   assert.equal(first.filter((s) => s.includes('연결되지 않았습니다')).length, 1);
   assert.equal(first.filter((s) => s.startsWith('Load the start-job skill')).length, 1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c1.json'))).cwd, dir);
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c1.json')))).sort(), ['checkpoint', 'cwd', 'parent']);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c1.json')))).sort(), ['begun', 'checkpoint', 'cwd', 'parent']);
   assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'conversations/c1.json'))).parent, null);
   assert.deepEqual(hook(dir, data), []);
   setupTool(dir, { action: 'setup' }, { host: 'antigravity' });

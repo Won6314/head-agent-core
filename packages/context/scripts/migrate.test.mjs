@@ -50,7 +50,7 @@ test('0.6 → 0.7: old state files and empty automatic branches move under .head
   assert.ok(fs.existsSync(path.join(state, 'activity')));
   assert.match(describe(dry), /미리 보기/); // a dry run changes nothing
   migrate(dir, { apply: true });
-  assert.deepEqual(fs.readdirSync(state).sort(), ['_0.6', 'conversations', 'subtasks']);
+  assert.deepEqual(fs.readdirSync(state).sort(), ['_0.6', 'conversations', 'subtasks', 'turn-tail']);
   assert.ok(fs.existsSync(path.join(state, '_0.6/branches/demo', empty, 'history.md')));
   assert.equal(fs.existsSync(path.join(dir, '.head/sessions/demo/work', empty)), false);
   assert.match(

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { sessions } from '../../core/sessions.mjs';
 import { coreParts, guide, refreshCore } from '../../core/project.mjs';
 import { instructionsFor, SUBAGENT_NOTICE } from '../../core/mcp.mjs';
-import { UNCONNECTED, HOOK_BUDGET } from '../../core/recovery.mjs';
+import { UNCONNECTED, HOOK_BUDGET, resumePart } from '../../core/recovery.mjs';
 import { locations, takeNotices } from '../../core/storage.mjs';
 import { runtimeProblem, processOf } from '../../core/platform.mjs';
 import { compactInstruction } from '../claude/compact.mjs';
@@ -18,8 +18,9 @@ import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
-import { hookParts, radarTurn } from '../../core/tf.mjs';
-import { startReport, endReport, pruneReports, maintenanceInput } from '../../core/self-report.mjs';
+import { hookParts, radarTurn, boardTurn } from '../../core/tf.mjs';
+import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
+import { beginTurn, endTurn, markSeen } from '../../core/turn-tail.mjs';
 
 const hookOutput = (parts) => ({
   injectSteps: parts.filter(Boolean).map((text) => ({ systemMessage: { systemMessage: text } })),
@@ -41,12 +42,28 @@ const told = (fn) => {
   }
 };
 // The conversation's report (core/self-report.mjs): the first invocation of a turn (PreInvocation, invocationNum 0)
-// marks it started, Stop writes how it ended, and a new start removes reports not changed for 30 days. A subagent
+// marks it started, Stop writes how it ended (after the context size, core/turn-tail.mjs endTurn, and before a
+// member's board, core/tf.mjs boardTurn), and a new start removes reports not changed for 30 days. A subagent
 // (parent) writes none.
 // Stop's reason: NO_TOOL_CALL ended the turn (its answer's status line read), USER_CANCELED interrupted it, anything
 // else is an error. /compact and mobile chat's restore-only inputs are maintenance turns that keep the last report.
 const STOP_OUTCOME = { NO_TOOL_CALL: 'ok', USER_CANCELED: 'interrupted' };
 const maintenance = (said) => (typeof said === 'string' && said.trim() === '/compact') || maintenanceInput(said);
+// Whether the first call of a turn is of a conversation this agy process has not run before: session/load tells no
+// hook, so another process than its last turn's (its report's owner) means it was opened again. Not known (false)
+// when no agy is found above the hook or the report cannot be read. The turn right after its SessionStart (begun)
+// is the same start.
+function reopened(project, id, previous) {
+  const now = agyOwner();
+  if (!now.pid || previous?.begun) return false;
+  let last;
+  try {
+    last = reportOwner(project, { host: 'antigravity', id });
+  } catch {
+    return false; // startReport tells what is wrong with the file
+  }
+  return !last || last.pid !== now.pid || String(last.start ?? '') !== String(now.start ?? '');
+}
 // The invocation that compacts: the input is /compact and no compaction (CHECKPOINT) followed the last user input
 // yet. A turn a terminal wake opens after a compaction leaves the last input as it was, with the CHECKPOINT after it.
 // When the transcript cannot be read, an input of /compact counts as compacting (the inbox waits a call).
@@ -72,13 +89,22 @@ function stopTurn(input) {
     if (parent) return;
     const reason = input.terminationReason;
     const outcome = Object.hasOwn(STOP_OUTCOME, reason ?? '') ? STOP_OUTCOME[reason] : 'error';
+    const self = { host: 'antigravity', id };
+    let end = null;
+    told(() => {
+      end = endTurn(project, { ...self, transcript: input.transcriptPath });
+    });
+    // What the app says of the end itself comes before what its transcript says.
+    const given = typeof input.error === 'string' ? input.error : input.error?.message;
     endReport(project, {
-      host: 'antigravity',
-      id,
+      ...self,
+      ...end,
+      ...(given ? { error: { at: Infinity, text: given } } : {}),
       outcome,
       text: outcome === 'ok' ? answerOf(steps(input.transcriptPath)) : null,
       maintenanceHint: maintenance(input.lastUserInput),
     });
+    told(() => boardTurn(project, self));
   });
 }
 
@@ -86,6 +112,8 @@ export async function runHook() {
   let waiting;
   let ask = '';
   let presence;
+  // What the conversation has seen once the output is out (core/turn-tail.mjs markSeen).
+  let seen = null;
   // The conversation a /clear left (SessionStart only); kept in this conversation's record as `replaces`.
   let cleared = null;
   try {
@@ -104,14 +132,32 @@ export async function runHook() {
       dropPresence(project, id);
       if (start || restore) parts.push(SUBAGENT_NOTICE);
     } else {
-      // Register even on resume; session/load has no SessionStart, but none of the
-      // context is repeated unless a new CHECKPOINT actually appeared.
+      // Register even on resume; session/load has no SessionStart. None of the context is repeated
+      // unless a new CHECKPOINT actually appeared: a resumed conversation gets what changed since.
+      const resumed =
+        event === 'PreInvocation' && input.invocationNum === 0 && !restore && reopened(project, id, previous);
       presence = writePresence(project, {
         conversation_id: id,
         transcript_path: transcript,
         said: input.lastUserInput,
       });
       if (start) told(() => pruneReports(project));
+      if (resumed && !runtimeProblem())
+        try {
+          const place = sessions(project, { host: 'antigravity' }).locate({
+            conversation_id: id,
+            session_name: process.env.HEAD_CONTEXT_SESSION,
+            origins: [],
+          });
+          if (place) {
+            const block = resumePart(project, place, { host: 'antigravity', id });
+            parts.push(block.text);
+            seen = block.seen;
+          }
+        } catch (error) {
+          console.error(`head-context: ${error.message}`);
+          parts.push(`head-context: 재개 블록을 넣지 못했습니다: ${error.message}`);
+        }
       if (start || restore) {
         refreshCore(project);
         parts.push(...coreParts(project));
@@ -173,7 +219,17 @@ export async function runHook() {
           const starts = [{ id, transcript }, ...(cleared ? [{ id: cleared }] : [])];
           if (place) {
             const content = store.parts(place, { budget: HOOK_BUDGET, conversation_id: id });
-            parts.push(content.head, memory, content.context);
+            let fixed = '';
+            seen = { context: store.contextSeen(place.session) };
+            try {
+              const bundle = store.fixed(place);
+              fixed = bundle.parts.join('\n\n');
+              Object.assign(seen, bundle.seen);
+            } catch (error) {
+              console.error(`head-context: ${error.message}`);
+              fixed = `head-context: 고정 문서를 넣지 못했습니다: ${error.message}`;
+            }
+            parts.push(content.head, fixed, memory, content.context);
           } else parts.push(UNCONNECTED, memory);
           const defaultTranscript = (cid) =>
             path.join(appData(), 'brain', cid, '.system_generated', 'logs', 'transcript_full.jsonl');
@@ -270,6 +326,13 @@ export async function runHook() {
         } catch (error) {
           console.error(`head-context: ${error.message}`);
         }
+      // The context grew much since the last save or notice (core/turn-tail.mjs).
+      if (!parent && input.invocationNum === 0)
+        told(() => {
+          const grown = beginTurn(project, { host: 'antigravity', id, transcript, text: input.lastUserInput });
+          if (grown)
+            parts.push(sessions(project, { host: 'antigravity' }).growthNotice({ conversation_id: id, grown }));
+        });
     }
     parts.push(...takeNotices());
     if (parts.some(Boolean)) fs.writeSync(1, `${JSON.stringify(hookOutput(parts))}\n`);
@@ -280,8 +343,10 @@ export async function runHook() {
       cwd: project,
       checkpoint: start || restore ? checkpoint : (previous?.checkpoint ?? null),
       parent: parent ?? null,
+      ...(start ? { begun: true } : {}),
       ...((cleared ?? previous?.replaces) ? { replaces: cleared ?? previous.replaces } : {}),
     });
+    if (seen && !parent) told(() => markSeen(project, { host: 'antigravity', id }, seen));
   } catch (error) {
     console.error(`head-context: ${error.message}`);
     fs.writeSync(

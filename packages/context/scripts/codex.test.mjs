@@ -145,13 +145,12 @@ test('Codex start: core whole, the server instructions, the work session and con
   assert.equal(compact.core, core);
   assert.match(compact.session, /CODEX DIRECTION[\s\S]*이 대화의 작업 브랜치: work/);
   assert.match(compact.context, /이 작업 브랜치의 최근 기록: work[\s\S]*다음: N1/);
-  for (const source of ['resume', 'fork'])
-    assert.deepEqual(codexStart(dir, { id: 'seed', source, data }), {
-      core: '',
-      instructions: '',
-      session: '',
-      context: '',
-    });
+  const nothing = { core: '', instructions: '', session: '', context: '' };
+  assert.deepEqual(codexStart(dir, { id: 'seed', source: 'fork', data }), nothing);
+  const resumed = codexStart(dir, { id: 'seed', source: 'resume', data });
+  assert.match(resumed.session, /^## 재개 — [\s\S]*이 대화의 작업 브랜치: work\n마지막 다음: N1/);
+  assert.doesNotMatch(resumed.session, /CODEX DIRECTION/);
+  assert.deepEqual({ ...resumed, session: '' }, nothing);
   assert.ok(fs.existsSync(path.join(dir, '.head/state/conversations/codex-seed.json')));
 });
 test('Codex start hook: one process gives core, instructions, session, context, recovery joined in that order, as the parts alone do', () => {
@@ -196,8 +195,11 @@ test('Codex start hook: one process gives core, instructions, session, context, 
   const cleared = codex(dir, 'start', { id: 'c1', source: 'clear', data });
   assert.equal(cleared, joined(dir, { id: 'c2', source: 'clear', data }));
   assert.match(cleared, /\/clear 뒤 먼저 할 것/);
-  // resume and fork: nothing at all.
-  for (const source of ['resume', 'fork']) assert.equal(codex(dir, 'start', { id: 'seed', source, data }), '');
+  // fork: nothing at all; resume: the resume block alone.
+  assert.equal(codex(dir, 'start', { id: 'seed', source: 'fork', data }), '');
+  const resumed = codex(dir, 'start', { id: 'seed', source: 'resume', data });
+  assert.match(resumed, /^## 재개 — /);
+  assert.doesNotMatch(resumed, /# HEAD Core|START DIRECTION|Tools in this app/);
 });
 test('Codex start hook: a part that fails is one line in its place; the parts before it still go in', () => {
   const dir = fresh(),
@@ -218,7 +220,7 @@ test('Codex start hook: a part that fails is one line in its place; the parts be
     .filter((l) => l.startsWith('head-context: 이 훅('));
   assert.deepEqual(
     failedLines.map((l) => /이 훅\((\w+)\)/.exec(l)[1]),
-    ['session', 'memory', 'context'],
+    ['session', 'pins', 'memory', 'context'],
   );
   assert.ok(text(r.stdout).startsWith(core));
   assert.ok(text(r.stdout).indexOf(instructionsFor('codex')) === core.length + 2);
@@ -389,6 +391,10 @@ test('one package carries both hosts: Codex manifest, hooks and a relative tool 
     'core 1 2',
     'core 2 2',
     'session',
+    'pins 1 4',
+    'pins 2 4',
+    'pins 3 4',
+    'pins 4 4',
     'memory',
     'context',
     'recent',

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { locations, atomicJSON, atomicText, readState, validName, noSymlink, line } from './storage.mjs';
-import { locked, heldBy } from './lock.mjs';
+import { locked, hold, heldBy } from './lock.mjs';
 import { sessions } from './sessions.mjs';
 import { reportOf } from './self-report.mjs';
 
@@ -321,6 +321,20 @@ export function withTf(project, fn) {
     for (const tf of drawn.values()) if (!saved.has(tf.name)) renderBoard(project, tf);
     return result;
   });
+}
+// A member's turn ended: its TF's board is drawn again. Not worth waiting for: when the records are held the next
+// drawing catches up. Nothing for a conversation that is no member of an open TF.
+export function boardTurn(project, { host, id }) {
+  const mine = () => allTfs(project).find((tf) => isOpen(tf) && roleOf(tf, host, id)?.role === 'member');
+  if (!mine()) return;
+  const held = hold(path.join(tfRoot(project), '.all'));
+  if (!held) return;
+  try {
+    const tf = mine();
+    if (tf) renderBoard(project, tf);
+  } finally {
+    held.release();
+  }
 }
 const pushRecent = (tf, kind, text) => {
   tf.recent = [{ kind, text, at: nowIso() }, ...(tf.recent || [])].slice(0, RECENT);

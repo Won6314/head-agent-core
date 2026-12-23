@@ -61,7 +61,7 @@ test("work context: data only — the work session part, then open branches, to-
       next: 'NEXT-' + i,
       conversation_id: 'seed',
     });
-  s.todo({ action: 'add', text: '할 일 하나', conversation_id: 'seed' });
+  s.todo({ action: 'add', text: '할 일 하나', due: '2099-01-05', kind: 'needs_decision', conversation_id: 'seed' });
   const text = s.load({ conversation_id: 'seed' });
   assert.ok(
     text.startsWith(
@@ -70,7 +70,7 @@ test("work context: data only — the work session part, then open branches, to-
   );
   assert.match(
     text,
-    /## 할 일 \(열린 1개\)\n- 할 일 하나\n\n## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ SUM-5 \(HEAD -> job\)\n/,
+    /## 할 일 \(열린 1개\)\n- 기한 2099-01-05 · 할 일 하나\n\n## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ SUM-5 \(HEAD -> job\)\n/,
   );
   assert.match(text, /\|\/\n\* [0-9a-f]{5} [^\n]+ MAIN SUMMARY \(main\)\n\n## 이 작업 브랜치의 최근 기록: job\n/);
   assert.match(
@@ -93,7 +93,11 @@ test('Claude start hook: each part is its own output; the work context over the 
   const small = start('small');
   assert.equal(small.text, s.load({ conversation_id: 'small' }));
   assert.equal(small.parts.recent, '');
-  assert.equal(start('small', 'resume').text, '');
+  // A resumed conversation holds all that: only what changed since, and where its work stands.
+  const again = start('small', 'resume');
+  assert.match(again.parts.session, /^## 재개 — 이 대화가 마지막으로 받은 뒤 바뀐 것\n\n이 대화의 작업 브랜치: 없음\(메인\)\n/);
+  assert.doesNotMatch(again.text, /FLOW DIRECTION|MAIN FULL BODY/);
+  assert.deepEqual([again.parts.context, again.parts.recent], ['', '']);
   s.branch({ action: 'create', branch: 'big', conversation_id: 'seed' });
   for (let i = 0; i < 5; i++)
     s.save({
@@ -128,7 +132,7 @@ test('Claude start hook: each part is its own output; the work context over the 
 test('the work context is cut down in order: fewer saves, then bodies to their first part with a pointer, then a shorter map; branches, to-dos and the last next stay', () => {
   const { dir, s } = fixture();
   s.branch({ action: 'create', branch: 'job', conversation_id: 'seed' });
-  s.todo({ action: 'add', text: 'TODO-STAYS', conversation_id: 'seed' });
+  s.todo({ action: 'add', text: 'TODO-STAYS', due: '2099-01-05', kind: 'needs_decision', conversation_id: 'seed' });
   for (let i = 0; i < 3; i++)
     s.save({
       branch: 'job',
@@ -198,7 +202,7 @@ test('overview: a work session read without connecting — context.md whole, ope
     next: 'JOB-NEXT-2',
     conversation_id: 'seed',
   });
-  s.todo({ action: 'add', text: 'TODO-X', conversation_id: 'seed' });
+  s.todo({ action: 'add', text: 'TODO-X', due: '2099-01-05', kind: 'needs_decision', conversation_id: 'seed' });
   const out = s.inspect({ action: 'overview', name: 'demo', conversation_id: 'stranger' });
   assert.equal(s.connection('stranger'), null);
   assert.ok(
@@ -206,7 +210,7 @@ test('overview: a work session read without connecting — context.md whole, ope
       `# 작업 세션: demo\n작업 세션 폴더: ${fs.realpathSync(dir)}/.head/sessions/demo\n\nFLOW DIRECTION\n\n## 열린 작업 브랜치 (1)\n- job · 마지막 `,
     ),
   );
-  assert.match(out, /## 할 일 \(열린 1개\)\n- TODO-X/);
+  assert.match(out, /## 할 일 \(열린 1개\)\n- 기한 2099-01-05 · TODO-X/);
   assert.match(out, /## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ JOB-2 \(job\)\n/);
   assert.match(
     out,

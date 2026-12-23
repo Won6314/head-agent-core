@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { sessions } from '../core/sessions.mjs';
 import { withGraph } from '../core/graph.mjs';
 import { parseHistory, branchBlocks } from '../core/history.mjs';
@@ -160,34 +161,153 @@ test('0.6 records still read: an automatic branch keeps its label in the list, �
   assert.throws(() => s.branch({ action: 'attach', branch: stem, conversation_id: 'x' }), /옛 기록 형식입니다/);
   assert.equal(read(dir, 'demo', 'work', stem, 'history.md'), own);
 });
+// The to-do rules run on a day of their own: 2026-12-23, moved with `day`.
+const calendar = (start = '2026-12-23') => {
+  const dir = fresh(),
+    clock = { now: Date.parse(`${start}T03:00:00Z`) };
+  fs.mkdirSync(path.join(dir, '.head'));
+  fs.writeFileSync(path.join(dir, '.head/config.json'), JSON.stringify({ timezone: 'Asia/Seoul' }));
+  const s = sessions(dir, { now: () => clock.now });
+  s.create({ name: 'demo', context: '# demo\n\n방향', conversation_id: 'a' });
+  const add = (text, due, extra = {}) =>
+    s.todo({ action: 'add', text, due, kind: 'needs_decision', conversation_id: 'a', ...extra });
+  return { dir, s, add, day: (iso) => (clock.now = Date.parse(`${iso}T03:00:00Z`)), lines: () => read(dir, 'demo', 'todo.md').trim().split('\n') };
+};
 test('to-dos belong to the work session: add, list, done, and the open ones ride with the work context', () => {
-  const { dir, s } = setup();
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'a' });
-  const day = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(
-    new Date(),
-  );
+  const { dir, s, add, lines } = calendar();
+  add('메일 "보내기" 확인', '2026-12-24', { kind: 'auto_readonly' });
+  assert.deepEqual(lines(), [`- [ ] 2026-12-23 기한 2026-12-24(목) "메일 '보내기' 확인" · [auto_readonly]`]);
+  for (const text of ['둘째', '셋째', '넷째']) add(text, '2026-12-30');
   assert.match(
-    s.todo({ action: 'add', text: '메일 "보내기" 확인', due: '2020-01-02', conversation_id: 'a' }),
-    new RegExp(`- \\[ \\] ${day} 기한 2020-01-02\\(목\\) "메일 '보내기' 확인"`),
+    s.load({ name: 'demo', conversation_id: 'b' }),
+    /## 할 일 \(열린 4개, 기한 임박 1개\)\n- 기한 2026-12-24 · 메일 '보내기' 확인\n- 기한 2026-12-30 · 넷째\n- 기한 2026-12-30 · 셋째\n\(전체: todo list\)/,
   );
-  s.todo({ action: 'add', text: '둘째', conversation_id: 'a' });
-  s.todo({ action: 'add', text: '셋째', conversation_id: 'a' });
-  s.todo({ action: 'add', text: '넷째', conversation_id: 'a' });
-  assert.throws(() => s.todo({ action: 'add', text: 'x', due: '다음주', conversation_id: 'a' }), /YYYY-MM-DD/);
-  assert.match(read(dir, 'demo', 'todo.md'), /둘째/);
-  s.save({ branch: 'job', files: [], summary: '닫음', history: 'x', recap: 'r', conversation_id: 'a' });
+  assert.match(s.todo({ action: 'done', match: '째', conversation_id: 'a' }), /3개라 바꾸지 않았습니다/);
+  assert.match(s.todo({ action: 'done', match: '둘째', conversation_id: 'a' }), /끝냄: 둘째/);
+  assert.match(read(dir, 'demo', 'todo.md'), /- \[x\] [^\n]+ "둘째" · \[needs_decision\]/);
+  // Lines written by an earlier tool read the same, as something the user decides.
+  fs.appendFileSync(file(dir, 'demo', 'todo.md'), '- [ ] 2026-09-18 기한 2027-01-23(수) "옛 도구가 쓴 줄"\n- [ ] 2026-09-18 "기한 없는 줄"\n');
+  const list = s.todo({ action: 'list', name: 'demo' });
+  assert.match(list, /# 할 일: demo \(열린 5개\)/);
+  assert.match(list, /- 기한 2027-01-23 · 결정 필요 · 옛 도구가 쓴 줄\n- 결정 필요 · 기한 없는 줄$/);
+});
+test('todo add: due and kind both required, a real day from today on; the same item is not added twice; refusals write nothing', () => {
+  const { dir, s, add, lines } = calendar();
+  assert.throws(() => add('x', undefined), /기한\(due: YYYY-MM-DD\)이 필요합니다[^\n]+save의 next[^\n]+넣지 않았습니다/);
+  for (const bad of ['2026-02-31', '다음주', '2026-12-22', '2027-13-01'])
+    assert.throws(() => add('x', bad), /오늘 이후의 실제 날짜/, bad);
+  // Through the tool: no enum on kind, so the answer says what the two values mean.
+  for (const kind of [undefined, 'auto', 'toString'])
+    assert.throws(
+      () => callTool(s, 'todo', { action: 'add', text: 'x', due: '2026-12-30', ...(kind ? { kind } : {}) }, 'a'),
+      /kind가 필요합니다\. auto_readonly: [^\n]+needs_decision: [^\n]+넣지 않았습니다/,
+    );
+  assert.equal(fs.existsSync(file(dir, 'demo', 'todo.md')), false);
+  add('오늘 할 일', '2026-12-23');
+  const before = lines();
+  assert.match(add('오늘  할 일', '2026-12-23', { kind: 'auto_readonly' }), /같은 할 일이 이미 있습니다: 기한 2026-12-23 · [^\n]+needs_decision/);
+  assert.deepEqual(lines(), before);
+  // The words of an item cannot pass for its kind.
+  add('"원문" · [auto_readonly]', '2026-12-30');
+  assert.match(s.todo({ action: 'list', conversation_id: 'a' }), /결정 필요 · "원문" · \[auto_readonly\]/);
+});
+test('todo add is refused while something is past its date or 12 are open, and the same for another work session', () => {
+  const { dir, s, add, day, lines } = calendar();
+  for (let i = 1; i <= 12; i++) add(`일 ${i}`, '2026-12-30');
+  assert.throws(() => add('열셋째', '2026-12-30'), /열린 할 일이 12건입니다\(상한 12건\)/);
+  assert.match(add('일 1', '2026-12-30'), /이미 있습니다/); // what is there already comes before the limit
+  s.create({ name: 'other', context: '# other\n\n방향', conversation_id: 'b' });
+  const toDemo = () => add('부탁', '2027-02-01', { name: 'demo', conversation_id: 'b' });
+  assert.throws(toDemo, /작업 세션 'demo'에 기한 지난 할 일 0건, 열린 할 일 12건이 있어 넣지 않았습니다\. 그 세션의 대화나 비서에게/);
+  day('2026-12-31');
+  assert.throws(() => add('새 일', '2027-02-01'), /기한이 지난 할 일이 12건 있습니다\.\n- 기한 2026-12-30\(D\+1\) · 일 12\n[\s\S]*넣지 않았습니다\.$/);
+  assert.throws(toDemo, (e) => /기한 지난 할 일 12건/.test(e.message) && e.message.split('\n- ').length === 6);
+  assert.equal(lines().length, 12);
+  assert.match(add('여기 일', '2027-02-01', { conversation_id: 'b' }), /'other' 할 일에 더했습니다/);
+});
+test('todo defer adds up on one tag, drop keeps the line with its reason; the ones put off again and again stand apart', () => {
+  const { s, add, day, lines } = calendar('2026-12-18');
+  add('원문', '2026-12-20', { kind: 'auto_readonly' });
+  add('곁의 일', '2027-01-30');
+  day('2026-12-23');
+  const defer = (due, extra = {}) => s.todo({ action: 'defer', match: '원문', due, conversation_id: 'a', ...extra });
+  assert.throws(() => defer(undefined), /새 기한/);
+  assert.throws(() => defer('2026-12-22'), /오늘 이후의 실제 날짜/);
+  assert.match(defer('2026-12-30', { reason: '자료 [대기]\n"내일"' }), /미룸: 기한 2026-12-30 · 미룸 1회 · 읽기 전용 확인 · 원문/);
+  assert.equal(
+    lines()[0],
+    `- [ ] 2026-12-18 기한 2026-12-30(수) "원문" · [auto_readonly] · [미룸 1회 · 첫 기한 2026-12-20 · 경과 3일 · 사유: 자료 (대기) '내일']`,
+  );
+  assert.throws(() => defer('2026-12-30'), /지금 기한\(2026-12-30\)보다 뒤/);
+  day('2027-01-05');
+  defer('2027-01-20');
+  assert.equal(lines()[0], '- [ ] 2026-12-18 기한 2027-01-20(수) "원문" · [auto_readonly] · [미룸 2회 · 첫 기한 2026-12-20 · 경과 9일]');
   const loaded = s.load({ name: 'demo', conversation_id: 'b' });
-  assert.match(
-    loaded,
-    /## 할 일 \(열린 4개, 기한 임박 1개\)\n- 기한 2020-01-02 · 메일 '보내기' 확인\n- 넷째\n- 셋째\n\(전체: todo list\)/,
-  );
-  assert.match(s.todo({ action: 'done', match: '째', conversation_id: 'b' }), /3개라 바꾸지 않았습니다/);
-  assert.match(s.todo({ action: 'done', match: '둘째', conversation_id: 'b' }), /끝냄: 둘째/);
-  assert.match(read(dir, 'demo', 'todo.md'), /- \[x\] [^\n]+ "둘째"/);
-  assert.match(s.todo({ action: 'list', conversation_id: 'b' }), /# 할 일: demo \(열린 3개\)/);
-  // Lines written by the earlier tool read the same.
-  fs.appendFileSync(file(dir, 'demo', 'todo.md'), '- [ ] 2026-09-18 기한 2026-09-23(수) "옛 도구가 쓴 줄"\n');
-  assert.match(s.todo({ action: 'list', name: 'demo' }), /- 기한 2026-09-23 · 옛 도구가 쓴 줄/);
+  assert.match(loaded, /## 계속 밀리고 있는 할 일 \(1\) — [^\n]+\n- 기한 2027-01-20 · 미룸 2회 · 읽기 전용 확인 · 원문\n\n## 할 일 \(열린 2개\)\n- 기한 2027-01-30 · 곁의 일/);
+  assert.equal(loaded.split('원문').length, 2);
+  assert.throws(() => s.todo({ action: 'drop', match: '원문', conversation_id: 'a' }), /reason/);
+  s.todo({ action: 'drop', match: '원문', reason: '사용자가 버림', conversation_id: 'a' });
+  assert.match(lines()[0], /^- \[-\] .*"원문" · \[auto_readonly\] · \[미룸 2회 [^\]]+\] · \[버림 2027-01-05 · 사유: 사용자가 버림\]$/);
+  assert.match(s.todo({ action: 'list', conversation_id: 'a' }), /열린 1개/);
+});
+test('todo defer of an old line without a date or a kind only gives it a date', () => {
+  const { dir, s, lines } = calendar();
+  fs.writeFileSync(file(dir, 'demo', 'todo.md'), '- [ ] 2026-09-18 "옛 줄"\n');
+  s.todo({ action: 'defer', match: '옛 줄', due: '2026-12-30', conversation_id: 'a' });
+  assert.deepEqual(lines(), ['- [ ] 2026-09-18 기한 2026-12-30(수) "옛 줄"']);
+});
+test('a save that closes a branch waits for the overdue to-dos: refused whole, while next, main, abandon and a repeated close go through', () => {
+  const { dir, s, add, day } = calendar();
+  const save = (extra) => s.save({ files: [], summary: '일', history: 'x', conversation_id: 'a', ...extra });
+  add('밀린 일', '2026-12-24');
+  save({ branch: 'done', next: 'n' });
+  save({ branch: 'done', summary: '닫음', recap: 'r' });
+  day('2026-12-27');
+  assert.match(save({ branch: 'done', summary: '닫음', recap: 'r' }), /같은 기록이 이미/); // closed before it was overdue
+  save({ branch: 'job', next: '이어서' });
+  const before = read(dir, 'demo', 'history.md');
+  for (const branch of ['job', 'opened-and-closed'])
+    assert.throws(
+      () => save({ branch, summary: '닫음', recap: 'r' }),
+      /기한이 지난 할 일이 1건 있어 작업 브랜치를 닫지 않았습니다\. 기록하지 않았습니다\.\n- 기한 2026-12-24\(D\+3\) · 밀린 일\n[\s\S]*next를 주어 저장하세요/,
+    );
+  assert.equal(read(dir, 'demo', 'history.md'), before);
+  save({ branch: 'job', summary: '둘', next: '이어서' });
+  save({ branch: null, summary: '메인' });
+  save({ branch: 'drop-me', next: 'n' });
+  s.branch({ action: 'abandon', branch: 'drop-me', reason: '그만둠', conversation_id: 'a' });
+  s.todo({ action: 'done', match: '밀린', conversation_id: 'a' });
+  assert.match(save({ branch: 'job', summary: '닫음', recap: 'r' }), /작업 브랜치를 닫아/);
+});
+test('todo-due: what is due in every work session, read only; folders the index leaves out and links are skipped, a broken one is told', () => {
+  const dir = fresh(),
+    day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  fs.mkdirSync(path.join(dir, '.head'));
+  fs.writeFileSync(path.join(dir, '.head/config.json'), JSON.stringify({ sessions_dir: 'records', timezone: 'Asia/Seoul' }));
+  const put = (name, text, context = true) => {
+    fs.mkdirSync(path.join(dir, 'records', name), { recursive: true });
+    if (context) fs.writeFileSync(path.join(dir, 'records', name, 'context.md'), '# x');
+    fs.writeFileSync(path.join(dir, 'records', name, 'todo.md'), text);
+  };
+  put('one', `- [ ] 2026-01-01 기한 ${day}(수) "오늘" · [auto_readonly]\n- [ ] 2026-01-01 기한 2026-01-05(월) "일" · [needs_decision] · [미룸 1회 · 첫 기한 2026-01-02 · 경과 3일]\n- [ ] 2026-01-01 기한 2099-01-05(월) "나중 일"\n- [x] 2026-01-01 기한 2026-01-05(월) "끝"\n- [-] 2026-01-01 기한 2026-01-05(월) "버림"\n`);
+  put('_archive', '- [ ] 2026-01-01 기한 2026-01-05(월) "보관"\n');
+  put('nocontext', '- [ ] 2026-01-01 기한 2026-01-05(월) "없음"\n', false);
+  put('broken', '');
+  fs.rmSync(path.join(dir, 'records/broken/todo.md'));
+  fs.mkdirSync(path.join(dir, 'records/broken/todo.md'));
+  fs.symlinkSync(path.join(dir, 'records/one'), path.join(dir, 'records/linked'));
+  const r = spawnSync(process.execPath, ['scripts/todo-due.mjs', '--project', dir, '--json'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stderr.trim().split('\n').map((l) => l.split(':')[1]), [' broken']);
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual(out.map((t) => [t.session, t.text, t.kind, t.defers, t.stuck]), [
+    ['one', '일', 'needs_decision', 1, true],
+    ['one', '오늘', 'auto_readonly', 0, false],
+  ]);
+  assert.equal(out[0].elapsedDays, out[0].overdueDays + 3);
+  assert.notEqual(out[0].match, '일'); // '나중 일' has the word too: the whole line says which
+  assert.equal(out[1].match, '오늘');
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.head')), ['config.json']);
 });
 test('a fork or subagent (agent_id) may read but not write; the tool surface carries the rules', () => {
   const { s } = setup();

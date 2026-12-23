@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { socketThere } from '../../core/platform.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
 import { readTail } from '../../core/storage.mjs';
+import { restoreRead } from '../../core/instruction.mjs';
 import { isCodexProcess, readPresence } from './threads.mjs';
 
 // Codex for the command-line turn (core/app-turn.mjs). A conversation run from a terminal is one
@@ -46,6 +47,27 @@ export function turnClosed(project, id, active) {
   if (!whole && found.earliest !== null && found.earliest > active.startedAt)
     return firstEnd(fs.readFileSync(file, 'utf8').split('\n'), active.startedAt).closed;
   return found.closed;
+}
+// One row of the rollout for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?}, or null. A save is found by
+// the first token_count after it (Codex writes a call's usage once the call is over), so no saveCall is told.
+// Shell commands are not counted as acting: reading a file is one too.
+export const USAGE_LINE = /"token_count"|"type":\s*"compacted"|"type":\s*"error"|"FileChange"|"McpToolCall"/;
+const ownTool = (item) => /^head-context(@|$)/.test(item.pluginId || '') || /head-context/.test(item.server || '');
+export function usageOf(row) {
+  if (!row || typeof row !== 'object') return null;
+  const at = Date.parse(row.timestamp);
+  if (row.type === 'compacted') return { at, compact: true };
+  if (row.type !== 'event_msg') return null;
+  const p = row.payload;
+  if (p?.type === 'token_count')
+    return p.info ? { at, tokens: p.info.last_token_usage?.input_tokens || 0 } : null;
+  if (p?.type === 'error') return { at, error: String(p.message || 'error') };
+  if (p?.type !== 'item_completed') return null;
+  const item = p.item;
+  if (item?.type === 'FileChange') return { at, acted: true };
+  if (item?.type === 'McpToolCall')
+    return ownTool(item) && restoreRead(item.tool, item.arguments?.action) ? null : { at, acted: true };
+  return null;
 }
 // The last turn_context of the conversation's records: 'full' when its sandbox was full access.
 export function lastPermission(transcript) {

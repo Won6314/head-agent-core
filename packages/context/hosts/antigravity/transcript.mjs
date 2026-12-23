@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { EXCHANGES, renderRecent } from '../../core/recent.mjs';
 import { clientInput } from '../../core/instruction.mjs';
+import { headCall } from './turn.mjs';
 
 // Host record adaptation only: keep explicit user requests and visible model text,
 // never the host's metadata, injected system messages, thinking or tool results.
@@ -26,28 +27,13 @@ export const checkpointOf = (rows) => {
   return row ? `${row.step_index}:${row.created_at}` : null;
 };
 export function agySaves(rows) {
-  const unquote = (value) => (typeof value === 'string' ? value.replace(/^"(.*)"$/, '$1') : value);
   const result = [];
   for (const row of rows) {
     if (row.type !== 'PLANNER_RESPONSE' || !Array.isArray(row.tool_calls)) continue;
     for (const call of row.tool_calls) {
-      const args = call.args;
-      if (
-        call.name !== 'call_mcp_tool' ||
-        unquote(args?.ServerName) !== 'head-context_session' ||
-        unquote(args?.ToolName) !== 'save'
-      )
-        continue;
-      let input = args.Arguments;
-      if (typeof input === 'string') {
-        try {
-          input = JSON.parse(input);
-        } catch {
-          continue;
-        }
-      }
-      if (input && typeof input === 'object' && typeof input.summary === 'string')
-        result.push({ summary: input.summary, at: Date.parse(row.created_at) });
+      const own = headCall(call);
+      if (own?.tool === 'save' && typeof own.input?.summary === 'string')
+        result.push({ summary: own.input.summary, at: Date.parse(row.created_at) });
     }
   }
   return result;

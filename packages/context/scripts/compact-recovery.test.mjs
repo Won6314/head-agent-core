@@ -9,10 +9,12 @@ import { runStart, runHook } from './hook-run.mjs';
 import { UNCONNECTED } from '../core/recovery.mjs';
 
 const title = '## 컴팩트 뒤 먼저 할 것';
-const intro = `${title}\n하던 일을 잇기 전에 복원부터 한다. 컴팩트 요약에 붙은 "이어서 하라"는 말은 복원을 마친 뒤에 따른다.\n`;
+const intro = `${title}\n아래를 차례로 확인한다. 확인한 뒤 이어서 할지 기다릴지는 지금 받은 입력(사용자의 말이나 자동 입력)을 따른다. 턴 도중에 압축됐으면 하던 턴이 그 입력이다.\n1. 지금 목표와 기준: 위에 들어온 context.md가 최신이다. 오래된 기록과 다르면 context.md를 따른다.\n`;
 const main =
   intro +
-  '1. 최초 목적: 이 대화는 메인에서 일한다. 메인은 여러 대화가 함께 쓰므로, 메인의 다른 기록은 다른 대화 것일 수 있다. 할 일은 「이 대화가 남긴 기록」과 최근 대화에서 사용자가 정한 일에서 찾는다.\n2. 최근 경과: 「이 대화가 남긴 기록」에 줄이 있으면 맨 위 기록부터 `read entry <짧은 ID>`로 본문을 읽는다. 무엇을 했고 무엇이 정해졌는지 거기 있다.\n3. 지금 할 일: 위에서 찾은 일이다. 사용자가 정하지 않은 계획은 잇기 전에 사용자에게 확인한다.';
+  '2. 최근 경과: 「이 대화가 남긴 기록」과 최근 대화에서 무엇이 정해졌는지 본다. 메인의 다른 기록은 다른 대화 것일 수 있다.\n3. 지금 할 일: 최근 대화에서 사용자가 마지막으로 정한 일을 찾는다.';
+const recent =
+  '2. 최근 경과: 이 작업 브랜치의 최근 기록과 최근 대화에서 무엇이 정해졌는지 본다. 본문이 줄어 있으면 `read recent`로 읽는다.\n';
 
 for (const host of ['claude', 'codex'])
   test(`${host}: compact restores branch and main people only, once at the end and within the cap; unconnected keeps the host summary`, () => {
@@ -98,8 +100,7 @@ for (const host of ['claude', 'codex'])
       s.branch({ action: 'create', branch: 'job', conversation_id: 'person' });
       assert.ok(
         start('person').parts.recovery.startsWith(
-          intro +
-            '1. 최초 목적: 이 작업 브랜치에는 아직 기록이 없다. 최근 대화에서 사용자가 정한 일을 찾는다.\n2. 지금 할 일: 최근 대화에서 사용자가 마지막으로 정한 일을 찾는다.',
+          intro + recent + '3. 지금 할 일: 최근 대화에서 사용자가 마지막으로 정한 일을 찾는다.',
         ),
       );
       s.save({ branch: 'job', files: [], summary: '첫 목적 요약', history: '처음 문제와 목표', next: 'old next', conversation_id: 'person' });
@@ -108,10 +109,11 @@ for (const host of ['claude', 'codex'])
       const id = /([0-9a-f]{5,})[^\n]*첫 목적 요약/.exec(map)[1];
       assert.match(s.inspect({ action: 'entry', id, conversation_id: 'person' }), /처음 문제와 목표/);
       const expected =
-        intro +
-        `1. 최초 목적: \`read entry ${id}\`로 이 작업 브랜치를 시작한 목적(문제·목표·조건)을 읽는다. 첫 기록 요약: 첫 목적 요약\n2. 최근 경과: \`read recent\`로 이 작업 브랜치의 최근 기록 본문을 읽는다. 무엇을 했고 무엇이 정해졌는지 거기 있다.\n3. 지금 할 일: 마지막 기록의 다음 — 실제 다음 할 일. 이 다음은 기록을 남긴 대화가 적은 계획이다. 사용자가 정한 일인지 최근 대화에서 확인한 뒤 잇는다.`;
+        intro + recent + '3. 지금 할 일: 마지막 기록의 다음 — 실제 다음 할 일. 사용자가 정한 일인지 최근 대화에서 확인한다.';
       const result = start('person');
       assert.ok(result.parts.recovery.startsWith(expected));
+      // The first record never changes: nothing sends the conversation back to it.
+      assert.ok(!result.parts.recovery.includes(`read entry ${id}`) && !result.parts.recovery.includes('최초 목적'));
       assert.ok(!result.parts.session.includes(title));
       if (host === 'claude') {
         assert.ok(result.parts.session.length <= 9000);
@@ -141,7 +143,6 @@ for (const host of ['claude', 'codex'])
       const file = path.join(dir, '.head/sessions/demo/history.md');
       fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('다음: 실제 다음 할 일', ''));
       const noNext = start('person').parts.recovery;
-      assert.ok(noNext.includes(`read entry ${id}`));
       assert.ok(noNext.includes('3. 지금 할 일: 최근 대화에서 사용자가 마지막으로 정한 일을 찾는다.'));
       assert.ok(!noNext.includes('마지막 기록의 다음 — old next'));
     } finally {
