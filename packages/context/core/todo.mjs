@@ -96,13 +96,14 @@ export const elapsedDays = (t, day) => (t.elapsed || 0) + daysPast(t.due, day);
 // Put off again and again, or long past: the ones shown apart until someone does or drops them.
 export const stuck = (t, day) => (t.defers || 0) >= STUCK_DEFERS || elapsedDays(t, day) >= STUCK_DAYS;
 
-export const todoLine = (t) => `- ${t.due ? `기한 ${t.due} · ` : ''}${t.text}`;
-// The same with how late it is and how often it was put off; kind: what it waits for too.
+// Show total days past all deadlines only when that adds to the current delay.
 export function todoState(t, day, { kind = true } = {}) {
-  const late = daysPast(t.due, day);
+  const late = daysPast(t.due, day),
+    elapsed = elapsedDays(t, day);
   return `- ${[
     t.due && `기한 ${t.due}${late ? `(D+${late})` : ''}`,
     t.defers && `미룸 ${t.defers}회`,
+    elapsed > late && `누적 경과 ${elapsed}일`,
     kind && TODO_KINDS[t.kind],
     t.text,
   ]

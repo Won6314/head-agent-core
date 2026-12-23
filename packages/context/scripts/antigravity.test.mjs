@@ -1019,6 +1019,30 @@ test('HEAD_CONTEXT_OFF=1: the Antigravity hook reads, registers and says nothing
   assert.deepEqual(fs.readdirSync(data), []);
   assert.deepEqual(fs.readdirSync(path.join(dir, '.head')), before);
 });
+test('Antigravity: a new process resuming after a pin was added gets just its path', () => {
+  const dir = fresh(), data = fresh(), fake = fakeAgy();
+  const folder = path.join(locations(dir).topics, 'demo');
+  fs.mkdirSync(folder, { recursive: true });
+  const pins = (list) => fs.writeFileSync(path.join(folder, 'context.md'),
+    '---\npins:\n' + list.map((file) => '  - ' + file + '\n').join('') + '---\n# demo\n');
+  const invoke = (input) => {
+    const r = fake.run(payload(dir, input), { PLUGIN_DATA: data, HEAD_CONTEXT_SESSION: 'demo', PLUGIN_ROOT: '', AGENT_TASK_WORKER: '' });
+    cleanResult(r);
+    return partsOf(r.stdout).join('\n');
+  };
+  fs.writeFileSync(path.join(folder, 'a.md'), 'OLD-PIN');
+  pins(['a.md']);
+  const start = invoke({ hookEventName: 'SessionStart' });
+  assert.equal(start.split('OLD-PIN').length, 2);
+  invoke({ lastUserInput: 'hi' });
+  fs.writeFileSync(path.join(folder, 'b.md'), 'NEW-PIN');
+  pins(['a.md', 'b.md']);
+  const resume = invoke({ lastUserInput: 'again' });
+  assert.match(resume, /## 재개[\s\S]*바뀐 고정 문서/);
+  assert.equal(resume.split(path.join(folder, 'b.md')).length, 2);
+  assert.doesNotMatch(resume, /a\.md|OLD-PIN|NEW-PIN|\(고정 문서/);
+});
+
 test('Antigravity: a load in the middle leaves the fixed documents out; the next invocation puts them in once, then nothing', () => {
   const dir = fresh(),
     data = path.join(dir, 'data'),

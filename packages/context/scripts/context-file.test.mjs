@@ -158,7 +158,7 @@ test('a resume block over the budget: the branches and the map give way, then th
 });
 
 test('Antigravity: opened again by another process gets the resume block once; the turn after its start, or the same process, does not', () => {
-  const { dir, put } = fixture([]);
+  const { dir, put } = fixture(['a.md'], { 'a.md': 'OLD-PIN' });
   const agy = path.join(dir, 'agy');
   // One agy process that runs the hook once for each input file.
   fs.writeFileSync(agy, '#!/bin/sh\nfor f in "$@"; do "$SR_NODE" "$SR_HOOK" < "$f" || exit 1; done\nexit 0\n', { mode: 0o755 });
@@ -168,14 +168,17 @@ test('Antigravity: opened again by another process gets the resume block once; t
       fs.writeFileSync(file, JSON.stringify({ conversationId: 'g', cwd: dir, hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: 'hi', ...input }));
       return file;
     });
-    const r = spawnSync(agy, files, { encoding: 'utf8', env: { ...process.env, SR_NODE: process.execPath, SR_HOOK: path.resolve('scripts/antigravity-hook.mjs'), PLUGIN_DATA: path.join(dir, 'data'), HEAD_CONTEXT_SESSION: 'demo' } });
+    const r = spawnSync(agy, files, { encoding: 'utf8', env: { ...process.env, SR_NODE: process.execPath, SR_HOOK: path.resolve('scripts/antigravity-hook.mjs'), PLUGIN_DATA: path.join(dir, 'data'), HEAD_CONTEXT_SESSION: 'demo', AGENT_TASK_WORKER: '' } });
     assert.deepEqual([r.status, r.stderr], [0, '']);
     return r.stdout.split('\n').filter(Boolean).flatMap(steps);
   };
   const resumed = (list) => list.filter((t) => t.startsWith('## 재개'));
   assert.deepEqual(resumed(turns({ hookEventName: 'SessionStart' }, {}, { invocationNum: 1 }, {})), []);
-  put('context.md', '# demo\n\nDIRECTION-2\n');
+  put('b.md', 'NEW-PIN');
+  put('context.md', '---\npins:\n  - a.md\n  - b.md\n---\n# demo\n\nDIRECTION-2\n');
   const again = turns({}, { invocationNum: 1 }, {});
   assert.equal(again.length, 1);
   assert.match(resumed(again)[0], /DIRECTION-2[\s\S]*이 대화의 작업 브랜치: 없음\(메인\)/);
+  assert.match(again[0], /바뀐 고정 문서[\s\S]*\/b\.md/);
+  assert.doesNotMatch(again[0], /\/a\.md|OLD-PIN|NEW-PIN/);
 });

@@ -63,7 +63,7 @@ test('what one row says: the size of the call, compactions, errors before sizes,
   assert.deepEqual(codexRow({ type: 'compacted', timestamp: iso(T0), payload: {} }), { at: T0, compact: true });
   assert.deepEqual(codexRow({ type: 'event_msg', timestamp: iso(T0), payload: { type: 'error', message: 'E' } }), { at: T0, error: 'E' });
   assert.equal(codexRow(codexItem(T0, { type: 'FileChange', changes: {} })).acted, true);
-  assert.equal(codexRow(codexItem(T0, { type: 'CommandExecution' })), null);
+  assert.equal(codexRow(codexItem(T0, { type: 'CommandExecution' })).acted, true);
   const mcp = (tool, args = {}, pluginId = 'head-context@head-agent-core') => codexItem(T0, { type: 'McpToolCall', server: 'session', pluginId, tool, arguments: args });
   assert.equal(codexRow(mcp('read')), null);
   assert.equal(codexRow(mcp('save')).acted, true);
@@ -122,6 +122,39 @@ test('compactions start the count over; one before the save leaves the save pend
 
 const append = (file, list) => fs.appendFileSync(file, list.map((r) => JSON.stringify(r)).join('\n') + '\n');
 const readTail = (dir, host, id) => JSON.parse(fs.readFileSync(tailFile(dir, host, id), 'utf8'));
+
+test('Codex task_complete can be the only error row and leaves the last good count intact', () => {
+  const dir = project(), me = { host: 'codex', id: 'c', transcript: path.join(dir, 'c.jsonl') };
+  const message = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Prompt is too long' } });
+  const complete = (error) => ({
+    timestamp: iso(T0 + 10), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: null, error },
+  });
+  const failed = complete({ message, codex_error_info: 'other' });
+  assert.deepEqual(codexRow(failed), { at: T0 + 10, error: message });
+  assert.deepEqual(codexRow(complete('failed')), { at: T0 + 10, error: 'failed' });
+  for (const error of [undefined, null, '', '  ', {}, { message: '' }]) assert.equal(codexRow(complete(error)), null);
+  append(me.transcript, [codex(T0, 20000)]);
+  beginTurn(dir, me);
+  append(me.transcript, [failed]);
+  assert.deepEqual(endTurn(dir, me), { tokens: 20000, error: { at: T0 + 10, text: message }, acted: false });
+});
+
+test('Codex CommandExecution distinguishes restoration reads from shell work', () => {
+  const shell = (cmd) => codexRow(codexItem(T0, {
+    type: 'CommandExecution', command: ['/bin/bash', '-lc', cmd], parsed_cmd: [{ type: 'unknown', cmd }],
+    source: 'unified_exec_startup', status: 'completed', exit_code: 0,
+  }));
+  for (const cmd of [
+    'pwd', 'ls -la', 'stat a', 'cat a | head -20 | tail -5', "sed -n '1,40p' a",
+    "rg 'a|b' . | grep foo | wc -l", "find . -name '*.md'", 'git -C . status --short',
+    'git log -1', 'git diff -- a', 'git show HEAD:a | head',
+  ]) assert.equal(shell(cmd), null, cmd);
+  for (const cmd of [
+    'echo FIN > file.txt', 'cat a >> b', 'cat a | tee b', 'cat a; touch b', 'pwd && mv a b',
+    'cat $(touch x)', 'sed -i s/a/b/ a', "sed -n '1w out' a", 'find . -delete', 'find . -exec touch {} +',
+    'git add a', 'git diff --output=x', 'node script.mjs',
+  ]) assert.deepEqual(shell(cmd), { at: T0, acted: true }, cmd);
+});
 
 test('+99,999 is quiet and +100,000 is told once, counted on from there; /compact and restore-only inputs wait a turn', () => {
   const dir = project(), transcript = path.join(dir, 'c.jsonl'), me = { host: 'claude', id: 'c', transcript };

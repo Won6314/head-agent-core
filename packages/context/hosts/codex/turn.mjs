@@ -14,12 +14,17 @@ export const ended = (presence) =>
   (presence?.mode === 'shared' && !socketThere(presence.socket)) ||
   (presence?.mode === 'embedded' && !(pidAlive(Number(presence.pid)) && isCodexProcess(presence.pid)));
 // A turn open in the conversation's report (core/self-report.mjs) that has ended, from its rollout: the first
-// task_complete ('ok') or turn_aborted ('interrupted') event after the turn started, else null. The first, not the
-// last: a compaction task that follows an interrupted turn completes after it. Read from the last 1 MiB; when that
+// task_complete (success or error) or turn_aborted ('interrupted') event after the turn started, else null.
+// A compaction task that follows an interrupted turn completes after it. Read from the last 1 MiB; when that
 // starts after the turn did (a turn that wrote more), from the whole file.
 const ROLLOUT_TAIL = 1024 * 1024;
+function completionError(error) {
+  const message = typeof error === 'string' ? error : error?.message;
+  return typeof message === 'string' ? message.trim() : '';
+}
 function firstEnd(lines, startedAt) {
-  let earliest = null;
+  let earliest = null,
+    tokens = null;
   for (const l of lines) {
     let row;
     try {
@@ -29,9 +34,17 @@ function firstEnd(lines, startedAt) {
     }
     const at = Date.parse(row?.timestamp);
     if (earliest === null && Number.isFinite(at)) earliest = at;
-    if (row?.type !== 'event_msg' || !(at > startedAt)) continue;
+    if (row?.type !== 'event_msg' || !Number.isFinite(at)) continue;
+    if (row.payload?.type === 'token_count') {
+      const count = usageOf(row)?.tokens;
+      if (Number.isFinite(count) && count > 0) tokens = count;
+    }
+    if (!(at > startedAt)) continue;
     if (row.payload?.type === 'turn_aborted') return { closed: 'interrupted', earliest };
-    if (row.payload?.type === 'task_complete') return { closed: 'ok', earliest };
+    if (row.payload?.type === 'task_complete') {
+      const error = completionError(row.payload.error);
+      return { closed: error ? { at, outcome: 'error', error, tokens } : 'ok', earliest };
+    }
   }
   return { closed: null, earliest };
 }
@@ -50,9 +63,47 @@ export function turnClosed(project, id, active) {
 }
 // One row of the rollout for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?}, or null. A save is found by
 // the first token_count after it (Codex writes a call's usage once the call is over), so no saveCall is told.
-// Shell commands are not counted as acting: reading a file is one too.
-export const USAGE_LINE = /"token_count"|"type":\s*"compacted"|"type":\s*"error"|"FileChange"|"McpToolCall"/;
+export const USAGE_LINE =
+  /"token_count"|"task_complete"|"type":\s*"(?:compacted|error)"|"FileChange"|"McpToolCall"|"CommandExecution"/;
 const ownTool = (item) => /^head-context(@|$)/.test(item.pluginId || '') || /head-context/.test(item.server || '');
+// Only simple reads and pipelines of reads count as restoring. Treat unknown syntax as work.
+function readCommand([program, ...args]) {
+  const name = program?.split('/').at(-1);
+  if (name === 'git') {
+    while (args[0] === '-C' && args.length > 1) args.splice(0, 2);
+    return /^(status|log|diff|show)$/.test(args[0]) && !args.some((a) => /^--(output|ext-diff|exec)(=|$)/.test(a));
+  }
+  if (name === 'find') return !args.some((a) => /^-(delete|exec(dir)?|ok(dir)?|fprint(f|0)?|fls)$/.test(a));
+  if (name === 'sed') {
+    if (args.shift() !== '-n') return false;
+    if (args[0] === '-e') args.shift();
+    const print = /^(?:\d+|\$|\/[^/]+\/)?(?:,(?:\d+|\$|\/[^/]+\/))?p$/;
+    return (
+      args[0]?.split(';').every((part) => print.test(part.trim())) &&
+      !args.slice(1).some((a) => a.startsWith('-') && a !== '-')
+    );
+  }
+  if (name === 'rg') return !args.some((a) => /^--pre(=|$)/.test(a));
+  return /^(cat|head|tail|ls|grep|wc|stat|pwd)$/.test(name);
+}
+function shellRead(command) {
+  if (!Array.isArray(command) || !command.every((s) => typeof s === 'string')) return false;
+  if (!/^(?:.*\/)?(?:ba|da|z)?sh$/.test(command[0])) return readCommand(command);
+  if (!/^-(?:l?c|cl)$/.test(command[1]) || !command[2]) return false;
+  // Keep quoted search patterns (including '|') together. Substitutions, redirects and lists are not simple reads.
+  const words = /(?:'([^']*)'|"([^"$\\\x60]*)"|([^\s|'"\\;&$<>()\x60]+))(?=[ \t|]|$)|(\|)|([ \t]+)/y;
+  const line = command[2].trim();
+  let args = [];
+  while (words.lastIndex < line.length) {
+    const m = words.exec(line);
+    if (!m) return false;
+    if (m[4]) {
+      if (!readCommand(args)) return false;
+      args = [];
+    } else if (!m[5]) args.push(m[1] ?? m[2] ?? m[3]);
+  }
+  return readCommand(args);
+}
 export function usageOf(row) {
   if (!row || typeof row !== 'object') return null;
   const at = Date.parse(row.timestamp);
@@ -62,9 +113,14 @@ export function usageOf(row) {
   if (p?.type === 'token_count')
     return p.info ? { at, tokens: p.info.last_token_usage?.input_tokens || 0 } : null;
   if (p?.type === 'error') return { at, error: String(p.message || 'error') };
+  if (p?.type === 'task_complete') {
+    const error = completionError(p.error);
+    return error ? { at, error } : null;
+  }
   if (p?.type !== 'item_completed') return null;
   const item = p.item;
   if (item?.type === 'FileChange') return { at, acted: true };
+  if (item?.type === 'CommandExecution') return shellRead(item.command) ? null : { at, acted: true };
   if (item?.type === 'McpToolCall')
     return ownTool(item) && restoreRead(item.tool, item.arguments?.action) ? null : { at, acted: true };
   return null;

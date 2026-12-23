@@ -91,18 +91,15 @@ function wikiCheck(project, id, { session, stem }) {
 }
 // The fixed documents of the conversation's place that it was not given yet (core/context-file.mjs fixedBundle), or
 // null: after a load or create in the middle of it, whose answer leaves them out (core/sessions.mjs withFixed).
-// Compared with what would go in: one that found no room is not asked for again, and one that only changed since is
-// not given again. `pending`: what this output gives already.
-function unseenFixed(project, id, pending) {
+// withFixed clears pins when the tool changes the conversation's place. A pin added outside that place's
+// last bundle is announced by path on resume and must not trigger the whole bundle on a later invocation.
+function unseenFixed(project, id) {
+  if (readSeen(project, { host: 'antigravity', id })?.pins) return null;
   const store = sessions(project, { host: 'antigravity' });
   const place = store.locate({ conversation_id: id, session_name: process.env.HEAD_CONTEXT_SESSION, origins: [] });
   if (!place) return null;
   const { parts, seen } = store.fixed(place);
-  if (!parts.length) return null;
-  const was = { ...readSeen(project, { host: 'antigravity', id }), ...pending };
-  const known =
-    was.pins && Object.keys(seen.pins).every((name) => Object.hasOwn(was.pins, name)) && (!seen.root || was.root);
-  return known ? null : { parts, seen };
+  return parts.length ? { parts, seen } : null;
 }
 // The conversation this one is a subagent of, or null. What agy says now (rootOf) comes before what was registered:
 // a subagent once registered as a person's conversation is put right. The messages are read once, at the first.
@@ -198,12 +195,12 @@ export async function runHook() {
           console.error(`head-context: ${error.message}`);
           parts.push(`head-context: 재개 블록을 넣지 못했습니다: ${error.message}`);
         }
-      if (!start && !restore && process.env.AGENT_TASK_WORKER !== '1' && !runtimeProblem())
+      if (!start && !restore && !resumed && process.env.AGENT_TASK_WORKER !== '1' && !runtimeProblem())
         told(() => {
-          const fixed = unseenFixed(project, id, seen);
+          const fixed = unseenFixed(project, id);
           if (!fixed) return;
           parts.push(...fixed.parts);
-          seen = { ...seen, ...fixed.seen };
+          seen = fixed.seen;
         });
       if (start || restore) {
         refreshCore(project);

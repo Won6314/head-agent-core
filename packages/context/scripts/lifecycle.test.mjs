@@ -6,6 +6,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { sessions } from '../core/sessions.mjs';
+import { openTodos, stuckLines } from '../core/todo.mjs';
+import { resumePart } from '../core/recovery.mjs';
 import { withGraph } from '../core/graph.mjs';
 import { parseHistory, branchBlocks } from '../core/history.mjs';
 import { branchHeader } from '../core/branch-format.mjs';
@@ -233,7 +235,8 @@ test('todo defer adds up on one tag, drop keeps the line with its reason; the on
   const defer = (due, extra = {}) => s.todo({ action: 'defer', match: '원문', due, conversation_id: 'a', ...extra });
   assert.throws(() => defer(undefined), /새 기한/);
   assert.throws(() => defer('2026-12-22'), /오늘 이후의 실제 날짜/);
-  assert.match(defer('2026-12-30', { reason: '자료 [대기]\n"내일"' }), /미룸: 기한 2026-12-30 · 미룸 1회 · 읽기 전용 확인 · 원문/);
+  assert.match(defer('2026-12-30', { reason: '자료 [대기]\n"내일"' }), /미룸: 기한 2026-12-30 · 미룸 1회 · 누적 경과 3일 · 읽기 전용 확인 · 원문/);
+  assert.match(s.load({ name: 'demo', conversation_id: 'b' }), /미룸 1회 · 누적 경과 3일 · 읽기 전용 확인 · 원문/);
   assert.equal(
     lines()[0],
     `- [ ] 2026-12-18 기한 2026-12-30(수) "원문" · [auto_readonly] · [미룸 1회 · 첫 기한 2026-12-20 · 경과 3일 · 사유: 자료 (대기) '내일']`,
@@ -243,12 +246,30 @@ test('todo defer adds up on one tag, drop keeps the line with its reason; the on
   defer('2027-01-20');
   assert.equal(lines()[0], '- [ ] 2026-12-18 기한 2027-01-20(수) "원문" · [auto_readonly] · [미룸 2회 · 첫 기한 2026-12-20 · 경과 9일]');
   const loaded = s.load({ name: 'demo', conversation_id: 'b' });
-  assert.match(loaded, /## 계속 밀리고 있는 할 일 \(1\) — [^\n]+\n- 기한 2027-01-20 · 미룸 2회 · 읽기 전용 확인 · 원문\n\n## 할 일 \(열린 2개\)\n- 기한 2027-01-30 · 곁의 일/);
+  assert.match(loaded, /## 계속 밀리고 있는 할 일 \(1\) — [^\n]+\n- 기한 2027-01-20 · 미룸 2회 · 누적 경과 9일 · 읽기 전용 확인 · 원문\n\n## 할 일 \(열린 2개\)\n- 기한 2027-01-30 · 곁의 일/);
   assert.equal(loaded.split('원문').length, 2);
   assert.throws(() => s.todo({ action: 'drop', match: '원문', conversation_id: 'a' }), /reason/);
   s.todo({ action: 'drop', match: '원문', reason: '사용자가 버림', conversation_id: 'a' });
   assert.match(lines()[0], /^- \[-\] .*"원문" · \[auto_readonly\] · \[미룸 2회 [^\]]+\] · \[버림 2027-01-05 · 사유: 사용자가 버림\]$/);
   assert.match(s.todo({ action: 'list', conversation_id: 'a' }), /열린 1개/);
+});
+test('a future deadline keeps the accumulated delay in the list, work context, resume and growth notice', () => {
+  const { dir, s, add, day } = calendar('2026-12-15');
+  const list = () => s.todo({ action: 'list', conversation_id: 'a' });
+  add('keep', '2026-12-15');
+  const now = day('2026-12-23');
+  assert.match(list(), /기한 2026-12-15\(D\+8\) · 결정 필요 · keep/);
+  s.todo({ action: 'defer', match: 'keep', due: '2027-01-01', conversation_id: 'a' });
+  const line = '- 기한 2027-01-01 · 미룸 1회 · 누적 경과 8일 · 결정 필요 · keep';
+  for (const text of [
+    stuckLines(openTodos(file(dir, 'demo')), '2026-12-23').join('\n'),
+    list(),
+    s.load({ name: 'demo', conversation_id: 'b' }),
+    resumePart(dir, { session: 'demo', stem: 'main' }, { host: 'claude', id: 'a', now }).text,
+    s.growthNotice({ conversation_id: 'a', grown: 100000 }),
+  ]) assert.equal(text.split(line).length, 2, text);
+  day('2027-01-04');
+  assert.match(list(), /기한 2027-01-01\(D\+3\) · 미룸 1회 · 누적 경과 11일 · 결정 필요 · keep/);
 });
 test('todo defer of an old line without a date or a kind only gives it a date', () => {
   const { dir, s, lines } = calendar();

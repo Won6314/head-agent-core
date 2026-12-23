@@ -348,6 +348,53 @@ function agyTranscript(dir, id, rows) {
 }
 const S = Date.now() - 60_000;
 
+test('Codex task_complete.error without Stop replaces a maintenance report, retaining the last valid tokens', () => {
+  const dir = project(), me = { host: 'codex', id: 'failed' };
+  const message = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Prompt is too long' } });
+  putReport(dir, 'codex', 'before', { last: WAIT, tokens: 20000 });
+  startReport(dir, { ...me, text: IDLE_CLEAR_INPUT, previous: 'before', owner: { pid: process.pid } });
+  const at = readReport(dir, me.host, me.id).active.startedAt + 100;
+  const complete = ev(at, 'task_complete', { last_agent_message: null, error: { message, codex_error_info: 'other' } });
+  codexRollout(dir, me.id, [complete]);
+  const r = reportOf(dir, me);
+  assert.deepEqual([r.running, r.maintenance, r.tokens], [false, false, 20000]);
+  assert.deepEqual(r.last, { at, outcome: 'error', kind: null, line: null, error: message, derived: 'closed' });
+  const tf = { members: [{ ...me, role: 'worker', status: '진행' }] };
+  assert.match(T.statusText(dir, tf), /마지막 턴: failed .*컨텍스트 2만 토큰 · 오류: .*Prompt is too long/);
+  const [row] = T.boardData(dir, tf).rows;
+  assert.deepEqual([row.report, row.error, row.tokens], [null, message, 20000]);
+  const count = (n) => ev(at - 1, 'token_count', { info: { last_token_usage: { input_tokens: n } } });
+  codexRollout(dir, me.id, [count(30000), count(0), ev(at, 'task_complete', { error: 'too\nlong' }), count(40000)]);
+  const again = reportOf(dir, me);
+  assert.deepEqual([again.last.error, again.tokens], ['too long', 30000]);
+  clean(codex.stop(dir, me.id, '', { transcript_path: codexRollout(dir, me.id, [complete]) }));
+  assert.deepEqual([reportOf(dir, me).last.error, reportOf(dir, me).tokens], [message, 20000]);
+});
+
+test('Codex idle restore: shell reads preserve the prior report, shell writes publish the new answer', () => {
+  const dir = project(), me = { host: 'codex', id: 'shell' };
+  const turn = (cmd, text) => {
+    putReport(dir, me.host, me.id, { last: WAIT });
+    const transcript_path = codexRollout(dir, me.id, [ev(S, 'task_started')]);
+    clean(codex.start(dir, me.id, IDLE_CLEAR_INPUT, { transcript_path }));
+    const item = {
+      type: 'CommandExecution', command: ['/bin/bash', '-lc', cmd], parsed_cmd: [{ type: 'unknown', cmd }],
+      source: 'unified_exec_startup', status: 'completed', exit_code: 0,
+    };
+    const complete = ev(Date.now() + 1, 'task_complete', { last_agent_message: text });
+    for (const row of [ev(Date.now(), 'item_completed', { item }), complete])
+      fs.appendFileSync(transcript_path, JSON.stringify(row) + '\n');
+    clean(codex.stop(dir, me.id, complete.payload.last_agent_message, { transcript_path }));
+    return reportOf(dir, me).last;
+  };
+  const done = '끝냈다.\n\n[[status: done | 셸로 완료]]';
+  assert.deepEqual(turn('cat a | head', done), WAIT);
+  for (const kind of ['done', 'report', 'wait', null]) {
+    const r = turn('echo FIN > file.txt', kind ? done.replace('done', kind) : '편집했습니다.');
+    assert.deepEqual([r.outcome, r.kind, r.line], ['ok', kind, kind ? '셸로 완료' : null]);
+  }
+});
+
 test('U11 Codex rollout: turn_aborted, then a compaction task that completes: interrupted (the first end event)', () => {
   const dir = project();
   putReport(dir, 'codex', 'u11', { active: active(S) });

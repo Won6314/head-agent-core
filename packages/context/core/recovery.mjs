@@ -4,7 +4,7 @@ import { renderMap, clock, shortStem, branchIndexLines } from './map-view.mjs';
 import { isOpen, isMerge } from './lifecycle.mjs';
 import { trailLines, TRAIL_COUNT } from './trail.mjs';
 import {
-  todoLine,
+  todoState,
   dueSoon,
   overdue,
   overdueLines,
@@ -186,7 +186,7 @@ export function contextPart(
     lines.push(
       ...(lines.length ? [''] : []),
       `## 할 일 (열린 ${todos.length}개${due.length ? `, 기한 임박 ${due.length}개` : ''})`,
-      ...[...soon, ...rest].map((t) => cut(todoLine(t), 120)),
+      ...[...soon, ...rest].map((t) => cut(todoState(t, today, { kind: t.defers > 0 || overdue(t, today) }), 120)),
     );
     if (others.length > soon.length + rest.length) lines.push('(전체: todo list)');
   }

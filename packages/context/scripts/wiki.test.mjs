@@ -153,7 +153,7 @@ test('confirm: whom it reaches one step on, by the links it leaves; the root’s
     ref: 'see [[n_1]]', far: 'see [[ref]]', out: 'o', up: 'to [[root]]', a: 'a',
   });
   const said = f.call('confirm', { node: 'n_1', basis: '"가자"', items: ['one', 'two [[a]]'] });
-  assert.match(said, /재검토로 표시한 문서 3: n_1\/low, n_1\/low\/er, ref$/);
+  assert.match(said, /재검토로 표시한 문서 3: n_1\/low, n_1\/low\/er, ref\n\nhead-context 위키 점검: 색인을 다시 만들었습니다/);
   assert.deepEqual(f.stale(), ['n_1/low', 'n_1/low/er', 'ref']);
   assert.match(f.row('ref').stale_reason, /^n_1 확정 변경 \d{4}-\d\d-\d\d$/);
   assert.match(f.text('n_1'), /^x \[\[out\]\]\n\n## 사용자 확정\n- one\n- two \[\[a\]\]\n\n<!-- 확정 \d{4}-\d\d-\d\d · 근거: "가자" · sha256:[0-9a-f]{16} -->\n$/);
@@ -221,6 +221,25 @@ test('the index lost or broken: each wiki, whenever it is next opened, takes its
     assert.equal(f.check('job').text, '');
     assert.deepEqual([f.state('a')[1], f.state('root', 'task')[1]], [0, 0]);
   }
+});
+
+test('a lost index warns once even if the only approved section and seal are both gone', () => {
+  const f = fixture({ root: 'map [[a]]', a: 'A' });
+  f.call('confirm', { node: 'root', basis: 'ok', content: '- changed' });
+  assert.match(f.check().text, /재검토 필요 1: a/);
+  f.put('root', 'map [[a]]');
+  f.lose();
+  assert.match(f.check().text, /봉인에서 되살린 확정 기준은 없으며 이전 재검토 표시가 사라졌을 수 있으니/);
+  assert.deepEqual(f.stale(), []);
+  assert.equal(f.check().text, '');
+});
+
+test('a lone new root is quiet, but a damaged index with just a root warns once', () => {
+  const f = fixture({ root: 'new' });
+  assert.equal(f.check().text, '');
+  fs.writeFileSync(wikiDb(f.dir), 'not a database'.repeat(200));
+  assert.match(f.check().text, /봉인에서 되살린 확정 기준은 없으며/);
+  assert.equal(f.check().text, '');
 });
 
 const MOVE = {
