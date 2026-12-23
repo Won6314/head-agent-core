@@ -8,27 +8,30 @@ import { MAP_CHARS } from './graph.mjs';
 export const INSTRUCTIONS = `Load the start-job skill first when starting work. A conversation that was told at startup that it is not connected to a work session loads it on receiving the first message too.
 
 Work Session
-- What: a bundle of work that will be continued in the next conversation or keeps being used. Its purpose is in context.md. What the host calls a "session" is this conversation and is different from a work session.
-- When: an unconnected conversation proposes one while answering the first message (start-job). Whether the work is to be continued is decided by the user; context.md is edited after the user agrees.
+- What: a bundle of work that will be continued in the next conversation or keeps being used. Its purpose and settled criteria are in context.md. What the host calls a "session" is this conversation and is different from a work session.
+- When: an unconnected conversation proposes one while answering the first message (start-job). Whether the work is to be continued is decided by the user; update working status in context.md in place, and change what the user settled only after the user agrees.
 
 Work Branch
 - What: one piece of work opened and closed inside a work session. Several can be open at the same time; closing merges it into the branch it was opened from (main if none) and returns this conversation there.
-- When: open one when starting aligned work that is to be continued (start-job): \`save\` with a new \`branch\` name; work that ends quickly need not have one. If the loaded working context has a work branch to continue, pick it and continue.
+- When: open one when starting aligned work that is to be continued (start-job): \`save\` with a new \`branch\` name. If the loaded working context has a work branch to continue, pick it and continue.
 
 Save
 - What: one record on a work branch or main, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
 - When: leave one when a result or decision arises. Write file paths anywhere in a record as full paths starting with \`~/\`. Every save names its \`branch\` (null only for main) and \`files\` ([] only when none). \`next\`, \`recap\` and the living outline follow the save tool.
-- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. Move work that has grown to work/<work name>/ and also fix the paths in the records that pointed to those files. When delegating to a fork or agent, set the result file path by this rule.
+- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. When delegating to a fork or agent, set the result file path by this rule.
 
 Read
 - When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`read(action: find)\` with one or two words from the question, then \`read(action: recent)\` if nothing matches. A living outline that the context links is read first (start-job).
 
 Todo
-- What: work to do later that stays on the work session, even when a work branch closes.
-- When: when the user says to do something later or deferred work arises (\`todo add\`); \`todo done\` when it is finished.
+- What: work for a later date, kept on the work session. What this work does next goes in \`next\`.
+- When: the user defers something or later work arises (\`todo add\` with \`due\` and \`kind\`). One past its date is settled first: \`done\`, \`defer\` or \`drop\`.
 
 Memory
-- When: the user corrects you or settles a preference, or an option is rejected or a pitfall found that a new conversation would get wrong: follow the memory tool.
+- When: the user corrects how you talk or work, whatever the topic: follow the memory tool. Figures and criteria of a task go in its own document.
+
+Wiki
+- When: only a large task without a product graph whose criteria interlock across several documents (start-job).
 
 Other Conversations
 - When: to pass a message to another conversation or know what it is doing, look at the list (\`conversations\`) first, and give its recipient as it is to this app's send tool.`;
@@ -38,7 +41,8 @@ export const APP_INSTRUCTIONS = {
   antigravity: `Tools in this app (Antigravity)
 - Call the record tools as the tools of the plugin MCP server head-context_session, through call_mcp_tool.
 - Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (the ACP client that holds the conversation wakes it, or a terminal conversation that has finished wake registration is woken right away) or queued (received at the next input). An ACP conversation with no client that wakes it, an unregistered terminal conversation, and the desktop app are queued.
-- Fork (calling a subagent so that it takes over this conversation's context): swarm with action "add", fork "coordinator", and the command with its return format in brief; wait for the reply within the same turn (schedule, then read_board). The swarm fork has file and command tools but no MCP servers; MCP-dependent work stays in this conversation or goes to an agent.`,
+- Agent (calling a subagent with a new context): invoke_subagent, the default way to delegate. It returns its result with send_message.
+- Fork (calling a subagent so that it takes over this conversation's context): fork_run, where installed, only for work that needs this whole conversation. It starts after this turn ends; the result arrives as a new input.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
 - Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps. Fork an execution when doing it here would pull a lot of intermediate output into this conversation: long fix-and-rerun loops where only the final working result matters, many steps you will not judge from, or large raw output a script cannot reduce. Every fork call re-reads this conversation's whole context, so it pays off only when it keeps tens of thousands of tokens out of here; otherwise do the execution directly.
@@ -46,7 +50,8 @@ export const APP_INSTRUCTIONS = {
   codex: `Tools in this app (Codex)
 - Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Codex's send_message_to_thread cannot send to Claude Code conversations, so use send for messages between conversations.
 - Default fork (calling a subagent so that it takes over this conversation's context): spawn_agent with fork_turns "all" (the default). The same model takes over this conversation, so it does not cross apps.
-- Agent (calling a subagent with a new context): spawn_agent with fork_turns "none". Give the brief in message.`,
+- Agent (calling a subagent with a new context): spawn_agent with fork_turns "none". Give the brief in message.
+- In the main conversation, delegation is requested here: when the start-job execution mode calls for a fork or an agent, spawn it without a further request from the user, and collect its result with wait_agent before ending the turn.`,
 };
 // The instructions one app's model reads: the shared part, then that app's part (none for a
 // host without one).
@@ -86,6 +91,7 @@ const WRITES = {
   branch: true,
   todo: (args) => args.action !== 'list',
   memory: (args) => args.action !== 'list',
+  wiki: (args) => args.action !== 'read' && args.action !== 'pack',
 };
 export const FORK_WRITE_REFUSED =
   'This task does not write work records (read-only). Return the result and the conversation that called it will check and save it.';
@@ -184,19 +190,21 @@ export const DEFINITIONS = [
   ],
   [
     'todo',
-    'The todos of a work session (todo.md). `add` when the user states something to do later, `list` when the user asks about todos, `done` when the user says it is finished. Write the `text` of `add` with the task and its scope stated clearly so there is no misunderstanding later, quoting the original words of the user as evidence. Do not write as settled what the user has not decided. If there is a deadline, convert a relative date to the actual date and put it in `due` (YYYY-MM-DD). `done` finishes an item only when `match` fits exactly one open item. Omitting `name` means the work session of this conversation.',
+    'The todos of a work session (todo.md): work for a later date. `add` when the user puts something off or later work arises, `list` when the user asks about todos, `done` when it is finished. `add` needs `text`, `due` and `kind`. Write `text` with the task and its scope stated clearly so there is no misunderstanding later, quoting the original words of the user as evidence. Do not write as settled what the user has not decided. `due` (YYYY-MM-DD) is a real date from today on; convert a relative date. What this work does next goes in `next` of `save`, not here. `kind` is `auto_readonly` (read-only checking and judging that can be finished without asking the user, nothing beyond that) or `needs_decision` (the user decides). `add` is refused while the work session has a todo past its date or 12 open ones, also for another session given as `name`: settle those first. An item past its date is settled with `done`, `defer` (a later `due`, `reason` optional; how often and how long it was put off stays on the line) or `drop` (not to be done, `reason` required; the line stays in the file). While one is past its date, a save that closes a work branch is refused. `done`, `defer` and `drop` act only when `match` fits exactly one open item. `list` shows the ones that keep being put off first. Omitting `name` means the work session of this conversation.',
     {
-      action: { type: 'string', enum: ['add', 'list', 'done'] },
+      action: { type: 'string', enum: ['add', 'list', 'done', 'defer', 'drop'] },
       text: string,
-      due: string,
+      due: { type: 'string', description: 'YYYY-MM-DD. Required for add and defer.' },
+      kind: { type: 'string', description: 'Required for add: auto_readonly or needs_decision.' },
       match: string,
+      reason: { type: 'string', description: 'Why it is dropped (required for drop) or deferred.' },
       name: string,
     },
     ['action'],
   ],
   [
     'memory',
-    'Short permanent memory that goes in at start, compaction, /clear and load, so a new conversation does not repeat a mistake. Two layers: scope "session" (this work session\'s memory.md; 12 items, 2,500 characters, 300 per item) and scope "global" (the project\'s .head/memory.md; 8 items, 1,200 characters, 250 per item; empty is normal). Put in only what a new conversation starting tomorrow without searching would get wrong: the user\'s corrections and settled preferences, options reviewed and rejected with the reason, non-obvious domain or infrastructure pitfalls, and entry points to canonical files that outlive the task. Do not put in the work session\'s purpose or boundaries (context.md), general rules of conduct (instructions, skills), work not yet done (todo), the outline or progress of ongoing work (save), or code and policy structure. Writing: global only when the user has said so or approved it. Session: what the user said or corrected is added at once with their words quoted in `evidence`; an item you inferred, and replacing or removing an item when full, after a one-line confirmation from the user. `add` needs `text` and `evidence` (the user\'s "words" with who said them, a `~/` path, or a record ID); the date is added. Over a limit the write is refused (Memory Full) with the current list; nothing is cut. `remove` takes `id`; removed IDs are not reused. To replace, remove then add. Every answer shows the current list and what is left. An item that disagrees with the user\'s current instruction, the project instructions, context.md or the actual code is stale: fix or remove it.',
+    'Short permanent memory that goes in at start, compaction, /clear and load, so a new conversation does not repeat a mistake. Two layers: scope "session" (this work session\'s memory.md; 12 items, 2,500 characters, 300 per item) and scope "global" (the project\'s .head/memory.md; 8 items, 1,200 characters, 250 per item; empty is normal). Put in only what holds whatever the topic and a new conversation starting tomorrow would get wrong: the user\'s corrections of how you talk or work, and settled preferences. Do not put in the figures and criteria of a task (the `## 사용자 확정` section of its wiki, context.md, or the task\'s own canonical document), environment pitfalls and entry points to canonical files (the document they belong to), the work session\'s purpose or boundaries (context.md), general rules of conduct (instructions, skills), work not yet done (todo), the outline or progress of ongoing work (save), or code and policy structure. Items already there stay as they are. Writing: global only when the user has said so or approved it. Session: what the user said or corrected is added at once with their words quoted in `evidence`; an item you inferred, and replacing or removing an item when full, after a one-line confirmation from the user. `add` needs `text` and `evidence` (the user\'s "words" with who said them, a `~/` path, or a record ID); the date is added. Over a limit the write is refused (Memory Full) with the current list; nothing is cut. `remove` takes `id`; removed IDs are not reused. To replace, remove then add. Every answer shows the current list and what is left. An item that disagrees with the user\'s current instruction, the project instructions, context.md or the actual code is stale: fix or remove it.',
     {
       action: { type: 'string', enum: ['add', 'remove', 'list'] },
       scope: {
@@ -208,6 +216,20 @@ export const DEFINITIONS = [
       text: string,
       evidence: string,
       id: { type: 'string', description: 'The item to remove, such as m3.' },
+    },
+    ['action'],
+  ],
+  [
+    'wiki',
+    'The documents of the wiki open for this work (a folder with root.md); `node` is a path in it without .md. `read`: one document with its state, the approved criteria it refers to, and what refers to it (default `root`). `pack`: the root, the documents above, `node`, and the criteria they refer to, as context for a new agent. `confirm`: seals the `## 사용자 확정` section after the user approved it; `basis` quotes the approval, `content` or `items` replaces the section; documents that depend on it are marked for review. `move`: renames `from` to `to` and fixes the links.',
+    {
+      action: { type: 'string', enum: ['read', 'pack', 'confirm', 'move'] },
+      node: string,
+      basis: string,
+      content: string,
+      items: { type: 'array', items: string },
+      from: string,
+      to: string,
     },
     ['action'],
   ],

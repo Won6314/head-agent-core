@@ -9,6 +9,11 @@ export const maintenanceInput = (text) => {
   const t = text.trim();
   return t.startsWith(AUTO_INPUT) && t.includes(RESTORE_ONLY);
 };
+// Whether a head-context tool call only reads to restore (a turn that did no more keeps its last report).
+export const restoreRead = (tool, action) =>
+  ['read', 'load', 'conversations'].includes(tool) ||
+  (tool === 'wiki' && (action === 'read' || action === 'pack')) ||
+  (tool === 'todo' && action === 'list');
 // An input an Antigravity ACP client put in by itself (core/protocol.mjs): 'peer' for its wake line,
 // 'agent-task' for an agent-task result's first line; null for anything else.
 export function clientInput(text) {

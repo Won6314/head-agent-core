@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { locations, recordFile, readLoose, readTail } from '../../core/storage.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
+import { restoreRead } from '../../core/instruction.mjs';
 import { registry, transcriptsOf, entrypointOf, desktopIndex, ownerOf } from './process.mjs';
 
 // Claude Code for the command-line turn (core/app-turn.mjs): which conversations are run from a
@@ -35,6 +36,38 @@ export const heldNow = (id, except = []) =>
 export function turnClosed(project, id, active) {
   const row = ownerOf(id);
   return row && row.status === 'idle' && Number(row.statusUpdatedAt) > active.startedAt ? 'ok' : null;
+}
+// One row of the conversation's record for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?, saveCall?}, or
+// null for a row that says none of these or is not this conversation's own (a sidechain, a copied record).
+export const USAGE_LINE = /"type":\s*"assistant"|"compact_boundary"/;
+const SAVE_TOOL = /^mcp__.*head-context.*__save$/;
+const HEAD_TOOL = /^mcp__.*head-context.*__([a-z_]+)$/;
+const READ_TOOLS = ['Read', 'Grep', 'Glob', 'ToolSearch', 'Skill'];
+const onlyReads = ({ name = '', input }) =>
+  READ_TOOLS.includes(name) || restoreRead(HEAD_TOOL.exec(name)?.[1], input?.action);
+export function usageOf(row, id) {
+  if (!row || typeof row !== 'object' || row.isSidechain || Object.hasOwn(row, 'forkedFrom')) return null;
+  if (id && row.sessionId && row.sessionId !== id) return null;
+  const at = Date.parse(row.timestamp);
+  if (row.type === 'system') return row.subtype === 'compact_boundary' ? { at, compact: true } : null;
+  if (row.type !== 'assistant') return null;
+  const content = Array.isArray(row.message?.content) ? row.message.content : [];
+  const calls = content.filter((p) => p?.type === 'tool_use');
+  const usage = row.message?.usage;
+  const failed = row.isApiErrorMessage || row.apiError;
+  const said = content.flatMap((p) => (p?.type === 'text' && p.text ? [p.text] : [])).join(' ');
+  return {
+    at,
+    ...(usage
+      ? {
+          tokens:
+            (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0),
+        }
+      : {}),
+    ...(failed ? { error: said || String(row.apiError?.message || row.apiError || 'API error') } : {}),
+    ...(calls.some((c) => !onlyReads(c)) ? { acted: true } : {}),
+    ...(calls.some((c) => SAVE_TOOL.test(c.name || '')) ? { saveCall: true } : {}),
+  };
 }
 // The permission mode of the conversation's last turn, from its records (each user line keeps one).
 export function lastPermission(transcript) {

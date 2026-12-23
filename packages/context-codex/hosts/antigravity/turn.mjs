@@ -1,6 +1,7 @@
 import { readTail } from '../../core/storage.mjs';
 import { antigravityAlive } from './process.mjs';
 import { readPresence } from './threads.mjs';
+import { restoreRead } from '../../core/instruction.mjs';
 
 // Antigravity for the command-line turn (core/app-turn.mjs). A conversation run from a terminal is
 // one its presence says ran in a terminal agy or `agy -p` (presence run, process.mjs runOf); ACP,
@@ -30,6 +31,42 @@ export function turnClosed(project, id, active) {
   return row?.status === 'CANCELED' && Date.parse(row.created_at) >= Math.floor(active.startedAt / 1000) * 1000
     ? 'interrupted'
     : null;
+}
+const unquote = (value) => (typeof value === 'string' ? value.replace(/^"(.*)"$/, '$1') : value);
+// A call of this plugin's own tool server as {tool, input}; null for any other call. input is null when its
+// arguments cannot be read.
+export function headCall(call) {
+  const args = call?.args;
+  if (call?.name !== 'call_mcp_tool' || unquote(args?.ServerName) !== 'head-context_session') return null;
+  let input = args.Arguments;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      input = null;
+    }
+  }
+  return { tool: unquote(args.ToolName), input: input && typeof input === 'object' ? input : null };
+}
+// One row of the transcript for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?, saveCall?}, or null.
+export const USAGE_LINE = /"PLANNER_RESPONSE"|"CHECKPOINT"|"ERROR_MESSAGE"/;
+const READ_TOOLS = ['read_file', 'view_file', 'grep_search'];
+export function usageOf(row) {
+  if (!row || typeof row !== 'object') return null;
+  const at = Date.parse(row.created_at);
+  if (row.type === 'CHECKPOINT') return row.status === 'DONE' ? { at, compact: true } : null;
+  if (row.type === 'ERROR_MESSAGE') return { at, error: String(row.error || row.content || 'error') };
+  if (row.type !== 'PLANNER_RESPONSE') return null;
+  const calls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
+  const own = calls.map(headCall);
+  const onlyReads = (c, i) =>
+    READ_TOOLS.includes(c?.name) || Boolean(own[i] && restoreRead(own[i].tool, own[i].input?.action));
+  return {
+    at,
+    tokens: (row.input_tokens || 0) + (row.cache_read_tokens || 0),
+    ...(calls.some((c, i) => !onlyReads(c, i)) ? { acted: true } : {}),
+    ...(own.some((c) => c?.tool === 'save') ? { saveCall: true } : {}),
+  };
 }
 const skip = (full) => (full ? ['--dangerously-skip-permissions'] : []);
 // model, effort (0.10.5): a TF member's chosen model and reasoning effort, on its first turn and every resumed one.

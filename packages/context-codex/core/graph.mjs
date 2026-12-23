@@ -6,6 +6,7 @@ import { locations, validName, noSymlink, readError } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { parseHistory, branchBlocks, mapSummary } from './history.mjs';
 import { branchHeader } from './branch-format.mjs';
+import { parseContext } from './context-file.mjs';
 import { isMerge, isOpen, ABANDONED } from './lifecycle.mjs';
 import { renderMap, shortIds, matchShort, branchIndexLines, clock } from './map-view.mjs';
 import { outcomeOf } from './trail.mjs';
@@ -394,7 +395,7 @@ class Graph {
       .prepare(`SELECT ${NODE_FIELDS} FROM nodes WHERE id=? AND kind='session'`)
       .get(stemId(name, 'main'));
     if (!row) throw new Error(`세션 '${name}'이 없습니다.`);
-    return { name, context: this.read(row), file: row.file };
+    return { name, context: parseContext(this.read(row)).body, file: row.file };
   }
   names() {
     return this.db

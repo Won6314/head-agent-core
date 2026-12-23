@@ -4,15 +4,20 @@ import { locations, recordFile, atomicJSON, noSymlink } from './storage.mjs';
 import { pidAlive } from './liveness.mjs';
 import { processStart, processBirth } from './platform.mjs';
 import { maintenanceInput } from './instruction.mjs';
+import { atGrain } from './turn-tail.mjs';
 import { turnClosed as claudeClosed } from '../hosts/claude/turn.mjs';
 import { turnClosed as codexClosed } from '../hosts/codex/turn.mjs';
 import { turnClosed as agyClosed } from '../hosts/antigravity/turn.mjs';
 
 // A conversation's own report of where its last turn left it: the last line of its answer,
 // `[[status: ask|wait|report|done | <one line>]]`, read by the app's turn-end hook and kept in
-// .head/state/report/<host>-<id>.json as {host, id, active, last}:
+// .head/state/report/<host>-<id>.json as {host, id, active, last, owner?, tokens?, autoCompactOff?}:
 //   active — the turn running now (its start hook wrote it): {startedAt, ownerPid, ownerStart, maintenance}, or null.
-//   last   — how the last turn ended: {at, outcome: ok|error|interrupted, kind, line}, or null.
+//   last   — how the last turn ended: {at, outcome: ok|error|interrupted, kind, line, error?: what the app said, one
+//            line}, or null.
+//   owner  — {pid, start}: the app process that ran the last turn, kept after it ended.
+//   tokens — the context size when the last turn ended (core/turn-tail.mjs), null when not known.
+//   autoCompactOff — Claude only: whether its automatic compaction is turned off (DISABLE_AUTO_COMPACT).
 // startReport and endReport are the only writers. reportOf reads it for every consumer (the managed TF's
 // radar, status and board here; mobile chat and the session map elsewhere) and puts the physical state over
 // it: the owner process gone, the app's own record of a turn that ended without the end hook.
@@ -23,6 +28,7 @@ const ID = /^[A-Za-z0-9_-]+$/;
 const OUTCOMES = ['ok', 'error', 'interrupted'];
 const FOOTER = /^\[\[status:\s*(ask|wait|report|done)(?:\s*\|\s*(.+?))?\s*\]\]$/i;
 const LINE_MAX = 60;
+const ERROR_MAX = 160;
 // The last turn counts as one no hook saw when the conversation went idle this long after the file changed.
 const STALE_MS = 5000;
 const KEEP_MS = 30 * 86_400_000;
@@ -54,6 +60,20 @@ function readReport(file, host, id) {
   }
 }
 const blank = (host, id) => ({ host, id, active: null, last: null });
+const oneLine = (text) =>
+  String(text ?? '')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+// What the report says beside the turn itself, as given or as it was (an older file has none of it).
+const facts = (was, given) =>
+  Object.fromEntries(
+    ['owner', 'tokens', 'autoCompactOff']
+      .map((key) => [key, given[key] !== undefined ? given[key] : was[key]])
+      .filter(([, value]) => value !== undefined),
+  );
+// Whether Claude Code's automatic compaction is off for this process.
+export const autoCompactOff = (env = process.env) => /^(1|true)$/i.test(env.DISABLE_AUTO_COMPACT || '');
 
 // The status line at the end of an answer. Only the last non-blank line counts, and not inside a code fence.
 // clean: the answer without that line (and one blank line before it).
@@ -100,39 +120,50 @@ export { maintenanceInput };
 
 // The start hook: the turn running now. owner: the app process that runs the conversation ({pid, start});
 // without its pid nothing is written (a turn left open with no owner to check would never end).
-export function startReport(project, { host, id, text, owner } = {}) {
+export function startReport(project, { host, id, text, owner, autoCompactOff } = {}) {
   if (!kept(project) || !id || !owner?.pid) return;
   const maintenance = (typeof text === 'string' && text.trim() === '/compact') || maintenanceInput(text);
   const file = reportFile(project, host, id);
   const was = readReport(file, host, id)?.value || blank(host, id);
+  const start = owner.start == null ? null : String(owner.start);
   atomicJSON(file, {
     host,
     id,
-    active: {
-      startedAt: Date.now(),
-      ownerPid: owner.pid,
-      ownerStart: owner.start == null ? null : String(owner.start),
-      maintenance,
-    },
+    active: { startedAt: Date.now(), ownerPid: owner.pid, ownerStart: start, maintenance },
     last: was.last,
+    ...facts(was, { owner: { pid: owner.pid, start }, autoCompactOff }),
   });
 }
+// The app process that ran the conversation's last turn ({pid, start}), or null when its report names none.
+export const reportOwner = (project, { host, id }) =>
+  (kept(project) && readReport(reportFile(project, host, id), host, id)?.value.owner) || null;
 
-// The end hook: outcome ok (text: the answer, its status line read), error or interrupted. A maintenance turn
-// keeps the last report as it was; the file is written again all the same (its mtime says a hook saw the turn).
-export function endReport(project, { host, id, outcome, text, maintenanceHint } = {}) {
+// The end hook: outcome ok (text: the answer, its status line read), error or interrupted. tokens, error ({at, text}:
+// the last error the turn did not get over) and acted come from core/turn-tail.mjs, all left out when it could not
+// be read; an error of this turn makes the outcome error whatever the hook said. A turn that only restored
+// (maintenance: nothing done, waiting for the user again) keeps the last report as it was; one that failed, said
+// done, report or wait, or acted is a report of its own. The file is written again all the same (its mtime says a
+// hook saw the turn).
+export function endReport(
+  project,
+  { host, id, outcome, text, maintenanceHint, tokens = null, error = null, acted = false, autoCompactOff } = {},
+) {
   if (!kept(project) || !id) return;
   if (!OUTCOMES.includes(outcome)) throw new Error(`턴 결과가 유효하지 않습니다: ${outcome}`);
   const file = reportFile(project, host, id);
   const was = readReport(file, host, id)?.value || blank(host, id);
-  let last = was.last;
-  if (!(was.active?.maintenance === true || maintenanceHint === true)) {
-    if (outcome === 'ok') {
-      const f = parseStatusFooter(text);
-      last = { at: Date.now(), outcome: 'ok', kind: f.kind, line: f.line };
-    } else last = { at: Date.now(), outcome, kind: null, line: null };
-  }
-  atomicJSON(file, { host, id, active: null, last });
+  // An error the app gives with the end itself is at Infinity: this turn's, whatever start was recorded.
+  const since = was.active ? atGrain(host, was.active.startedAt) : Infinity;
+  const failed = error && error.at >= since ? error : null;
+  if (outcome === 'ok' && failed) outcome = 'error';
+  const said = outcome === 'ok' ? parseStatusFooter(text) : { kind: null, line: null };
+  const why = outcome === 'error' && failed ? Array.from(oneLine(failed.text)).slice(0, ERROR_MAX).join('') : '';
+  const maintenance = was.active?.maintenance === true || maintenanceHint === true;
+  const restoredOnly = maintenance && outcome === 'ok' && !(said.kind && said.kind !== 'ask') && !acted;
+  const last = restoredOnly
+    ? was.last
+    : { at: Date.now(), outcome, kind: said.kind, line: said.line, ...(why ? { error: why } : {}) };
+  atomicJSON(file, { host, id, active: null, last, ...facts(was, { tokens, autoCompactOff }) });
 }
 
 // The owner process recorded at the start is gone: its pid does not answer, or the pid is another process now
@@ -152,8 +183,9 @@ function closedBy(host, project, id, active) {
   }
 }
 
-// One conversation's report as it stands: {running, maintenance, last}, or null (no report, a broken one, a bad
+// One conversation's report as it stands: {running, maintenance, last, alive, tokens, autoCompactOff}, or null (no report, a broken one, a bad
 // argument, any failure: the consumer goes on as it did without reports). Never writes.
+// alive: whether the app process of the last turn is there; null, like tokens and autoCompactOff, when not known.
 // idleSince (optional): when the consumer saw the conversation go idle. A report not written within 5 seconds of
 // that was not written for its last turn: that last is given as unknown (derived 'stale').
 // A turn still open in the file has ended when its owner is gone (derived 'dead', an error) or when the app's own
@@ -164,15 +196,21 @@ export function reportOf(project, { host, id, idleSince } = {}) {
     if (typeof project !== 'string' || !path.isAbsolute(project)) return null;
     const read = readReport(reportFile(project, host, id), host, id);
     if (!read) return null;
-    const { active, last } = read.value;
+    const { active, last, owner, tokens, autoCompactOff } = read.value;
+    const known = {
+      alive: owner?.pid ? !ownerDead(host, { ownerPid: owner.pid, ownerStart: owner.start }) : null,
+      tokens: tokens ?? null,
+      autoCompactOff: autoCompactOff ?? null,
+    };
     if (active === null) {
       if (Number.isFinite(idleSince) && idleSince - read.mtimeMs > STALE_MS)
         return {
           running: false,
           maintenance: false,
           last: { at: null, outcome: 'ok', kind: null, line: null, derived: 'stale' },
+          ...known,
         };
-      return { running: false, maintenance: false, last };
+      return { running: false, maintenance: false, last, ...known };
     }
     let ended = null;
     const closed = () => {
@@ -194,37 +232,43 @@ export function reportOf(project, { host, id, idleSince } = {}) {
       return {
         running: false,
         maintenance: false,
-        last: maintenance
-          ? last
-          : { at: null, outcome: ended.outcome, kind: null, line: null, derived: ended.derived },
+        // A restoring turn that ended by itself did no more than restore, as far as can be told.
+        last:
+          maintenance && ended.outcome === 'ok'
+            ? last
+            : { at: null, outcome: ended.outcome, kind: null, line: null, derived: ended.derived },
+        ...known,
       };
-    return { running: !maintenance, maintenance, last };
+    return { running: !maintenance, maintenance, last, ...known };
   } catch {
     return null;
   }
 }
 
-// A new conversation's start: reports not changed for 30 days go (a conversation asleep or gone keeps its
-// last report on the board until then). Only regular .json files; one that fails is skipped.
+// A new conversation's start: reports and context sizes (core/turn-tail.mjs) not changed for 30 days go (a
+// conversation asleep or gone keeps its last report on the board until then). Only regular .json files; one that
+// fails is skipped.
 export function pruneReports(project) {
   if (!kept(project)) return;
-  const dir = noSymlink(path.join(locations(project).state, 'report'));
-  let names;
-  try {
-    names = fs.readdirSync(dir);
-  } catch (error) {
-    if (error.code === 'ENOENT') return;
-    throw error;
-  }
   const before = Date.now() - KEEP_MS;
-  for (const name of names) {
-    if (!name.endsWith('.json')) continue;
+  for (const kind of ['report', 'turn-tail']) {
+    const dir = noSymlink(path.join(locations(project).state, kind));
+    let names;
     try {
-      const file = path.join(dir, name);
-      const stat = fs.lstatSync(file);
-      if (stat.isFile() && stat.mtimeMs < before) fs.unlinkSync(file);
-    } catch {
-      /* skipped: the next start tries again */
+      names = fs.readdirSync(dir);
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const file = path.join(dir, name);
+        const stat = fs.lstatSync(file);
+        if (stat.isFile() && stat.mtimeMs < before) fs.unlinkSync(file);
+      } catch {
+        /* skipped: the next start tries again */
+      }
     }
   }
 }

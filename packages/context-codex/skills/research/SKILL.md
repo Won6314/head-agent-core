@@ -45,7 +45,7 @@ Research results can be wrong, so only with a source location attached to each i
 - When receiving options for a method or solution, receive with each option its source, an example that actually works (if there is one), and the points not yet confirmed.
 - Among the received results, the items that affect the judgment and the evidence for the option to be chosen are used after comparing the stated source against the primary source. If the comparison turns up something wrong, compare further items of the same result as well.
 - When recording what you researched yourself or handing it on elsewhere, also attach to each item the location where it was confirmed.
-- In multi-round or long-running work with a living outline, place verified findings into the matching outline sections (1–2 sentence current conclusion + citation), split/merge/reorder sections when findings reshape the structure, move overturned values to `Corrections`, and record remaining unknowns or source conflicts under `Open Gaps` before starting the next step.
+- In multi-round or long-running work with a living outline (or the wiki root when one is open), place verified findings into the matching outline sections (1–2 sentence current conclusion + citation), split/merge/reorder sections when findings reshape the structure, move overturned values to `Corrections`, and record remaining unknowns or source conflicts under `Open Gaps` before starting the next step.
 
 **Scope**
 - Used for: facts gathered and options found for use in a judgment.
