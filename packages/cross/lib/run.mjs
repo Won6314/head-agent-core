@@ -84,10 +84,12 @@ async function antigravity(env, root) {
   }
   const { decide } = await import('./readonly-hook.mjs');
   if (typeof decide !== 'function') throw failure(3, '읽기 전용 도구 목록이 없습니다.');
+  // agy refuses an absolute --app-data-dir; it reads a relative one from ~/.gemini.
+  const appData = path.relative(path.join(os.homedir(), '.gemini'), app);
   return {
     command: 'python3', cwd, env, decide,
-    args: [local('readonly-exec.py'), app, tmp, '/dev', '--', binary('agy', env.HEAD_CROSS_AGY_BIN),
-      'acp', '--app-data-dir', app, '--include-default-customizations=false'],
+    args: [local('readonly-exec.py'), app, tmp, '/dev/null', '--', binary('agy', env.HEAD_CROSS_AGY_BIN),
+      'acp', '--app-data-dir', appData, '--include-default-customizations=false'],
   };
 }
 

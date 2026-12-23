@@ -95,20 +95,23 @@ test('거절 훅 사전 점검 실패 시 시작하지 않는다', t => {
   assert.doesNotMatch(p.stderr, /AGY_STARTED/);
 });
 
-test('Landlock ABI 4는 허용 디렉터리 안에서만 쓰기·생성·삭제·이동·길이 변경을 허용한다', t => {
+test('Landlock ABI 4는 허용 디렉터리와 허용 파일(/dev/null)에서만 쓰기·생성·삭제·이동·길이 변경을 허용한다', t => {
   const { root } = fixture(t);
   const allowed = path.join(root, 'allowed');
   fs.mkdirSync(allowed);
   fs.writeFileSync(path.join(root, 'existing'), 'original');
-  const p = spawnSync('python3', [wrapper, allowed, '--', 'python3', '-c', `
+  const p = spawnSync('python3', [wrapper, allowed, '/dev/null', '--', 'python3', '-c', `
 import ctypes, errno, os, pathlib
 assert ctypes.CDLL(None).syscall(444, 0, 0, 1) >= 4
 file = pathlib.Path("existing")
 inside = pathlib.Path("allowed/file")
 inside.write_text("allowed")
 assert inside.read_text() == "allowed"
+pathlib.Path("/dev/null").write_text("discarded")
 for change in (lambda: file.write_text("blocked"), lambda: pathlib.Path("new").touch(),
-               lambda: file.unlink(), lambda: inside.rename("moved"), lambda: os.truncate(file, 0)):
+               lambda: file.unlink(), lambda: inside.rename("moved"), lambda: os.truncate(file, 0),
+               lambda: pathlib.Path("/dev/zero").write_text("blocked"),
+               lambda: pathlib.Path(f"/dev/shm/cross-test-{os.getpid()}").touch()):
     try:
         change()
     except PermissionError as e:
@@ -138,7 +141,14 @@ function fakeAgy(scenario) {
     assert.equal(process.env.HEAD_CONTEXT_OFF, '1');
     assert.equal(process.env.TMPDIR, path.join(root, 'tmp'));
     for (const key of ${JSON.stringify(stripped)}) assert.equal(process.env[key], undefined);
-    assert.deepEqual(process.argv.slice(2), ['acp', '--app-data-dir', app, '--include-default-customizations=false']);
+    const appDataArg = process.argv[process.argv.indexOf('--app-data-dir') + 1];
+    if (path.isAbsolute(appDataArg)) {
+      console.error('language server failed to start: must not be absolute: ' + appDataArg);
+      process.exit(1);
+    }
+    assert.ok(!path.isAbsolute(appDataArg));
+    assert.equal(path.resolve(path.join(process.env.HOME, '.gemini'), appDataArg), app);
+    assert.deepEqual(process.argv.slice(2), ['acp', '--app-data-dir', appDataArg, '--include-default-customizations=false']);
     assert.deepEqual(fs.readdirSync(app), ['${token}']);
     assert.equal(mode(path.join(app, '${token}')), 0o600);
     assert.equal(fs.readFileSync(path.join(app, '${token}'), 'utf8'), 'test-token');
