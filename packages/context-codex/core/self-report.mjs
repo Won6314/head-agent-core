@@ -118,12 +118,13 @@ export function parseStatusFooter(text) {
 // An input that only restores the conversation after mobile chat compacted or cleared it (core/instruction.mjs).
 export { maintenanceInput };
 
-// The last report of the first of `previous` that has one, or null.
+const errorLine = (text) => Array.from(oneLine(text)).slice(0, ERROR_MAX).join('');
+// The first previous conversation with a last report, or null.
 function inherited(project, host, id, previous) {
   for (const from of [previous].flat()) {
     if (typeof from !== 'string' || !ID.test(from) || from === id) continue;
-    const last = readReport(reportFile(project, host, from), host, from)?.value.last;
-    if (last) return last;
+    const report = readReport(reportFile(project, host, from), host, from)?.value;
+    if (report?.last) return report;
   }
   return null;
 }
@@ -138,12 +139,15 @@ export function startReport(project, { host, id, text, owner, autoCompactOff, pr
   const file = reportFile(project, host, id);
   const was = readReport(file, host, id)?.value || blank(host, id);
   const start = owner.start == null ? null : String(owner.start);
+  const prior = was.last ? null : inherited(project, host, id, previous);
+  // A Codex /clear can fail before the first token_count of the new rollout.
+  const tokens = host === 'codex' && maintenance ? was.tokens ?? prior?.tokens : was.tokens;
   atomicJSON(file, {
     host,
     id,
     active: { startedAt: Date.now(), ownerPid: owner.pid, ownerStart: start, maintenance },
-    last: was.last ?? inherited(project, host, id, previous),
-    ...facts(was, { owner: { pid: owner.pid, start }, autoCompactOff }),
+    last: was.last ?? prior?.last ?? null,
+    ...facts(was, { owner: { pid: owner.pid, start }, tokens, autoCompactOff }),
   });
 }
 // The app process that ran the conversation's last turn ({pid, start}), or null when its report names none.
@@ -169,7 +173,8 @@ export function endReport(
   const failed = error && error.at >= since ? error : null;
   if (outcome === 'ok' && failed) outcome = 'error';
   const said = outcome === 'ok' ? parseStatusFooter(text) : { kind: null, line: null };
-  const why = outcome === 'error' && failed ? Array.from(oneLine(failed.text)).slice(0, ERROR_MAX).join('') : '';
+  const why = outcome === 'error' && failed ? errorLine(failed.text) : '';
+  if (host === 'codex' && failed && !(tokens > 0)) tokens = was.tokens ?? null;
   const maintenance = was.active?.maintenance === true || maintenanceHint === true;
   const restoredOnly = maintenance && outcome === 'ok' && !acted && Boolean(was.last);
   const last = restoredOnly
@@ -189,7 +194,8 @@ function ownerDead(host, active) {
 function closedBy(host, project, id, active) {
   try {
     const value = CLOSED[host](project, id, active);
-    return value === 'ok' || value === 'interrupted' ? value : null;
+    if (value === 'ok' || value === 'interrupted') return { outcome: value };
+    return value?.outcome === 'error' && value.error ? value : null;
   } catch {
     return null;
   }
@@ -227,7 +233,7 @@ export function reportOf(project, { host, id, idleSince } = {}) {
     let ended = null;
     const closed = () => {
       const value = closedBy(host, project, id, active);
-      if (value) ended = { derived: 'closed', outcome: value };
+      if (value) ended = { derived: 'closed', ...value };
     };
     const dead = () => {
       if (ownerDead(host, active)) ended = { derived: 'dead', outcome: 'error' };
@@ -249,8 +255,16 @@ export function reportOf(project, { host, id, idleSince } = {}) {
         last:
           maintenance && ended.outcome === 'ok' && last
             ? last
-            : { at: null, outcome: ended.outcome, kind: null, line: null, derived: ended.derived },
+            : {
+                at: ended.at ?? null,
+                outcome: ended.outcome,
+                kind: null,
+                line: null,
+                derived: ended.derived,
+                ...(ended.error ? { error: errorLine(ended.error) } : {}),
+              },
         ...known,
+        tokens: ended.tokens ?? known.tokens,
       };
     return { running: !maintenance, maintenance, last, ...known };
   } catch {
