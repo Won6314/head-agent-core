@@ -1636,7 +1636,7 @@ function statusLines(project, tf) {
   const home = homeOf(project, tf);
   const members = current(tf).map((m) => `- ${memberLine(project, m, home)}`);
   const recent = (tf.recent || []).map(
-    (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}` : ''}`,
+    (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}, branch: null` : ''}`,
   );
   const closing = unclosed(tf).map((m) => `- ${trackOf(m)} · 대화 ${address(m)} · ${m.closing.why} · 시도 ${m.closing.tried_at}`);
   return { head, asks, members, recent, closing };
@@ -1665,7 +1665,7 @@ export function statusItem(project, tf, o) {
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
 //   ask: <key>[!must] …
 //   mem: <track>=<state>[/<kind>][/away|/closed|/unread][>][~[due]][!][must][(<to-dos>[,<MM-DD>][,late<n>])] …
-//   end: <session>/<branch> "<recap>" read entry <record ID>   each track closed since the manager last saw the TF
+//   end: <session>/<branch> "<recap>" read entry <record ID>, branch: null   each track closed since the manager last saw the TF
 //   close: <session>/<branch> 닫지 못함: <why>                 each conversation that could not be closed
 // <track>: the line's work branch, with its session when the manager works in another; a line without one, its role.
 // ~: no conversation on it; ~due: and its earliest date has come. (…): the work to-dos left on the branch.
@@ -1706,7 +1706,7 @@ function memberToken(project, m, home) {
   return `${v.name}=${word}${kindPart}${where}${turning ? '>' : ''}${none}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}${todo}`;
 }
 const endedLine = (r) =>
-  `end: ${r.track} "${r.text}"${r.record ? ` read entry ${r.record}` : ''}${r.must ? ` !must 필수 확인: "${r.must}"` : ''}`;
+  `end: ${r.track} "${r.text}"${r.record ? ` read entry ${r.record}, branch: null` : ''}${r.must ? ` !must 필수 확인: "${r.must}"` : ''}`;
 export function radarRows(project, tf) {
   const home = homeOf(project, tf);
   return {
