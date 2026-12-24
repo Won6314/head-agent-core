@@ -65,7 +65,7 @@ test("work context: data only — the work session part, then open branches, to-
   const text = s.load({ conversation_id: 'seed' });
   assert.ok(
     text.startsWith(
-      `# 작업 세션: demo\n작업 세션 폴더: ${fs.realpathSync(dir)}/.head/sessions/demo\n\nFLOW DIRECTION\n\n이 대화의 작업 브랜치: job\n\n## 열린 작업 브랜치 (1)\n- job (이 대화) · 마지막 `,
+      `# 작업 세션: demo\n작업 세션 폴더: ${fs.realpathSync(dir)}/.head/sessions/demo\n\n## context.md (전체)\nFLOW DIRECTION\n\n이 대화의 작업 브랜치: job\n\n## 열린 작업 브랜치 (1)\n- job (이 대화) · 마지막 `,
     ),
   );
   assert.match(
@@ -111,7 +111,7 @@ test('Claude start hook: each part is its own output; the work context over the 
   const big = start('seed', 'compact').parts;
   assert.match(
     big.session,
-    /^# 작업 세션: demo\n작업 세션 폴더: [^\n]+\/\.head\/sessions\/demo\n\nFLOW DIRECTION\n\n이 대화의 작업 브랜치: big$/,
+    /^# 작업 세션: demo\n작업 세션 폴더: [^\n]+\/\.head\/sessions\/demo\n\n## context\.md \(전체\)\nFLOW DIRECTION\n\n이 대화의 작업 브랜치: big$/,
   );
   assert.match(
     JSON.parse(
@@ -207,7 +207,7 @@ test('overview: a work session read without connecting — context.md whole, ope
   assert.equal(s.connection('stranger'), null);
   assert.ok(
     out.startsWith(
-      `# 작업 세션: demo\n작업 세션 폴더: ${fs.realpathSync(dir)}/.head/sessions/demo\n\nFLOW DIRECTION\n\n## 열린 작업 브랜치 (1)\n- job · 마지막 `,
+      `# 작업 세션: demo\n작업 세션 폴더: ${fs.realpathSync(dir)}/.head/sessions/demo\n\n## context.md (전체)\nFLOW DIRECTION\n\n## 열린 작업 브랜치 (1)\n- job · 마지막 `,
     ),
   );
   assert.match(out, /## 할 일 \(열린 1개\)\n- 기한 2099-01-05 · TODO-X/);

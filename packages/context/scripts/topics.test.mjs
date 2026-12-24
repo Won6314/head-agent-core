@@ -7,7 +7,7 @@ import os from 'node:os';
 import { runStart } from './hook-run.mjs';
 import { sessions } from '../core/sessions.mjs';
 import { UNCONNECTED } from '../core/recovery.mjs';
-import { INSTRUCTIONS } from '../core/mcp.mjs';
+import { INSTRUCTIONS, callTool } from '../core/mcp.mjs';
 const root = process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir();
 const hook = (dir, id) =>
   runStart({ session_id: id, source: 'startup', cwd: dir }, { env: { CLAUDE_PROJECT_DIR: dir } }).text;
@@ -39,14 +39,42 @@ test('unconnected conversation gets one line; list gives name, first sentence, n
   assert.doesNotMatch(hook(dir, 'a'), /아직 작업 세션에 연결되지/);
   assert.match(
     INSTRUCTIONS,
-    /- When: an unconnected conversation proposes one while answering the first message \(start-job\)\. Whether the work is to be continued is decided by the user;/,
+    /- When: an unconnected conversation proposes one when the work looks continuing \(start-job\), not on a one-off question\. The user decides whether to keep it;/,
   );
-  // 0.10.12: choosing a name from the list is start-job's.
+  // 0.10.12 / 2026-12-24: choosing a name from the list is start-job's, only when proposing a work session.
   assert.match(
     fs.readFileSync(new URL('../skills/start-job/SKILL.md', import.meta.url), 'utf8'),
-    /- If a work session in the list \(`list`\) fits, give that name; if none does, give a new name\./,
+    /- Only when proposing a work session, check `list` — if a work session fits, give that name; if none does, give a new name\./,
   );
   assert.doesNotMatch(out, /열린 작업 브랜치/);
   api.branch({ action: 'create', branch: 'fix', conversation_id: 'a' });
   assert.match(api.list(), /- login-fix — [^\n]+ \(열린 작업 브랜치 1개\)/);
+});
+
+test('list caps long topic lists under 4,500 chars by default and shows all with all: true', () => {
+  const dir = fs.mkdtempSync(path.join(root, 'topics-cap-'));
+  const api = sessions(dir);
+  for (let i = 1; i <= 60; i++) {
+    const name = `session-${String(i).padStart(2, '0')}`;
+    api.create({
+      name,
+      context: `# ${name}\n\n작업 세션 ${i}의 목적과 범위를 길게 설명하는 첫 문장입니다(실제 세션 목록처럼 100자 근처 길이를 채우기 위한 텍스트).`,
+      conversation_id: `c${i}`,
+    });
+    api.save({
+      branch: null,
+      files: [],
+      summary: `세션 ${i} 최근 기록 요약 한 줄 텍스트 — 진행 결과와 다음 단계까지 포함한 실제 길이`,
+      history: '본문',
+      conversation_id: `c${i}`,
+    });
+  }
+  const capped = api.list();
+  assert.ok(capped.length <= 4500, `default list length ${capped.length} > 4500`);
+  assert.match(capped, /그 외 \d+개 — list\(all: true\)$/);
+  const full = callTool(api, 'list', { all: true }, 'c1', dir);
+  assert.ok(full.length > capped.length);
+  assert.doesNotMatch(full, /그 외 \d+개/);
+  for (let i = 1; i <= 60; i++) assert.match(full, new RegExp(`- session-${String(i).padStart(2, '0')} —`));
+  assert.equal(callTool(api, 'list', {}, 'c1', dir), capped);
 });

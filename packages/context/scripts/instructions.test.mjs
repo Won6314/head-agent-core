@@ -80,6 +80,13 @@ test("no app's instructions name swarm", () => {
   for (const host of Object.keys(APP_INSTRUCTIONS)) assert.doesNotMatch(instructionsFor(host), /swarm/i, host);
 });
 
+// 2026-12-24: Antigravity loads MCP tool schemas lazily, so its own part carries compact signatures for the 4 core tools.
+test('Antigravity instructions include compact signatures for read, list, save and todo', () => {
+  const agy = instructionsFor('antigravity');
+  for (const pat of [/head-context_session/, /- read: \{action:/, /- list: \{all\?\}/, /- save: \{summary, history, branch:/, /- todo: \{action:/])
+    assert.match(agy, pat);
+});
+
 // 2026-12 read tool: Claude Code loads read upfront instead of behind tool search; the same
 // server code answers in every app, and an upfront description is cut at 4,096 characters.
 test('only read carries _meta anthropic/alwaysLoad, in each app server; its description fits 4,096 characters', () => {

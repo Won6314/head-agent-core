@@ -237,7 +237,11 @@ try {
         const { head: text, contextFile } = store.parts(place);
         const tail = `\n…(context.md 뒷부분 생략 — 전문: ${contextFile})`,
           room = HOOK_BUDGET - first.length - check.length - 4;
-        head = fit(text, room, () => text.slice(0, Math.max(0, room - tail.length)) + tail);
+        head = fit(
+          text,
+          room,
+          () => text.replace('## context.md (전체)', '## context.md (일부)').slice(0, Math.max(0, room - tail.length)) + tail,
+        );
         seen = { context: store.contextSeen(place.session) };
       } else if (source === 'resume') ({ text: head, seen } = resumePart(project, place, { ...self, check }));
       out('SessionStart', [head, quiet ? '' : check, first].filter(Boolean).join('\n\n'));

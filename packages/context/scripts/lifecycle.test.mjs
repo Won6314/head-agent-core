@@ -362,7 +362,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.doesNotMatch(FORK_WRITE_REFUSED, /\bfork\b|subagent/i);
   assert.ok(
     INSTRUCTIONS.startsWith(
-      'Load the start-job skill first when starting work. A conversation that was told at startup that it is not connected to a work session loads it on receiving the first message too.\n\nWork Session\n',
+      'Load the start-job skill first when starting work. Skip it for a brief one-off question or lookup, even when not connected to a work session.\n\nWork Session\n',
     ),
   );
   const skill = fs.readFileSync(new URL('../skills/start-job/SKILL.md', import.meta.url), 'utf8');

@@ -1,15 +1,15 @@
 ---
 name: start-job
-description: Load before starting work. In a conversation not connected to a work session, load it on receiving the first message too. Aligns the problem, goal, and constraints with the user, uses existing records first, and decides the work session, work branch, and how to proceed.
+description: Load before starting work. Skip for brief one-off questions or lookups, even when not connected to a work session. Aligns the problem, goal, and constraints with the user, uses existing records first, and decides the work session, work branch, and how to proceed.
 ---
 
 # Start Job
 
 ## First Message in an Unconnected Conversation
-If at startup you were told this conversation is not connected to a work session, propose a work session to keep the work in while answering the first message. Whether the work is to be continued is for the user to decide.
-- If it is a question, answer first and attach the proposal as one line at the end.
+If at startup you were told this conversation is not connected to a work session, propose a work session when the request looks like work to be continued (skip for brief one-off questions or lookups; propose on a later turn if it grows into continuing work). Whether the work is to be continued is for the user to decide.
+- If it is a question that looks likely to continue, answer first and attach the proposal as one line at the end.
 - If it assigns work, state the purpose as you understood it in one line and propose.
-- If a work session in the list (`list`) fits, give that name; if none does, give a new name.
+- Only when proposing a work session, check `list` — if a work session fits, give that name; if none does, give a new name.
 - Form: "○○를 하는 일로 이해했습니다. 다음 대화에서 이어 가거나 계속 쓸 일이면 '○○' 작업 세션으로 남기겠습니다."
 - If the user accepts, load that work session. If it is a new name, create it with the confirmed purpose written as `context`. If the user corrects it, do as corrected. If the user does not accept, continue without a work session.
 

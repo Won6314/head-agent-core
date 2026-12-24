@@ -5,11 +5,11 @@ import { setupTool } from './project.mjs';
 import { takeNotices } from './storage.mjs';
 import { runtimeProblem } from './platform.mjs';
 import { MAP_CHARS } from './graph.mjs';
-export const INSTRUCTIONS = `Load the start-job skill first when starting work. A conversation that was told at startup that it is not connected to a work session loads it on receiving the first message too.
+export const INSTRUCTIONS = `Load the start-job skill first when starting work. Skip it for a brief one-off question or lookup, even when not connected to a work session.
 
 Work Session
 - What: a bundle of work that will be continued in the next conversation or keeps being used. Its purpose and settled criteria are in context.md. What the host calls a "session" is this conversation and is different from a work session.
-- When: an unconnected conversation proposes one while answering the first message (start-job). Whether the work is to be continued is decided by the user; update working status in context.md in place, and change what the user settled only after the user agrees.
+- When: an unconnected conversation proposes one when the work looks continuing (start-job), not on a one-off question. The user decides whether to keep it; update working status in context.md in place, and change settled criteria only after user agreement.
 
 Work Branch
 - What: one piece of work opened and closed inside a work session. Several can be open at the same time; closing merges it into the branch it was opened from (main if none) and returns this conversation there.
@@ -39,10 +39,14 @@ Other Conversations
 // skill describe in the app's terms. Each app gets the shared part and its own part only.
 export const APP_INSTRUCTIONS = {
   antigravity: `Tools in this app (Antigravity)
-- Call the record tools as the tools of the plugin MCP server head-context_session, through call_mcp_tool.
-- Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (the ACP client that holds the conversation wakes it, or a terminal conversation that has finished wake registration is woken right away) or queued (received at the next input). An ACP conversation with no client that wakes it, an unregistered terminal conversation, and the desktop app are queued.
-- Agent (calling a subagent with a new context): invoke_subagent, the default way to delegate. It returns its result with send_message.
-- Fork (calling a subagent so that it takes over this conversation's context): fork_run, where installed, only for work that needs this whole conversation. It starts after this turn ends; the result arrives as a new input.`,
+- Record tools live on MCP server head-context_session via call_mcp_tool. Core calls (no schema JSON read needed first):
+  - read: {action: "find"|"recent"|"entry"|"map"|"overview"|"files"|"conversation"|"branch", query?, file?, id?, branch?, name?, count?, limit?, all?}
+  - list: {all?}
+  - save: {summary, history, branch: "<name>"|null, files: ["~/..."], goal?, next?, recap?}
+  - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?}
+- Sending: send(threadId: <recipient>, prompt). Delivery is started (waking ACP client or registered terminal) or queued (unregistered terminal, desktop app, or no waking client).
+- Agent (new context): invoke_subagent (default delegation; returns via send_message).
+- Fork (this whole context): fork_run, where installed, only when the full context is needed; starts after this turn and returns as a new input.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
 - Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps. Fork an execution when doing it here would pull a lot of intermediate output into this conversation: long fix-and-rerun loops where only the final working result matters, many steps you will not judge from, or large raw output a script cannot reduce. Every fork call re-reads this conversation's whole context, so it pays off only when it keeps tens of thousands of tokens out of here; otherwise do the execution directly.
@@ -103,8 +107,8 @@ export const SUBAGENT_NOTICE =
 export const DEFINITIONS = [
   [
     'list',
-    'Reads the list of work sessions: name, the first sentence of context.md, the latest record summary of the work session, and the number of open work branches, in order of most recent record. The record map is `read map`.',
-    {},
+    'Reads the list of work sessions: name, the first sentence of context.md, the latest record summary of the work session, and the number of open work branches, in order of most recent record. Long lists are capped to the most recent sessions; pass `all: true` for all. The record map is `read map`.',
+    { all: { type: 'boolean', description: 'Show every work session without the length cap.' } },
     [],
   ],
   [
