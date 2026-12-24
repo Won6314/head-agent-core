@@ -18,6 +18,7 @@ import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
+import { today } from './todo.mjs';
 
 // The managed TF (관리 TF): one manager conversation that runs member conversations, with a
 // board the user reads beside it. Its records live in the project, .head/tf/<name>/:
@@ -203,6 +204,11 @@ export const E = {
     fail(
       'E50',
       `'${m.role}'에는 이미 일하는 대화가 있습니다(${m.host}:${m.id}). 새 대화로 바꾸려면 먼저 wait --role ${m.role}로 닫으세요.`,
+    ),
+  E51: () =>
+    fail(
+      'E51',
+      '트랙에는 끝남을 적지 않습니다. 끝난 일이면 구성원이 recap으로 마감 저장을 하고, 끝나지 않은 채 빼려면 remove입니다.',
     ),
   E52: () =>
     fail(
@@ -1244,6 +1250,7 @@ export function boardLine(ctx, tf, part, o) {
     const member = taken(tf, role);
     if (!member) E.E11(role);
     if (!STATUSES.includes(o.status)) E.E23();
+    if (o.status === '끝남' && member.branch && !member.legacy) E.E51();
     const next = o.next === undefined ? member.next : short(o.next, 'next', 'detail');
     const detail = o.detail === undefined ? member.detail : prose(o.detail, 'detail');
     const refs = o.ref === undefined ? member.refs : refsOf(o.ref);
@@ -1438,10 +1445,40 @@ function physicalLines(project, m) {
   ];
 }
 const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
+// A member line as its work session tells it now, for everything that shows it: name (its work branch, with the session
+// when the manager works in another; its role without one), place ('<session>/<branch>' or null), worker ('here',
+// 'away': on a branch that is not the track's, 'starting', 'none'), todo ({open, due, overdue} of the track or null),
+// next (the branch's), resume (none on it and a date has come), closed (its branch, an older line's), unread (why the
+// session cannot be read).
+function viewOf(project, m, home) {
+  const base = { name: radarRole(m.role), place: null, worker: m.slot ? 'starting' : m.id ? 'here' : 'none' };
+  const none = { todo: null, next: '', resume: false, closed: false, unread: '' };
+  if (!m.branch) return { ...base, ...none };
+  const facts = trackFacts(project, m),
+    place = trackOf(m),
+    track = { ...base, ...none, name: m.session === home ? m.branch : place, place };
+  if (facts.error) return { ...track, unread: facts.error };
+  if (!branchOpen(facts.status)) return { ...track, closed: true };
+  const at = base.worker === 'here' ? placeOf(project, m.host, m.id) : null,
+    away = at && !at.error && !onTrack(sessionFacts(project, m.session).headers, at, m);
+  const { due } = facts.todo;
+  return {
+    ...track,
+    ...(away ? { worker: 'away', at: `${at.session}/${at.branch || '메인'}` } : {}),
+    todo: facts.todo,
+    next: facts.next,
+    resume: base.worker === 'none' && Boolean(due) && due <= today(locations(project).timezone),
+  };
+}
+const homeOf = (project, tf) =>
+  (tf.manager?.id && placeOf(project, tf.manager.host, tf.manager.id)?.session) || null;
+// The conversations that could not be closed, with why.
+const unclosed = (tf) => seated(tf).filter((m) => m.closing?.why);
 
 // ②-9 the board: board.html (the asset, written again when it differs) and board.js.
 // `folder`: where the conversations run (the project), for the command that goes on with one.
 export function boardData(project, tf) {
+  const home = homeOf(project, tf);
   return {
     name: tf.name,
     title: tf.title,
@@ -1452,7 +1489,14 @@ export function boardData(project, tf) {
     asks: tf.asks || [],
     recent: tf.recent || [],
     checkpoint: checkpointState(tf),
-    rows: current(tf).map((m) => ({
+    closing: unclosed(tf).map((m) => ({
+      place: trackOf(m),
+      host: m.host,
+      id: m.id || null,
+      why: m.closing.why,
+      tried_at: m.closing.tried_at || null,
+    })),
+    rows: current(tf).map((m) => [m, viewOf(project, m, home)]).map(([m, v]) => ({
       role: m.role,
       status: m.status,
       next: m.next || '',
@@ -1460,7 +1504,15 @@ export function boardData(project, tf) {
       host: m.host,
       id: m.id || null,
       session: m.session || null,
-      pending: !m.id,
+      pending: Boolean(m.slot),
+      place: v.place,
+      worker: v.worker,
+      todo: v.todo,
+      resume: v.resume,
+      closed: v.closed,
+      unread: Boolean(v.unread),
+      ...(m.waiting ? { waiting: m.waiting } : {}),
+      ...(m.failed ? { failed: m.failed } : {}),
       running: running(project, m),
       report: lastReport(project, m.host, m.id) || null,
       ...physical(project, m),
@@ -1523,13 +1575,28 @@ function askLine(a) {
     ...block('근거', refLines(a.refs)),
   ].join('\n');
 }
-function memberLine(project, m) {
+const todoLine = ({ open, due, overdue }) =>
+  [`작업 todo ${open}건`, due && `가장 이른 기한 ${due}`, overdue && `기한 지난 ${overdue}건`].filter(Boolean).join(', ');
+function memberLine(project, m, home) {
+  const v = viewOf(project, m, home);
   const last = lastTurn(project, m.host, m.id);
   const report = lastReport(project, m.host, m.id);
   const blocks = m.refs || several(m.detail);
   const head = [
-    `${m.role} · ${m.status}${m.next ? ` · 다음: ${m.next}` : ''}${m.detail && !blocks ? ` · 상세: ${m.detail}` : ''}`,
-    m.id ? `${m.host}:${m.id}` : `${m.host}: 띄우는 중`,
+    ...(v.place && m.role === m.branch ? [] : [m.role]),
+    ...(v.place ? [v.place] : []),
+    m.status,
+    v.worker === 'starting' ? '띄우는 중' : m.id ? `대화 ${address(m)}` : '대화 없음',
+    ...(v.worker === 'away' ? [`대화가 지금 '${v.at}'에 있음`] : []),
+    ...(v.closed ? ['브랜치 닫힘'] : []),
+    ...(v.unread ? [`세션 기록을 읽지 못함(${v.unread})`] : []),
+    ...(v.next ? [`다음(기록): ${v.next}`] : []),
+    ...(v.todo ? [todoLine(v.todo)] : []),
+    ...(m.waiting?.for ? [`기다리는 것: ${m.waiting.for}`] : []),
+    ...(v.resume ? ['이어 갈 때'] : []),
+    ...(m.failed ? [`띄우기 실패: ${m.failed.why}`] : []),
+    ...(m.next ? [`현황판: ${m.next}`] : []),
+    ...(m.detail && !blocks ? [`상세: ${m.detail}`] : []),
     ...(modelLine(m) ? [modelLine(m)] : []),
     ...(running(project, m) ? ['도는 중'] : []),
     ...(last ? [`마지막 턴: ${last.result}${last.ended ? ` ${last.ended}` : ''}`] : []),
@@ -1552,12 +1619,15 @@ function statusLines(project, tf) {
       `체크포인트${c.title ? ` '${c.title}'` : ''}: 돌아옴 ${c.back}/${c.roles.length}${c.roles.length ? ` (${c.roles.map((r) => `${r.role} ${r.left ? '빠짐' : r.back ? '돌아옴' : '아직'}`).join(', ')})` : ''} · ${c.raised_at ? `올림 ${c.raised_at}${c.early ? ` (먼저: ${c.early})` : ''}` : '모으는 중(다 돌아오면 raise)'}`,
     );
   const asks = (tf.asks || []).map((a) => `- ${askLine(a)}`);
-  const members = current(tf).map((m) => `- ${memberLine(project, m)}`);
-  const recent = (tf.recent || []).map((r) => `- [${r.kind}] ${r.text}`);
-  const left = (tf.members || []).filter((m) => m.removed_at).length;
-  return { head, asks, members, recent, left };
+  const home = homeOf(project, tf);
+  const members = current(tf).map((m) => `- ${memberLine(project, m, home)}`);
+  const recent = (tf.recent || []).map(
+    (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}` : ''}`,
+  );
+  const closing = unclosed(tf).map((m) => `- ${trackOf(m)} · 대화 ${address(m)} · ${m.closing.why} · 시도 ${m.closing.tried_at}`);
+  return { head, asks, members, recent, closing };
 }
-function joinStatus({ head, asks, members, recent, left }) {
+function joinStatus({ head, asks, members, recent, closing }) {
   return [
     ...head,
     `## 정할 것 (${asks.length})`,
@@ -1566,21 +1636,25 @@ function joinStatus({ head, asks, members, recent, left }) {
     ...members,
     `## 최근`,
     ...recent,
-    `풀린 구성원: ${left}`,
+    ...(closing.length ? [`## 닫지 못한 대화 (${closing.length})`, ...closing] : []),
   ].join('\n');
 }
 export const statusText = (project, tf) => joinStatus(statusLines(project, tf));
 // status --key K / --role R: one ask or one current member line, whole (the role as the radar writes it too).
 export function statusItem(project, tf, o) {
   const { item } = marked(tf, o);
-  return given(o.key) ? askLine(item) : memberLine(project, item);
+  return given(o.key) ? askLine(item) : memberLine(project, item, homeOf(project, tf));
 }
 // The radar (관리 TF 레이더): the TF as three lines of names and one-word states, put in front of a manager's turn
 // when it changed since the manager last saw it, and once beside its instructions at a start, compact or /clear
 // (instructions/TF_MANAGER.md says how to read it):
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
 //   ask: <key>[!must] …
-//   mem: <role>=<state>[/<kind>][>][!][must] …
+//   mem: <track>=<state>[/<kind>][/away|/closed|/unread][>][~[due]][!][must][(<to-dos>[,<MM-DD>][,late<n>])] …
+//   end: <session>/<branch> "<recap>" read entry <record ID>   each track closed since the manager last saw the TF
+//   close: <session>/<branch> 닫지 못함: <why>                 each conversation that could not be closed
+// <track>: the line's work branch, with its session when the manager works in another; a line without one, its role.
+// ~: no conversation on it; ~due: and its earliest date has come. (…): the work to-dos left on the branch.
 // /<kind>: the member's own report of its last turn (report, ask, done) written after its row last changed;
 // > (its turn running now) comes and goes by itself: the seen comparison leaves it out.
 // What the manager last saw is kept per TF in .head/state/tf-seen/<TF>.json, with the manager conversation that
@@ -1599,7 +1673,8 @@ const PROJECTED = new Set(['report', 'ask', 'done']);
 // A running mark alone is no change (names and ask keys never hold '>': RADAR_MARKS, KEY).
 const transient = (s) => String(s ?? '').replace(/>/g, '');
 // The one place that reads how a member's conversation runs (its command-line turn lock and last turn).
-function memberToken(project, m) {
+function memberToken(project, m, home) {
+  const v = viewOf(project, m, home);
   const turning = running(project, m);
   const word = m.id && TURN_FAILED.has(lastTurn(project, m.host, m.id)?.result) ? 'err' : RADAR_STATE[m.status] || m.status;
   // Its own report, when written after its row last changed (an ask warns).
@@ -1607,15 +1682,25 @@ function memberToken(project, m) {
   const r = word !== 'err' && m.id ? lastReport(project, m.host, m.id) : null;
   const shown = r && PROJECTED.has(r.kind) && r.at > (Number.isFinite(since) ? since : 0) ? r : null;
   const kindPart = shown ? `/${shown.kind}` : '';
+  const where = v.unread ? '/unread' : v.closed ? '/closed' : v.worker === 'away' ? '/away' : '';
+  const none = v.worker === 'none' ? `~${v.resume ? 'due' : ''}` : '';
   // A member still being started with no start lock: its start stopped.
-  const warn = WARN.has(word) || (!m.id && !turning) || shown?.kind === 'ask';
-  return `${radarRole(m.role)}=${word}${kindPart}${turning ? '>' : ''}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}`;
+  const stopped = v.worker === 'starting' && !turning;
+  const warn = WARN.has(word) || stopped || where || v.resume || v.todo?.overdue || shown?.kind === 'ask';
+  const { open, due, overdue } = v.todo || {};
+  const todo = v.todo ? `(${open}${due ? `,${due.slice(5)}` : ''}${overdue ? `,late${overdue}` : ''})` : '';
+  return `${v.name}=${word}${kindPart}${where}${turning ? '>' : ''}${none}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}${todo}`;
 }
+const endedLine = (r) =>
+  `end: ${r.track} "${r.text}"${r.record ? ` read entry ${r.record}` : ''}${r.must ? ` !must 필수 확인: "${r.must}"` : ''}`;
 export function radarRows(project, tf) {
+  const home = homeOf(project, tf);
   return {
     head: `[${radarHead(tf)}]`,
     asks: (tf.asks || []).map((a) => [a.key, askToken(a)]),
-    mem: current(tf).map((m) => [m.role, memberToken(project, m)]),
+    mem: current(tf).map((m) => [m.role, memberToken(project, m, home)]),
+    ended: unseenTracks(project, tf).map(endedLine),
+    closing: unclosed(tf).map((m) => `close: ${trackOf(m)} 닫지 못함: ${m.closing.why}`),
   };
 }
 // The radar as text; with `seen` (what the manager last saw), a changed line is marked * and so is the head when
@@ -1627,7 +1712,7 @@ export function radarText(rows, seen = null) {
   const head =
     seen && (seen.head !== rows.head || gone(seen.asks, rows.asks) || gone(seen.mem, rows.mem)) ? `*${rows.head}` : rows.head;
   const labeled = (label, tokens) => [label, ...tokens].join(' ');
-  return [head, labeled('ask:', mark(seen?.asks, rows.asks)), labeled('mem:', mark(seen?.mem, rows.mem))].join('\n');
+  return [head, labeled('ask:', mark(seen?.asks, rows.asks)), labeled('mem:', mark(seen?.mem, rows.mem)), ...rows.ended, ...rows.closing].join('\n');
 }
 // board's answer: what it did and the whole TF counted, on one line.
 export function radarAck(tf, part) {
@@ -1651,7 +1736,7 @@ function seenOf(project, tf, host, id) {
 function writeSeen(project, tf, host, id, rows) {
   atomicJSON(seenFile(project, tf), {
     manager: `${host}:${id}`,
-    text: radarText(rows),
+    text: radarText({ ...rows, ended: [] }),
     head: rows.head,
     asks: Object.fromEntries(rows.asks),
     mem: Object.fromEntries(rows.mem),
@@ -1662,8 +1747,11 @@ function writeSeen(project, tf, host, id, rows) {
 // Whether this manager has seen the TF as it is now: its radar, and every closed track.
 export function sawAll(project, tf, { host, id }) {
   const seen = seenOf(project, tf, host, id);
-  return Boolean(seen) && transient(seen.text) === transient(radarText(radarRows(project, tf))) && !unseenTracks(project, tf).length;
+  return unchanged(seen, radarRows(project, tf));
 }
+// Nothing in the radar the manager has not seen: no line changed, no track closed.
+const unchanged = (seen, rows) =>
+  Boolean(seen) && !rows.ended.length && transient(seen.text) === transient(radarText(rows));
 // The manager has just seen the TF (its start radar, board, status, promote): the next turn gets no radar unless
 // something changes. A failure only means the radar comes once more: told on stderr, never in the way.
 export function seeTf(project, tf, { host, id }, rows = null) {
@@ -1673,9 +1761,19 @@ export function seeTf(project, tf, { host, id }, rows = null) {
     console.error(`head-context: 레이더 본 것을 남기지 못했습니다: ${error.message}`);
   }
 }
+// The TF brought in line with its work branches first (syncTracks); when that fails, as it is.
+function inLine(project, tf) {
+  quietly(() => syncTracks(project, { tf: tf.name }));
+  return allTfs(project).find((t) => t.name === tf.name) || tf;
+}
+// Whether the manager's last radar had this line as one to go on with now (its date has come), for whoever else would
+// tell it (scripts/todo-due.mjs).
+export const dueSeen = (project, tf, m) =>
+  Boolean(seenOf(project, tf, tf.manager?.host, tf.manager?.id)?.mem?.[m.role]?.includes('~due'));
 // The radar a manager gets with its instructions (the start hook, promote): unmarked, and now seen. A radar that
 // cannot be read fails the caller (a start hook part tells it in one line); one not marked seen comes once more.
-export function startRadar(project, tf, who) {
+export function startRadar(project, given, who) {
+  const tf = inLine(project, given);
   const rows = radarRows(project, tf);
   seeTf(project, tf, who, rows);
   return radarText(rows);
@@ -1685,11 +1783,12 @@ export function startRadar(project, tf, who) {
 export function radarTurn(project, { host, id }) {
   if (!id || !ID.test(id) || !project || !path.isAbsolute(project)) return '';
   if (!fs.existsSync(path.join(project, '.head', 'tf'))) return '';
-  const tf = allTfs(project).find((t) => isOpen(t) && roleOf(t, host, id)?.role === 'manager');
-  if (!tf) return '';
+  const managed = allTfs(project).find((t) => isOpen(t) && roleOf(t, host, id)?.role === 'manager');
+  if (!managed) return '';
+  const tf = inLine(project, managed);
   const rows = radarRows(project, tf);
   const seen = seenOf(project, tf, host, id);
-  if (seen && transient(seen.text) === transient(radarText(rows))) return '';
+  if (unchanged(seen, rows)) return '';
   writeSeen(project, tf, host, id, rows);
   return radarText(rows, seen);
 }
@@ -1707,14 +1806,29 @@ function managerPlace(project, tf) {
   const place = tf.manager?.id ? placeOf(project, tf.manager.host, tf.manager.id) : null;
   return place ? `${place.session}/${place.branch || '메인'}` : null;
 }
-// What a member is told (the start hook, add, join): its TF and role, that its own work goes on,
+// A member's own track: where its work is saved, how it ends and how it rests. A line from before tracks is not closed by
+// itself, so it is not told that it is.
+function trackText(m, script) {
+  if (!m.branch)
+    return ['- 이 대화는 아직 자기 작업 브랜치가 없다. 다음 저장 때 branch에 새 이름을 주어 연다. 그러면 관리자의 명단에 적힌다.'];
+  const at = `- 이 대화의 트랙은 작업 브랜치 '${trackOf(m)}'다. 이 일의 기록은 여기에 저장한다.`;
+  if (m.legacy) return [at];
+  return [
+    at,
+    '- 트랙의 일이 끝나면 할 일을 다 한 뒤 마지막에 마감 저장을 한다(next 없이 recap). 저장하면 명단에서 빠지고, 그 턴이 끝난 뒤 이 대화가 닫힌다. 관리자에게 하는 마지막 보고는 같은 턴에 한다. 저장한 뒤 다른 일을 더 하면 닫히지 않는다.',
+    `- 답이나 날짜를 기다릴 때는 쉰다: next를 주어 저장 → 다시 볼 날짜가 있는 작업 todo(todo add) → \`${script} wait --for <기다리는 것>\`(다른 명령과 묶지 않는다). 턴이 끝난 뒤 대화가 닫히고 줄은 남으며, 때가 되면 관리자가 새 대화를 붙인다. 백그라운드로 도는 일을 기다리는 것은 쉬는 것이 아니다.`,
+  ];
+}
+// What a member is told (the start hook, add, join): its TF and role, its track, that its own work goes on,
 // the manager (where it works and its address now) and how to send.
 export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
   const place = managerPlace(project, tf);
+  const script = `node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}`;
   return [
     '# 관리 TF 구성원',
     `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다. 하던 일은 그대로 이어 간다.`,
-    `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')} address 관리자\`로 다시 받는다).`,
+    ...trackText(member, script),
+    `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`${script} address 관리자\`로 다시 받는다).`,
     '- 결과·막힘·질문은 관리자에게 보고한다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다(목록에 없으면 위 주소).',
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
     '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 그동안의 일을 모르는 사용자가 읽고 바로 정할 수 있게 쓴다: 무슨 일이 있었는지, 무엇을 정하면 되는지(선택지와 추천), 답을 기다리는 일과 그동안 계속할 일. 동료에게 말하듯 평범한 문장으로 쓰고, 요점이 여럿이면 불릿 하나에 한 가지씩 적는다. 시험 수치·커밋·파일명·내부 단계 이름은 판단이 달라질 때만 본문에 두고 나머지는 파일 경로로 남긴다.',

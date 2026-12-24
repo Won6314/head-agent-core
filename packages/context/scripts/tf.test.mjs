@@ -68,6 +68,16 @@ const connect = (dir, host, id, name = 's1') => {
   s.load({ name, conversation_id: id });
   s.branch({ action: 'create', branch: `${host}-${id}`, conversation_id: id });
 };
+// A member's line from before tracks: no work branch, its conversation on main. It may be 끝남 and is told by its role.
+const oldLine = (dir, role, address) => {
+  const [host, id] = address.split(':');
+  const session = sessions(dir, { host }).connection(id).session;
+  sessions(dir, { host }).load({ name: session, branch: 'main', conversation_id: id });
+  T.withTf(dir, (ctx) => {
+    const t = ctx.tfs.find((x) => x.status === 'open');
+    T.addMember(ctx, t, { role, host, id, session, how: 'bound' });
+  });
+};
 const read = (dir, name) => JSON.parse(fs.readFileSync(path.join(dir, '.head/tf', name, 'tf.json'), 'utf8'));
 const MANAGER_BODY = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8').trim();
 
@@ -270,7 +280,7 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
   assert.match(released, /^'작업'을 명단에서만 풀었습니다\. 대화는 그대로 두었고/);
   assert.match(released, /관리 TF '하나'에서 풀렸습니다\. 이제 관리자에게 보고하지 않아도 됩니다\.\n\n주소: claude:x1/);
   const added = ok(tf(dir, 'claude', 'm2', ['add', '--role', '작업', '--conversation', 'claude:x1']));
-  assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- .*지금 관리자 주소: claude:m2 /);
+  assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 이 대화의 트랙은 작업 브랜치 's1\/claude-x1'다\.[^]*\n- .*지금 관리자 주소: claude:m2 /);
   assert.match(added, /주소: claude:x1\n이 주소로 위 안내를 보내세요\./);
   assert.deepEqual(read(dir, 'tf1').members, []);
   assert.match(read(dir, 'tf1').recent[0].text, /^작업.* · 대화 남김 · 옮김$/);
@@ -284,7 +294,7 @@ test('T7 a spawned place is filled by the first start hook (HEAD_CONTEXT_TF_SLOT
   T.withTf(dir, (ctx) =>
     T.reserve(ctx, ctx.get('tf1'), { role: '작업', host: 'codex', id: null, slot: 'S1', session: 's1' }),
   );
-  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- 작업 · 진행 · codex: 띄우는 중/);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- 작업 · 진행 · 띄우는 중/);
   assert.match(refused(tf(dir, 'claude', 'm1', ['address', '작업'])), /^'작업'은 아직 띄우는 중입니다\./);
   const start = { hook_event_name: 'SessionStart', session_id: 'new-x', source: 'startup', cwd: dir };
   const first = codexHook(SOURCE, 'tf', start, {
@@ -294,7 +304,7 @@ test('T7 a spawned place is filled by the first start hook (HEAD_CONTEXT_TF_SLOT
   assert.equal(first.stderr, '');
   assert.match(
     first.text,
-    /^# 관리 TF 구성원\n이 대화는 관리 TF '하나'의 구성원이고 맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 관리자는 s1\/메인의 대화다\. 지금 관리자 주소: claude:m1 \(바뀌었을 수 있으면 `node [^`]+\/scripts\/tf\.mjs address 관리자`로 다시 받는다\)\.\n- 결과·막힘·질문은 관리자에게 보고한다\. 주소는 대화 목록의 보낼 곳\(uds:…\)과 claude:<id> 꼴 둘 다 된다\. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다\(목록에 없으면 위 주소\)\./,
+    /^# 관리 TF 구성원\n이 대화는 관리 TF '하나'의 구성원이고 맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 이 대화는 아직 자기 작업 브랜치가 없다\. 다음 저장 때 branch에 새 이름을 주어 연다\. 그러면 관리자의 명단에 적힌다\.\n- 관리자는 s1\/메인의 대화다\. 지금 관리자 주소: claude:m1 \(바뀌었을 수 있으면 `node [^`]+\/scripts\/tf\.mjs address 관리자`로 다시 받는다\)\.\n- 결과·막힘·질문은 관리자에게 보고한다\. 주소는 대화 목록의 보낼 곳\(uds:…\)과 claude:<id> 꼴 둘 다 된다\. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다\(목록에 없으면 위 주소\)\./,
   );
   const filled = read(dir, 'tf1');
   assert.equal(filled.members[0].id, 'new-x');
@@ -383,7 +393,7 @@ test('T8 the start hook follows /clear and continuation, gives the manager its i
   // A status longer than the cap: the instructions whole in the tf part, every member in the tf-radar part.
   T.withTf(dir, (ctx) => {
     const t = ctx.get('tf1');
-    for (let i = 0; i < 300; i++)
+    for (let i = 0; i < 450; i++)
       T.reserve(ctx, t, { role: `일${i}`, host: 'claude', id: `id${i}`, slot: `s${i}`, session: 's1' });
     for (let i = 0; i < 10; i++) T.boardLine(ctx, t, 'done', { text: '끝난 일 '.repeat(30) });
   });
@@ -398,8 +408,8 @@ test('T8 the start hook follows /clear and continuation, gives the manager its i
   assert.ok(text.length <= HOOK_BUDGET, String(text.length));
   assert.ok(text.endsWith(MANAGER_BODY));
   const radar = started('tf-radar');
-  assert.match(radar, /^\[tf:tf1\]\nask:\nmem: 작업=run /);
-  for (let i = 0; i < 300; i++) assert.ok(radar.includes(` 일${i}=run`), String(i));
+  assert.match(radar, /^\[tf:tf1\]\nask:\nmem: s1\/codex-X=run\(0\) /);
+  for (let i = 0; i < 450; i++) assert.ok(radar.includes(` 일${i}=run!`), String(i));
   assert.ok(T.statusText(dir, read(dir, 'tf1')).length > HOOK_BUDGET);
 });
 
@@ -428,7 +438,7 @@ test('T9 board: ask, answer, row ended twice — the asks empty, one decision an
   const dir = project();
   connect(dir, 'claude', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
+  oldLine(dir, '작업', 'claude:b1');
   ok(
     tf(dir, 'claude', 'm1', [
       'board',
@@ -671,7 +681,7 @@ test('status and address: a member reads the status; the manager reaches a membe
   const s = ok(tf(dir, 'codex', 'b1', ['status']));
   assert.match(
     s,
-    /## 정할 것 \(1\)\n- \[k\] 물음 \(추천: 예\)\n## 구성원 \(1\)\n- 작업 · 진행 · codex:b1 · 마지막 턴: ok 2026-12-10T00:00:00Z\n## 최근\n풀린 구성원: 0/,
+    /## 정할 것 \(1\)\n- \[k\] 물음 \(추천: 예\)\n## 구성원 \(1\)\n- 작업 · s1\/codex-b1 · 진행 · 대화 codex:b1 · 작업 todo 0건 · 마지막 턴: ok 2026-12-10T00:00:00Z\n## 최근\n$/,
   );
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '작업'])).trim(), 'codex:b1');
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '관리자'])).trim(), 'claude:m1');
@@ -683,7 +693,7 @@ test('0.10.1 board caps: short fields within their caps or refused with the cap;
   const dir = project();
   connect(dir, 'claude', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
+  oldLine(dir, '작업', 'claude:b1');
   const before = read(dir, 'tf1');
   const ask = (...more) => tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', ...more]);
   // No short title or recommendation (the 0.10.0 form): E28 names both fields and the detail fields.
@@ -714,7 +724,7 @@ test('0.10.1 board caps: short fields within their caps or refused with the cap;
   assert.equal(data.rows[0].detail, '바뀐 설명');
   assert.equal(data.asks[0].title, '가'.repeat(20));
   assert.equal('manager' in data || 'permission' in data, false);
-  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- \[q1\] 가{20} \(추천: 나{12}\) — 물음과 근거.* \(기다리는 일: 작업\)\n.*- 작업 · 진행 · 다음: 다{30} · 상세: 바뀐 설명/s);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- \[q1\] 가{20} \(추천: 나{12}\) — 물음과 근거.* \(기다리는 일: 작업\)\n.*- 작업 · 진행 · 대화 claude:b1 · 현황판: 다{30} · 상세: 바뀐 설명/s);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', '승인']));
   assert.deepEqual(read(dir, 'tf1').recent[0], { ...read(dir, 'tf1').recent[0], kind: '결정', text: `${'가'.repeat(20)} → 승인` });
 });
@@ -1118,9 +1128,9 @@ test('0.10.4 checkpoint and raise: what it gathers, back when a line turns 끝�
   const dir = project();
   for (const id of ['c1', 'c2', 'c3']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfc']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '가', '--conversation', 'claude:c1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '나', '--conversation', 'claude:c2']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '다', '--conversation', 'claude:c3']));
+  oldLine(dir, '가', 'claude:c1');
+  oldLine(dir, '나', 'claude:c2');
+  oldLine(dir, '다', 'claude:c3');
   assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'raise'])), /^이번 체크포인트가 없습니다\./);
   assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'checkpoint'])), /^체크포인트에는 이번에 결과물이 모여야 할 구성원을 --member/);
   assert.match(refused(tf(dir, 'claude', 'm1', ['board', '--part', 'checkpoint', '--member', '없음'])), /^이 TF에 '없음' 구성원이 없습니다\.$/);
@@ -1195,7 +1205,7 @@ test('0.10.4 must-check (필수 확인): the person\'s words kept with when it w
   connect(dir, 'claude', 'k1');
   connect(dir, 'claude', 'sec', 's2');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfk', '--title', '모아 올리기 시험']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '배포', '--conversation', 'claude:k1']));
+  oldLine(dir, '배포', 'claude:k1');
   const ask = (key, ...more) =>
     tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', key, '--title', `물음 ${key}`, '--recommend', 'A', ...more]);
   ok(ask('q1', '--must', '오늘 3시 반까지 답 없으면 알려줘', '--check-at', '2026-12-11 15:30'));
@@ -1305,9 +1315,9 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
   const bare = JSON.parse(fs.readFileSync(path.join(dir, '.head/state/turn', `new-${plain.slot}.json`), 'utf8'));
   assert.equal('model' in bare || 'effort' in bare, false);
   const status = ok(tf(dir, 'claude', 'm1', ['status']));
-  assert.match(status, /^- 가벼운 일 · 진행 · claude:[0-9a-f-]{36} · 모델 haiku · 추론 low$/m);
-  assert.match(status, /^- 기본 · 진행 · claude:[0-9a-f-]{36}$/m);
-  assert.match(status, /^- 강도만 · 진행 · claude:[0-9a-f-]{36} · 추론 high$/m);
+  assert.match(status, /^- 가벼운 일 · s1\/\S+ · 진행 · 띄우는 중 · 작업 todo 0건 · 모델 haiku · 추론 low$/m);
+  assert.match(status, /^- 기본 · s1\/\S+ · 진행 · 띄우는 중 · 작업 todo 0건$/m);
+  assert.match(status, /^- 강도만 · s1\/\S+ · 진행 · 띄우는 중 · 작업 todo 0건 · 추론 high$/m);
   const board = fs.readFileSync(path.join(dir, '.head/tf/tf1/board.js'), 'utf8');
   const rows = JSON.parse(board.slice('tfBoard('.length, board.lastIndexOf(');'))).rows;
   assert.deepEqual(
@@ -1344,11 +1354,11 @@ function radarTf() {
   const dir = project();
   for (const id of ['c1', 'c2', 'c3', 'c4', 'c5']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfr']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '무료 압박  실험', '--conversation', 'claude:c1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '결제', '--conversation', 'claude:c2']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '잘림', '--conversation', 'claude:c3']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '태그', '--conversation', 'claude:c4']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '실패', '--conversation', 'claude:c5']));
+  oldLine(dir, '무료 압박  실험', 'claude:c1');
+  oldLine(dir, '결제', 'claude:c2');
+  oldLine(dir, '잘림', 'claude:c3');
+  oldLine(dir, '태그', 'claude:c4');
+  oldLine(dir, '실패', 'claude:c5');
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '무료 압박  실험', '--status', '기다림']));
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '잘림', '--status', '막힘']));
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '태그', '--status', '끝남']));
@@ -1393,7 +1403,7 @@ test('radar: one token per ask and member line — states, > running, err!, a st
   assert.equal(T.radarText(T.radarRows(dir2, read(dir2, '빈'))), '[tf:빈]\nask:\nmem:');
   assert.equal(T.radarAck(read(dir2, '빈'), 'goal'), 'ok(goal) [tf:빈 | 0ask]');
   connect(dir2, 'claude', 'c1');
-  ok(tf(dir2, 'claude', 'm1', ['add', '--role', '가', '--conversation', 'claude:c1']));
+  oldLine(dir2, '가', 'claude:c1');
   ok(tf(dir2, 'claude', 'm1', ['board', '--part', 'checkpoint', '--member', '가']));
   assert.match(T.radarText(T.radarRows(dir2, read(dir2, '빈'))), /^\[tf:빈 cp:0\/1\]\n/);
   ok(tf(dir2, 'claude', 'm1', ['board', '--part', 'row', '--role', '가', '--status', '끝남']));
@@ -1411,7 +1421,7 @@ test('radar seen: the turn gets the radar once per change, * on changed lines an
   assert.match(promoted, /# 관리 TF 관리자/);
   const turn = () => T.radarTurn(dir, { host: 'claude', id: 'm1' });
   assert.equal(turn(), '', 'promote printed the TF: seen');
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '가 나', '--conversation', 'claude:c1']));
+  oldLine(dir, '가 나', 'claude:c1');
   assert.equal(turn(), '[tf:tfs]\nask:\nmem: *가_나=run', 'add answers no count: the new line comes once');
   assert.equal(turn(), '');
   assert.equal(JSON.parse(fs.readFileSync(seenFile(dir, 'tfs'), 'utf8')).manager, 'claude:m1');
@@ -1425,8 +1435,8 @@ test('radar seen: the turn gets the radar once per change, * on changed lines an
   T.withTf(dir, (ctx) => {
     const t = ctx.get('tfs');
     T.boardLine(ctx, t, 'ask', { key: 'q1', title: '물음', recommend: 'A' });
-    T.addMember(ctx, t, { role: '다', host: 'claude', id: 'c2', session: 's1', how: 'bound' });
   });
+  oldLine(dir, '다', 'claude:c2');
   assert.equal(turn(), '[tf:tfs]\nask: *q1\nmem: 가_나=wait *다=run');
   assert.equal(turn(), '');
   const lock = hold(T.turnBase(dir, 'claude', 'c2'));
@@ -1442,7 +1452,7 @@ test('radar seen: the turn gets the radar once per change, * on changed lines an
   assert.equal(turn(), '*[tf:tfs]\nask:\nmem: 가_나=wait 다=run');
   // One line opened is not the whole: still told next turn. The whole status is.
   T.withTf(dir, (ctx) => T.boardLine(ctx, ctx.get('tfs'), 'row', { role: '다', status: '막힘' }));
-  assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '다'])), /^다 · 막힘 · claude:c2/);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '다'])), /^다 · 막힘 · 대화 claude:c2/);
   assert.equal(turn(), '[tf:tfs]\nask:\nmem: 가_나=wait *다=block!');
   T.withTf(dir, (ctx) => T.boardLine(ctx, ctx.get('tfs'), 'row', { role: '다', status: '진행' }));
   ok(tf(dir, 'claude', 'm1', ['status']));
@@ -1475,9 +1485,9 @@ test('role names as the radar writes them: every command that names a member tak
   const dir = project();
   for (const id of ['c1', 'c2', 'c3', 'c4']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfn']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '크리스마스 이벤트 기획', '--conversation', 'claude:c1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '무료 압박', '--conversation', 'claude:c2']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '닫을 일', '--conversation', 'claude:c3']));
+  oldLine(dir, '크리스마스 이벤트 기획', 'claude:c1');
+  oldLine(dir, '무료 압박', 'claude:c2');
+  oldLine(dir, '닫을 일', 'claude:c3');
   for (const role of ['a=b', 'a*', '>a', 'a!', 'a:b', '[a]'])
     assert.match(
       refused(tf(dir, 'claude', 'm1', ['add', '--role', role, '--conversation', 'claude:c4'])),
@@ -1495,15 +1505,15 @@ test('role names as the radar writes them: every command that names a member tak
   assert.equal(read(dir, 'tfn').members[1].must.text, '끝나면');
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'due', '--role', '무료_압박']));
   assert.match(ok(tf(dir, 'claude', 'c4', ['told', '--name', 'tfn', '--role', '무료_압박'])), /구성원 '무료 압박'/);
-  assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '크리스마스_이벤트_기획'])), /^크리스마스 이벤트 기획 · 끝남 · claude:c1/);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '크리스마스_이벤트_기획'])), /^크리스마스 이벤트 기획 · 끝남 · 대화 claude:c1/);
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '무료_압박'])), 'claude:c2\n');
   ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '닫을_일']));
   assert.equal(read(dir, 'tfn').members.length, 2);
   // Two members with the same radar form: the exact name still works, the _ form is E11.
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '무료_압박', '--conversation', 'claude:c3']));
+  oldLine(dir, '무료_압박', 'claude:c3');
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '무료_압박'])), 'claude:c3\n');
   ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '무료_압박']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '무료  압박', '--conversation', 'claude:c3']));
+  oldLine(dir, '무료  압박', 'claude:c3');
   assert.match(refused(tf(dir, 'claude', 'm1', ['address', '무료_압박'])), /^이 TF에 '무료_압박' 구성원이 없습니다\.$/);
   ok(tf(dir, 'claude', 'm1', ['remove', '--close', '무료  압박']));
   ok(tf(dir, 'claude', 'm1', ['close', '--keep', '크리스마스_이벤트_기획', '--close', '무료_압박']));
@@ -1516,14 +1526,14 @@ test('status --key / --role: one ask or one member line, whole (text, waiting, d
   const dir = project();
   connect(dir, 'claude', 'c1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfk']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '조사 일', '--conversation', 'claude:c1']));
+  oldLine(dir, '조사 일', 'claude:c1');
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '조사 일', '--status', '막힘', '--next', '권한', '--detail', '긴 상세 설명']));
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '물음', '--recommend', 'A', '--text', '긴 물음 본문', '--waiting', '조사 일', '--must', '오늘']));
   assert.match(
     ok(tf(dir, 'claude', 'm1', ['status', '--key', 'q1'])),
     /^\[q1\] 물음 \(추천: A\) — 긴 물음 본문 \(기다리는 일: 조사 일\) · 필수 확인: '오늘'/,
   );
-  assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '조사_일'])), /^조사 일 · 막힘 · 다음: 권한 · 상세: 긴 상세 설명 · claude:c1\n$/);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '조사_일'])), /^조사 일 · 막힘 · 대화 claude:c1 · 현황판: 권한 · 상세: 긴 상세 설명\n$/);
   assert.match(ok(tf(dir, 'claude', 'c1', ['status', '--role', '조사 일'])), /^조사 일 · 막힘/);
   assert.match(refused(tf(dir, 'claude', 'm1', ['status', '--key', 'q1', '--role', '조사 일'])), /^--key <정할 것> 또는 --role <구성원> 중 하나만/);
   assert.match(refused(tf(dir, 'claude', 'm1', ['status', '--key', 'q9'])), /^현황판에 'q9' 정할 것이 없습니다\.$/);
@@ -1548,7 +1558,7 @@ test('start text of a big TF: the instructions whole and the radar with every as
   assert.ok(text.includes(MANAGER_BODY));
   assert.ok(
     text.endsWith(
-      `\n\n[tf:tff]\nask: ${Array.from({ length: 9 }, (_, i) => `k${i}`).join(' ')}\nmem: ${Array.from({ length: 12 }, (_, i) => `일_${i}=wait`).join(' ')}`,
+      `\n\n[tf:tff]\nask: ${Array.from({ length: 9 }, (_, i) => `k${i}`).join(' ')}\nmem: ${Array.from({ length: 12 }, (_, i) => `일_${i}=wait!`).join(' ')}`,
     ),
     text.slice(-400),
   );
@@ -1559,7 +1569,7 @@ test('radar hooks: Claude UserPromptSubmit radar, Codex inbox (after the message
   const dir = project();
   connect(dir, 'claude', 'c1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfh']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '가', '--conversation', 'claude:c1']));
+  oldLine(dir, '가', 'claude:c1');
   const change = (status) => T.withTf(dir, (ctx) => T.boardLine(ctx, ctx.get('tfh'), 'row', { role: '가', status }));
   const claude = (input, part = 'radar') =>
     runHook({ hook_event_name: 'UserPromptSubmit', cwd: dir, prompt: 'hi', ...input }, { env: { CLAUDE_PROJECT_DIR: dir }, part });
@@ -1594,7 +1604,7 @@ test('radar hooks: Claude UserPromptSubmit radar, Codex inbox (after the message
   connect(cx, 'codex', 'x1');
   connect(cx, 'claude', 'c1');
   ok(tf(cx, 'codex', 'x1', ['promote', '--name', 'tfx']));
-  ok(tf(cx, 'codex', 'x1', ['add', '--role', '나', '--conversation', 'claude:c1']));
+  oldLine(cx, '나', 'claude:c1');
   const data = fresh('cxdata');
   const inbox = (input) =>
     codexHook(SOURCE, 'inbox', { hook_event_name: 'UserPromptSubmit', cwd: cx, prompt: 'hi', ...input }, { HEAD_CONTEXT_CODEX_DATA: data });
@@ -1623,7 +1633,7 @@ test('radar hooks: Claude UserPromptSubmit radar, Codex inbox (after the message
   connect(ag, 'antigravity', 'g1');
   connect(ag, 'claude', 'c1');
   ok(tf(ag, 'antigravity', 'g1', ['promote', '--name', 'tfg']));
-  ok(tf(ag, 'antigravity', 'g1', ['add', '--role', '다', '--conversation', 'claude:c1']));
+  oldLine(ag, '다', 'claude:c1');
   const agData = fresh('agdata');
   const transcript = path.join(ag, 'transcript.jsonl');
   fs.writeFileSync(transcript, '');
@@ -1661,7 +1671,7 @@ const withMember = (name) => {
   const dir = project();
   connect(dir, 'claude', 'c1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', name]));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:c1']));
+  oldLine(dir, '작업', 'claude:c1');
   const board = (part, ...more) => tf(dir, 'claude', 'm1', ['board', '--part', part, ...more]);
   return {
     dir,
@@ -1724,7 +1734,7 @@ test('a structured ask and long texts: from the flags to tf.json, board.js and s
   assert.match(ok(row('--ref', 'work/t.md')), /^ok\(row\)/);
   assert.deepEqual(member().refs, [{ path: 'work/t.md' }]);
   assert.deepEqual(boardOf(dir, 'tfs').rows[0].refs, [{ path: 'work/t.md' }]);
-  assert.equal(status('--role', '작업'), '작업 · 진행 · 다음: 검증 · claude:c1\n  상세:\n    한 일\n    - 가\n    - 나\n  근거:\n    work/t.md\n');
+  assert.equal(status('--role', '작업'), '작업 · 진행 · 대화 claude:c1 · 현황판: 검증\n  상세:\n    한 일\n    - 가\n    - 나\n  근거:\n    work/t.md\n');
   assert.match(ok(board('ask', '--key', 'q2', '--title', '둘', '--recommend', 'B', '--text', long)), /^ok\(ask\)/);
 });
 
@@ -1748,7 +1758,7 @@ test('a value out of its form is refused in one line (E44-E46) and writes nothin
   assert.deepEqual(files(), before);
   // One line each, as before the new fields.
   assert.equal(status('--key', 'q1'), '[q1] 제목 (추천: A) — 물음 본문 (기다리는 일: 작업)\n');
-  assert.equal(status('--role', '작업'), '작업 · 진행 · 다음: 구현 · 상세: 상세 한 줄 · claude:c1\n');
+  assert.equal(status('--role', '작업'), '작업 · 진행 · 대화 claude:c1 · 현황판: 구현 · 상세: 상세 한 줄\n');
   const { asks, rows } = boardOf(dir, 'tfs');
   assert.deepEqual(asks, read(dir, 'tfs').asks);
   assert.deepEqual([Object.keys(asks[0]), 'refs' in rows[0]], [['key', 'title', 'recommend', 'text', 'waiting', 'at', 'since'], false]);

@@ -1,11 +1,16 @@
 // The to-dos of every work session that are due today or earlier, for whoever hands them out. Reads only.
 //   node scripts/todo-due.mjs --project <folder that holds .head> --json
-// Each: {session, text, match, kind, due, overdueDays, defers, elapsedDays, stuck}; match fits that item alone
+// Each: {session, text, match, kind, due, overdueDays, defers, elapsedDays, stuck, branch}, branch the work branch it is
+// left on or null. One left on a managed TF's track (its branch still open) adds {tf, role, manager: '<app>:<ID>',
+// vacant: no conversation is on the track, seen: the manager's last radar said it is time to go on with it}: that is the
+// manager's to settle, not to be handed to another conversation; match fits that item alone
 // in `todo` (done, defer, drop). Without --json, a line each. A session that cannot be read is told on stderr.
 import fs from 'node:fs';
 import path from 'node:path';
 import { locations, validName, noSymlink } from '../core/storage.mjs';
-import { openTodos, today, elapsedDays, stuck, todoState } from '../core/todo.mjs';
+import { kindOf, openTodos, today, elapsedDays, stuck, todoState } from '../core/todo.mjs';
+import { sessionFacts } from '../core/tf-track.mjs';
+import { allTfs, current, vacant, dueSeen } from '../core/tf.mjs';
 
 try {
   const args = process.argv.slice(2),
@@ -16,6 +21,28 @@ try {
   const { topics, timezone } = locations(path.resolve(project)),
     day = today(timezone);
   const out = [];
+  let tfs = [];
+  try {
+    tfs = allTfs(path.resolve(project)).filter((tf) => tf.status === 'open');
+  } catch (error) {
+    console.error(`head-context: 관리 TF: ${error.message}`);
+  }
+  const trackOf = (session, t) => {
+    const { headers } = sessionFacts(path.resolve(project), session);
+    if (!t.branch || !headers || kindOf(t, headers) !== 'work') return {};
+    for (const tf of tfs) {
+      const m = current(tf).find((x) => x.session === session && x.branch === t.branch);
+      if (m)
+        return {
+          tf: tf.name,
+          role: m.role,
+          manager: `${tf.manager.host}:${tf.manager.id}`,
+          vacant: vacant(m),
+          seen: dueSeen(path.resolve(project), tf, m),
+        };
+    }
+    return {};
+  };
   for (const entry of fs.existsSync(topics) ? fs.readdirSync(topics, { withFileTypes: true }) : []) {
     if (!entry.isDirectory() || entry.name.startsWith('_')) continue;
     try {
@@ -34,6 +61,8 @@ try {
           defers: t.defers,
           elapsedDays: elapsedDays(t, day),
           stuck: stuck(t, day),
+          branch: t.branch,
+          ...trackOf(entry.name, t),
         });
       }
     } catch (error) {
