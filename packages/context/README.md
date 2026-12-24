@@ -377,6 +377,11 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
 
+## 0.12.3에서 바뀐 것
+
+- 닫힌 Codex 대화의 기록 읽기(`hosts/codex/recent.mjs` `rolloutAt`): Codex는 대화를 보관하면 기록 파일을 `sessions/YYYY/MM/DD/`에서 `archived_sessions/`로 옮긴다. 적힌 경로에 파일이 없으면 보관 폴더의 같은 파일을 읽어, 앞 대화를 먼저 닫는 다른 앱으로 넘기기와 /clear 뒤에도 최근 대화가 들어간다(`hosts/recent-any.mjs`). 중단된 턴을 기록에서 판정할 때도 같다(`hosts/codex/turn.mjs` `turnClosed`).
+- 기록 색인은 그대로 `VERSION = 7`이다.
+
 ## 0.12.2에서 바뀐 것
 
 - 시작 파일 통일 및 교차 호스트 복원(`core/start.mjs`, `core/storage.mjs`, `core/sessions.mjs`, `core/conversation-map.mjs`, `core/self-report.mjs`, `hosts/recent-any.mjs`):

@@ -875,7 +875,7 @@ test('0.10.3 the board page carries its version: an older page (none, 0.10.0-0.1
     data = path.join(dir, '.head/tf/tfb/board.js');
   const asset = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   const plugin = JSON.parse(fs.readFileSync(path.resolve('plugin.json'), 'utf8')).version;
-  assert.equal(T.boardVersion(asset), '0.12.2');
+  assert.equal(T.boardVersion(asset), '0.12.3');
   assert.equal(T.newerBoard(T.boardVersion(asset), plugin), false, 'the page is not newer than the plugin');
   assert.equal(fs.readFileSync(page, 'utf8'), asset);
   // An older core (no mark) drew its page: the next drawing puts this one back.
