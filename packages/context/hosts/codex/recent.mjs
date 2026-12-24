@@ -1,5 +1,14 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { EXCHANGES, renderRecent } from '../../core/recent.mjs';
+
+// Where a rollout is now. Codex moves it from <home>/sessions/YYYY/MM/DD to <home>/archived_sessions when the
+// conversation is archived (mobile chat's close, /clear and handoff do that), and no hook runs to record it.
+export function rolloutAt(file) {
+  if (!file || fs.existsSync(file)) return file;
+  const archived = path.resolve(path.dirname(file), '../../../..', 'archived_sessions', path.basename(file));
+  return fs.existsSync(archived) ? archived : file;
+}
 
 // The recent exchanges of a Codex conversation (its rollout file), for the conversation a
 // /clear replaced: what the person said (a UserMessage item) and the text the model showed

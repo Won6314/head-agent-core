@@ -409,6 +409,20 @@ test('U11 Codex rollout: turn_aborted, then a compaction task that completes: in
   assert.deepEqual(reportOf(dir, { host: 'codex', id: 'u11' }), ENDED('interrupted', 'closed'));
 });
 
+test('U11b Codex rollout archived after an interrupted turn: read where Codex moved it', () => {
+  const dir = project();
+  putReport(dir, 'codex', 'u11b', { active: active(S) });
+  codexRollout(dir, 'u11b', [ev(S + 1000, 'turn_aborted')]);
+  const presence = path.join(dir, '.head/state/presence/codex-u11b.json');
+  const value = JSON.parse(fs.readFileSync(presence, 'utf8'));
+  const archived = path.join(dir, 'cx/archived_sessions/rollout-u11b.jsonl');
+  fs.mkdirSync(path.dirname(archived), { recursive: true });
+  fs.renameSync(value.transcript_path, archived);
+  value.transcript_path = path.join(dir, 'cx/sessions/2026/12/20/rollout-u11b.jsonl');
+  fs.writeFileSync(presence, JSON.stringify(value));
+  assert.deepEqual(reportOf(dir, { host: 'codex', id: 'u11b' }), ENDED('interrupted', 'closed'));
+});
+
 test('U12 Codex rollout: an earlier turn only / complete after the start / no event / no presence / a turn over 1 MiB', () => {
   const dir = project();
   const at = (id, rows, o) => {

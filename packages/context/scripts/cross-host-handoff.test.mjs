@@ -333,6 +333,28 @@ test('2a. each of the six ways between two apps: place, memory scope, recovery, 
   );
 });
 
+// Codex keeps a rollout at <home>/sessions/YYYY/MM/DD and moves it to <home>/archived_sessions when the conversation is
+// closed; mobile chat closes the old one before the new one's first turn, so the start hook finds it moved.
+test('2c. a Codex conversation archived before the new one starts: its exchanges reach all three apps', async () => {
+  await Promise.all(
+    HOSTS.map(async (to) => {
+      const dir = project(),
+        home = path.join(dir, 'cx'),
+        name = 'rollout-2026-12-20T10-00-00-old.jsonl';
+      const live = path.join(home, 'sessions/2026/12/20', name),
+        archived = path.join(home, 'archived_sessions', name);
+      for (const file of [live, archived]) fs.mkdirSync(path.dirname(file), { recursive: true });
+      writeStart(dir, 'codex', 'old', { session: 'demo', branch: 'work' });
+      fs.renameSync(transcriptOf(dir, 'codex', 'old', 'OLD'), live);
+      await start(dir, 'codex', 'old', { transcript: live });
+      fs.renameSync(live, archived);
+      writeStart(dir, to, 'new', { previous: 'old', ...(to === 'codex' ? {} : { previous_host: 'codex' }) });
+      const text = await start(dir, to, 'new');
+      assert.match(text, /OLD-ASK-3[\s\S]*OLD-ANSWER-7/, to);
+    }),
+  );
+});
+
 test('2b. two handoffs in a row (Claude -> Antigravity -> Codex): the first records are still in the map', async () => {
   const dir = project();
   await worked(dir, 'claude', 'c-1', 'FIRST');
