@@ -24,8 +24,8 @@ Read
 - When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`read(action: find)\` with one or two words from the question, then \`read(action: recent)\` if nothing matches. A living outline that the context links is read first (start-job).
 
 Todo
-- What: work for a later date, kept on the work session. What this work does next goes in \`next\`.
-- When: the user defers something or later work arises (\`todo add\` with \`due\` and \`kind\`). One past its date is settled first: \`done\`, \`defer\` or \`drop\`.
+- What: work for a later date, kept on the work session. A work to-do stays on its work branch; the backlog (\`branch: null\`) is work not started. What this work does next goes in \`next\`.
+- When: the user defers something or later work arises (\`todo add\`). One past its date is settled first: \`done\`, \`defer\` or \`drop\`.
 
 Memory
 - When: the user gives a standing correction to how you talk or work: follow the memory tool. Task criteria go in task docs.

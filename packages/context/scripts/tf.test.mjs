@@ -1336,7 +1336,7 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
 test('0.10.5 the manager instructions and the skill: one broad line on choosing a model, no model named', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(body, /`spawn --role <role> --session <work session> --prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
+  assert.match(body, /`spawn --session <work session> --branch <work branch> \[--role <role>\] .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
   assert.match(
     body,
     /^- Choose the model and reasoning effort to match the weight of the work; if the user named a model, follow it as stated; if you cannot judge, give neither \(it starts with the app's default\)\./m,
