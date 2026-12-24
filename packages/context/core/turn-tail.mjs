@@ -16,6 +16,7 @@ import { usageOf as agyUsage, USAGE_LINE as AGY_LINE } from '../hosts/antigravit
 //   lastSaveCall — {at, tokens} of the last call that asked for a save;
 //   error — {at, text} of the last error no later call got over; acted — this turn did more than read to restore;
 //   seen — {context, root, pins: {path: hash}}: the fixed documents last put into this conversation;
+//   pendingFixed — an Antigravity load or create left the fixed documents for the next invocation;
 //   notice — what was wrong with the open wiki when the last turn ended, waiting for the next one: {session, wiki,
 //     print, text, once} (core/wiki.mjs noticeOf); told — the ones this conversation was given: [{session, wiki, print}];
 //   wikiSyncPending — the last turn's end could not index the wiki (its lock was held): the next turn does.
@@ -51,6 +52,7 @@ const blank = (host, id) => ({
   error: null,
   acted: false,
   seen: null,
+  pendingFixed: false,
   notice: null,
   told: [],
   wikiSyncPending: false,
@@ -147,8 +149,8 @@ function linesFrom(fd, offset, size) {
 // A conversation without a state (or whose record is another file now, or a shorter one): what its last calls
 // say, read from the end. Its size now is where the count begins, so one long already does not ring at once.
 function begin(state, fd, size, transcript) {
-  const { host, id, seen, notice, told, wikiSyncPending, savedAt } = state;
-  const fresh = { ...blank(host, id), seen, notice, told, wikiSyncPending, savedAt, transcript };
+  const { host, id, seen, pendingFixed, notice, told, wikiSyncPending, savedAt } = state;
+  const fresh = { ...blank(host, id), seen, pendingFixed, notice, told, wikiSyncPending, savedAt, transcript };
   for (let bytes = BACKFILL_MIN; ; bytes *= 4) {
     const from = Math.max(0, size - Math.min(bytes, BACKFILL_MAX));
     const read = linesFrom(fd, from, size);
@@ -298,7 +300,15 @@ export function startWiki(project, { host, id }, wiki, { tool = false } = {}) {
 export const markSaved = (project, { host, id, at = Date.now() }) =>
   change(project, { host, id }, (state) => ({ ...state, savedAt: at }), { tool: true });
 // The fixed documents just put into the conversation: only the ones given change.
-export const markSeen = (project, { host, id }, seen, { tool = false } = {}) =>
-  change(project, { host, id }, (state) => ({ ...state, seen: { ...state.seen, ...seen } }), { tool });
-export const readSeen = (project, { host, id }) =>
-  (kept(project) && id && readLoose(tailFile(project, host, id))?.seen) || null;
+export const markSeen = (project, who, seen, { tool = false, pendingFixed } = {}) =>
+  change(
+    project,
+    who,
+    (state) => ({ ...state, seen: { ...state.seen, ...seen }, pendingFixed: pendingFixed ?? state.pendingFixed }),
+    { tool },
+  );
+export function readFixedState(project, { host, id }) {
+  const state = kept(project) && id && readLoose(tailFile(project, host, id));
+  return { seen: state?.seen || null, pendingFixed: state?.pendingFixed === true };
+}
+export const readSeen = (project, who) => readFixedState(project, who).seen;

@@ -21,7 +21,7 @@ import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
 import { hookParts, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
-import { beginTurn, endTurn, endWiki, startWiki, markSeen, readSeen } from '../../core/turn-tail.mjs';
+import { beginTurn, endTurn, endWiki, startWiki, markSeen, readFixedState } from '../../core/turn-tail.mjs';
 
 const hookOutput = (parts) => ({
   injectSteps: parts.filter(Boolean).map((text) => ({ systemMessage: { systemMessage: text } })),
@@ -91,15 +91,16 @@ function wikiCheck(project, id, { session, stem }) {
 }
 // The fixed documents of the conversation's place that it was not given yet (core/context-file.mjs fixedBundle), or
 // null: after a load or create in the middle of it, whose answer leaves them out (core/sessions.mjs withFixed).
-// withFixed clears pins when the tool changes the conversation's place. A pin added outside that place's
-// last bundle is announced by path on resume and must not trigger the whole bundle on a later invocation.
+// A missing receipt after pruning is not a request. A repeated load of the same place keeps its receipt
+// (withFixed clears pins on a move), so acknowledge that request without repeating the documents.
 function unseenFixed(project, id) {
-  if (readSeen(project, { host: 'antigravity', id })?.pins) return null;
+  const { pendingFixed, seen } = readFixedState(project, { host: 'antigravity', id });
+  if (!pendingFixed) return null;
+  if (seen?.pins) return { parts: [], seen: {} };
   const store = sessions(project, { host: 'antigravity' });
   const place = store.locate({ conversation_id: id, session_name: process.env.HEAD_CONTEXT_SESSION, origins: [] });
   if (!place) return null;
-  const { parts, seen } = store.fixed(place);
-  return parts.length ? { parts, seen } : null;
+  return store.fixed(place);
 }
 // The conversation this one is a subagent of, or null. What agy says now (rootOf) comes before what was registered:
 // a subagent once registered as a person's conversation is put right. The messages are read once, at the first.
@@ -402,7 +403,7 @@ export async function runHook() {
       ...(person ? { person } : {}),
       ...((cleared ?? previous?.replaces) ? { replaces: cleared ?? previous.replaces } : {}),
     });
-    if (seen && !parent) told(() => markSeen(project, { host: 'antigravity', id }, seen));
+    if (seen && !parent) told(() => markSeen(project, { host: 'antigravity', id }, seen, { pendingFixed: false }));
   } catch (error) {
     console.error(`head-context: ${error.message}`);
     fs.writeSync(

@@ -69,6 +69,7 @@ test('no wiki: no index file and no output from any start, turn end, load or too
   assert.equal(hosts.claude.begin(f.dir), '');
   assert.throws(() => f.call('read'), /열린 위키가 없습니다\. [\s\S]*demo\/wiki\/root\.md/);
   assert.equal(fs.existsSync(path.dirname(wikiDb(f.dir))), false);
+  assert.equal(fs.existsSync(path.join(f.dir, '.head/state/wiki-indexed')), false);
 });
 
 test('which wiki is open: the task of the branch or the nearest above it, else the session’s; twice the same branch is told; links are not followed', () => {
@@ -240,6 +241,34 @@ test('a lone new root is quiet, but a damaged index with just a root warns once'
   fs.writeFileSync(wikiDb(f.dir), 'not a database'.repeat(200));
   assert.match(f.check().text, /봉인에서 되살린 확정 기준은 없으며/);
   assert.equal(f.check().text, '');
+});
+
+const noSeals = '색인을 다시 만들었습니다. 봉인에서 되살린 확정 기준은 없으며 이전 재검토 표시가 사라졌을 수 있으니 최근 바꾼 상위 기준의 하위 문서를 확인하세요.';
+test('a lone root loses its approved section and seal, then the database: warn once', () => {
+  const f = fixture({ root: 'R' });
+  assert.equal(f.check().text, '');
+  f.call('confirm', { node: 'root', basis: 'ok', content: '- approved' });
+  f.put('root', 'R');
+  assert.match(f.check().text, /미승인 확정 변경: root/);
+  f.lose();
+  assert.deepEqual(f.check().once, [noSeals]);
+  assert.equal(f.check().text, '');
+});
+
+test('a lone task root warns once even after the session wiki rebuilt the damaged database', () => {
+  const f = fixture({ root: 'A' });
+  f.store.branch({ action: 'create', branch: 'job', conversation_id: 'c' });
+  f.put('root', '---\nbranch: job\n---\nB', 'task');
+  assert.equal(f.check().text, '');
+  assert.equal(f.check('job').text, '');
+  fs.writeFileSync(wikiDb(f.dir), 'not a database'.repeat(200));
+  assert.deepEqual(f.check().once, [noSeals]);
+  assert.equal(f.check().text, '');
+  assert.deepEqual(f.check('job').once, [noSeals]);
+  assert.equal(f.check('job').text, '');
+  const dir = path.join(f.dir, '.head/state/wiki-indexed');
+  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  assert.deepEqual(fs.readdirSync(dir).map((name) => fs.statSync(path.join(dir, name)).size), [0, 0]);
 });
 
 const MOVE = {

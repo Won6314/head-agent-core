@@ -19,7 +19,8 @@ import { instructionLine } from '../core/instruction.mjs';
 import { take as takeCodex } from '../hosts/codex/threads.mjs';
 import { register as registerClaudeSend } from '../hooks/conversations.mjs';
 import { locations } from '../core/storage.mjs';
-import { readSeen } from '../core/turn-tail.mjs';
+import { readSeen, tailFile } from '../core/turn-tail.mjs';
+import { pruneReports } from '../core/self-report.mjs';
 import { agyOwner } from '../hosts/antigravity/process.mjs';
 import { appOf } from './tf.mjs';
 import { processBirth } from '../core/platform.mjs';
@@ -585,11 +586,11 @@ const cleanResult = (r) => {
   assert.ok(r.stderr === '', 'stderr is empty');
   assert.ok(!r.stdout.includes(TEST_TOKEN) && !r.stderr.includes(TEST_TOKEN), 'no key in output');
 };
-function hookPair(fake, dir, first = {}, second = {}, concurrent = false) {
+function hookPair(fake, dir, first = {}, second = {}, concurrent = false, env = {}) {
   for (const [name, input] of [['one', first], ['two', second]])
     fs.writeFileSync(path.join(fake.dir, name), payload(dir, input));
   fake.script(`"$FAKE_AGY_NODE" "$FAKE_AGY_SCRIPT" < "${fake.dir}/one" > "${fake.dir}/out-one"${concurrent ? ' &' : ''}\n"$FAKE_AGY_NODE" "$FAKE_AGY_SCRIPT" < "${fake.dir}/two" > "${fake.dir}/out-two"${concurrent ? ' &\nwait' : ''}`);
-  const r = fake.run('');
+  const r = fake.run('', env);
   cleanResult(r);
   return ['one', 'two'].map((name) => partsOf(fs.readFileSync(path.join(fake.dir, `out-${name}`), 'utf8')));
 }
@@ -1043,6 +1044,31 @@ test('Antigravity: a new process resuming after a pin was added gets just its pa
   assert.doesNotMatch(resume, /a\.md|OLD-PIN|NEW-PIN|\(고정 문서/);
 });
 
+test('Antigravity: after 30-day pruning, resume lists both pins and the next invocation repeats neither body', () => {
+  const dir = fresh(), data = fresh(), folder = path.join(locations(dir).topics, 'demo');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'a.md'), 'OLD-PIN');
+  fs.writeFileSync(path.join(folder, 'context.md'), '---\npins:\n  - a.md\n---\n# demo\n');
+  const pair = (first, second) => hookPair(fakeAgy(['acp']), dir, first, second, false, {
+    PLUGIN_DATA: data, HEAD_CONTEXT_SESSION: 'demo', AGENT_TASK_WORKER: '',
+  });
+  const [start] = pair({ hookEventName: 'SessionStart' }, { lastUserInput: 'hi' });
+  assert.match(start.join('\n'), /OLD-PIN/);
+  fs.writeFileSync(path.join(folder, 'b.md'), 'NEW-PIN');
+  fs.writeFileSync(path.join(folder, 'context.md'), '---\npins:\n  - a.md\n  - b.md\n---\n# demo\n');
+  const tail = tailFile(dir, 'antigravity', 'c1');
+  const old = new Date(Date.now() - 31 * 86400000);
+  for (const file of [tail, path.join(locations(dir).state, 'report/antigravity-c1.json')])
+    fs.utimesSync(file, old, old);
+  pruneReports(dir);
+  assert.equal(fs.existsSync(tail), false);
+  const [resume, next] = pair({ lastUserInput: 'again' }, { invocationNum: 1 });
+  assert.match(resume.join('\n'), /## 재개[\s\S]*바뀐 고정 문서[\s\S]*\/a\.md[\s\S]*\/b\.md/);
+  assert.doesNotMatch([...resume, ...next].join('\n'), /OLD-PIN|NEW-PIN|\(고정 문서/);
+  assert.equal(readSeen(dir, { host: 'antigravity', id: 'c1' }).pins, undefined);
+  assert.equal(JSON.parse(fs.readFileSync(tail, 'utf8')).pendingFixed, false);
+});
+
 test('Antigravity: a load in the middle leaves the fixed documents out; the next invocation puts them in once, then nothing', () => {
   const dir = fresh(),
     data = path.join(dir, 'data'),
@@ -1060,6 +1086,7 @@ test('Antigravity: a load in the middle leaves the fixed documents out; the next
   fs.mkdirSync(path.join(locations(dir).topics, 'plain'));
   fs.writeFileSync(path.join(locations(dir).topics, 'plain/context.md'), '# plain\n\n방향\n');
   const next = (invocationNum = 1, env = {}) => hook(dir, data, { invocationNum }, env);
+  const pending = () => JSON.parse(fs.readFileSync(tailFile(dir, self.host, self.id), 'utf8')).pendingFixed;
   const given = (list, word) => {
     assert.ok(list.length && list.every((text) => text.startsWith('(고정 문서 ')), list.join('\n').slice(0, 200));
     assert.equal(list.join('\n').split(word).length - 1, 1);
@@ -1072,9 +1099,11 @@ test('Antigravity: a load in the middle leaves the fixed documents out; the next
   assert.ok(Buffer.byteLength(answer) < 10_000);
   assert.ok(readSeen(dir, self).context);
   assert.equal(readSeen(dir, self).pins, undefined);
+  assert.equal(pending(), true);
   // A worker's conversation gets none, and it does not count as given.
   assert.deepEqual(next(1, { AGENT_TASK_WORKER: '1' }), []);
   given(next(1), 'PIN-BODY');
+  assert.equal(pending(), false);
   assert.ok(readSeen(dir, self).pins['work/doc.md']);
   assert.deepEqual([next(2), next(0), next(1)], [[], [], []]);
   // Loaded again, or changed since: it was given.
@@ -1090,6 +1119,7 @@ test('Antigravity: a load in the middle leaves the fixed documents out; the next
   assert.deepEqual(next(1), []);
   store.load({ name: 'plain', conversation_id: 'c1' });
   assert.deepEqual([next(1), next(0)], [[], []]);
+  assert.equal(pending(), false);
   // A document that never finds room is not asked for on every invocation.
   store.load({ name: 'secretary', conversation_id: 'c1' });
   fs.writeFileSync(file, 'x'.repeat(50_000));

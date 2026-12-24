@@ -275,7 +275,7 @@ function openDb(file) {
   }
 }
 
-// fn({db, dbRecreated, dir: the index's folder, recovered: what ending a cut-off move left to say}) under the wiki lock. A tool
+// fn({project, db, dbRecreated, dir: the index's folder, recovered: what ending a cut-off move left to say}) under the wiki lock. A tool
 // waits for the lock as every tool does; a hook at most 0.5 seconds, and gets undefined on a miss.
 export function withWiki(project, { hook = false } = {}, fn) {
   const file = wikiDb(project),
@@ -285,7 +285,7 @@ export function withWiki(project, { hook = false } = {}, fn) {
   const run = () => {
     const { db, dbRecreated } = openDb(file);
     try {
-      return fn({ db, dbRecreated, dir, recovered: recoverMoves(project, db, dir) });
+      return fn({ project, db, dbRecreated, dir, recovered: recoverMoves(project, db, dir) });
     } finally {
       db.close();
     }
@@ -384,8 +384,12 @@ function judged(row, doc, initialized) {
 }
 const named = (list) => list.slice(0, NAMES).join(', ') + (list.length > NAMES ? ` 외 ${list.length - NAMES}` : '');
 // The index brought up to the files, in one transaction. → what is said once, of what this pass found.
-function syncWiki({ db, dbRecreated, recovered }, w) {
+function syncWiki({ project, db, dbRecreated, recovered }, w) {
   const once = [...recovered.splice(0)];
+  // The project remembers each wiki separately, even if another one already rebuilt the shared database.
+  const dir = path.join(locations(project).state, 'wiki-indexed'),
+    marker = noSymlink(path.join(dir, digest(`${w.session}\0${w.wiki}`))),
+    indexed = isFile(marker);
   transaction(db, () => {
     const initialized = Boolean(
       db.prepare('SELECT 1 FROM wiki_meta WHERE session=? AND wiki=?').get(w.session, w.wiki),
@@ -429,12 +433,16 @@ function syncWiki({ db, dbRecreated, recovered }, w) {
         once.push(
           `색인을 다시 만들었습니다. 확정 기준 ${restored.length}개를 봉인에서 되살렸습니다: ${named(restored)}. 재검토 표시는 사라졌으니 최근 바꾼 상위 기준의 하위 문서를 확인하세요.`,
         );
-      else if (files.size >= 2 || dbRecreated)
+      else if (files.size >= 2 || dbRecreated || indexed)
         once.push(
           '색인을 다시 만들었습니다. 봉인에서 되살린 확정 기준은 없으며 이전 재검토 표시가 사라졌을 수 있으니 최근 바꾼 상위 기준의 하위 문서를 확인하세요.',
         );
     }
   });
+  if (!indexed) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 });
+  }
   return once;
 }
 

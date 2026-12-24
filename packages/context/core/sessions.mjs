@@ -430,7 +430,7 @@ export function sessions(
           project,
           { host, id: conversation_id },
           { context: contextSeen(place.session), ...(moved ? { root: undefined, pins: undefined } : {}) },
-          { tool: true },
+          { tool: true, pendingFixed: true },
         ),
       );
       return [text, check].filter(Boolean).join('\n\n');
