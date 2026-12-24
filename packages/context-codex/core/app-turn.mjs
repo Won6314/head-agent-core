@@ -3,11 +3,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { locations, recordFile, atomicJSON, atomicText, noSymlink, readLoose } from './storage.mjs';
+import { atomicJSON, atomicText, readLoose } from './storage.mjs';
 import { hold, heldBy } from './lock.mjs';
 import { isWindows } from './platform.mjs';
-import { takeFrom, asMessage, inboxName } from './inbox.mjs';
-import { allTfs, roleOf, withTf, fill, current, turnBase, requestFile, memberEnv, modelLine, PLUGIN_ROOT } from './tf.mjs';
+import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
+import {
+  allTfs,
+  roleOf,
+  withTf,
+  fill,
+  current,
+  turnBase,
+  requestFile,
+  memberEnv,
+  modelLine,
+  resolveMovedAddress,
+  PLUGIN_ROOT,
+} from './tf.mjs';
 import * as claudeTurn from '../hosts/claude/turn.mjs';
 import * as codexTurn from '../hosts/codex/turn.mjs';
 import * as agyTurn from '../hosts/antigravity/turn.mjs';
@@ -106,18 +118,14 @@ export function binOf(project, host, env = process.env) {
 
 // The inbox of a conversation: Codex and Antigravity have theirs (hosts/*/threads.mjs); a Claude
 // conversation gets the same kind under state/inbox/claude-<id>/, only for turns run here.
-const claudeInbox = (project, id) => {
-  recordFile(locations(project).state, 'inbox', id, 'claude');
-  return noSymlink(path.join(locations(project).state, 'inbox', `claude-${id}`));
-};
 function queueClaude(project, id, { from, from_name, text }) {
   const at = new Date().toISOString();
-  const file = inboxName(claudeInbox(project, id), at);
+  const file = inboxName(inboxDir(project, 'claude', id), at);
   atomicJSON(file, { from, ...(from_name ? { from_name } : {}), text, at });
   return file;
 }
 function takeClaude(project, id) {
-  const dir = claudeInbox(project, id);
+  const dir = inboxDir(project, 'claude', id);
   let names;
   try {
     names = fs.readdirSync(dir);
@@ -131,8 +139,7 @@ export const queueFor = (host) =>
 export const takeFor = (host) =>
   host === 'claude' ? takeClaude : host === 'codex' ? codexThreads.take : agyThreads.take;
 const waiting = (project, host, id) => {
-  const dir =
-    host === 'claude' ? claudeInbox(project, id) : path.join(locations(project).state, 'inbox', `${host}-${id}`);
+  const dir = inboxDir(project, host, id);
   try {
     return fs.readdirSync(dir).some((f) => f.endsWith('.json'));
   } catch {
@@ -307,8 +314,11 @@ function appendLine(file, row) {
 }
 
 const ADDRESS = /^(claude|codex|antigravity):[A-Za-z0-9_-]+$/;
-// Send with the plugin's own send of the receiving app (the receive branch included, unless off).
-export async function sendTo(project, to, text, { from = 'head-context', fromName, resume = true } = {}) {
+// Send with the plugin's own send of the receiving app (the receive branch included, unless off). A conversation whose
+// TF place another took over is sent to at the new address (core/tf.mjs resolveMovedAddress).
+export async function sendTo(project, address, text, { from = 'head-context', fromName, resume = true } = {}) {
+  const { redirected, to } = resolveMovedAddress(project, address);
+  if (redirected && to === from) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
   const host = to.split(':')[0];
   if (host === 'claude') {
     const { claudePeer } = await import('../hosts/claude/peer.mjs');

@@ -3,31 +3,32 @@ import { clock } from './map-view.mjs';
 import { branchTitle, lastOwn } from './recovery.mjs';
 import { isOpen, isMerge } from './lifecycle.mjs';
 import { wikiRoot } from './context-file.mjs';
+import { HOST_RE, ID_RE, parsePreviousRef } from './storage.mjs';
 
 export function conversationKey(host, id) {
-  if (
-    typeof host !== 'string' ||
-    !/^[a-z][a-z0-9]*$/.test(host) ||
-    typeof id !== 'string' ||
-    !/^[A-Za-z0-9_-]+$/.test(id)
-  )
+  if (typeof host !== 'string' || !HOST_RE.test(host) || typeof id !== 'string' || !ID_RE.test(id))
     throw new Error('대화 ID가 유효하지 않습니다.');
   return `${host}:${id}`;
 }
 
+// The conversations `starts` ([{host?, id, transcript?}]) go on from, themselves first, breadth first. A bare previous
+// id is of the same app as the conversation that names it; a node has a host only when it is known.
 export function chainOf(connection, starts) {
   const queue = [...starts],
     seen = new Set(),
     result = [];
   while (queue.length && result.length < 32) {
-    const { id, transcript } = queue.shift();
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const bound = connection(id);
-    result.push({ id, transcript: transcript || bound?.transcript_path || null });
+    const { host, id, transcript } = queue.shift();
+    const key = host ? `${host}:${id}` : id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const bound = connection(id, host);
+    result.push({ ...(host ? { host } : {}), id, transcript: transcript || bound?.transcript_path || null });
     if (Array.isArray(bound?.previous))
-      for (const previous of bound.previous)
-        if (typeof previous === 'string' && /^[A-Za-z0-9_-]+$/.test(previous)) queue.push({ id: previous });
+      for (const entry of bound.previous) {
+        const previous = parsePreviousRef(entry, host);
+        if (previous) queue.push(previous);
+      }
   }
   return result;
 }
@@ -36,7 +37,7 @@ export function conversationRecords(g, { host, chain, calls }) {
   const records = new Map();
   const add = (row, detail = g.detail(row)) =>
     records.set(row.id, { ...detail, session: row.session, stamp: row.stamp });
-  for (const { id } of chain) for (const row of g.byConversation(conversationKey(host, id))) add(row);
+  for (const item of chain) for (const row of g.byConversation(conversationKey(item.host || host, item.id))) add(row);
   const ordered = calls.filter((call) => Number.isFinite(call.at)).sort((a, b) => a.at - b.at);
   if (ordered.length) {
     const candidates = g
@@ -45,7 +46,7 @@ export function conversationRecords(g, { host, chain, calls }) {
       .sort((a, b) => a.at - b.at);
     const used = new Set();
     for (const call of ordered) {
-      const key = conversationKey(host, call.conversation);
+      const key = conversationKey(call.host || host, call.conversation);
       const found = candidates.find(
         ({ row, detail, at }) =>
           !used.has(row.id) &&

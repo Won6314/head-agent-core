@@ -20,7 +20,7 @@ import { processOf } from '../core/platform.mjs';
 import { sessions } from '../core/sessions.mjs';
 import { guide, tfSpawnCommand, tfCloseCommand } from '../core/project.mjs';
 import { line, validName } from '../core/storage.mjs';
-import { registry, registryOf } from '../hosts/claude/process.mjs';
+import { registry, registryOf, sessionIdForSocket } from '../hosts/claude/process.mjs';
 import { registered as codexRegistered } from '../hosts/codex/register.mjs';
 import { registered as agyRegistered } from '../hosts/antigravity/register.mjs';
 import { AGY as AGY_NAME } from '../hosts/antigravity/process.mjs';
@@ -167,10 +167,9 @@ function target(project, address) {
   const m = /^(claude|codex|antigravity):([A-Za-z0-9_-]+)$/.exec(address || '');
   if (m) return { host: m[1], id: m[2] };
   if (typeof address === 'string' && address.startsWith('uds:')) {
-    const socket = address.slice(4);
-    const row = registry().find((r) => r.messagingSocketPath === socket);
-    if (!row?.sessionId) T.E.E8(address);
-    return { host: 'claude', id: row.sessionId };
+    const id = sessionIdForSocket(address.slice(4));
+    if (!id) T.E.E8(address);
+    return { host: 'claude', id };
   }
   T.E.E7();
 }

@@ -37,6 +37,9 @@ export function ownerOf(conversation) {
   if (!conversation) return null;
   return registry().find((row) => row.sessionId === conversation) || null;
 }
+// The conversation whose inbox socket this is (the uds:<socket> address of the conversation list), or null.
+export const sessionIdForSocket = (socket) =>
+  socket ? registry().find((row) => row.messagingSocketPath === socket)?.sessionId || null : null;
 // The conversation this MCP server was started for: its parent is the Claude process.
 export const currentConversation = () => conversationOfPid(process.ppid);
 export const aliveConversation = (conversation) => {

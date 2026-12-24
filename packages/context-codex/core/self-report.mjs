@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { locations, recordFile, atomicJSON, noSymlink } from './storage.mjs';
+import { ID_RE, locations, recordFile, atomicJSON, noSymlink, parsePreviousRef } from './storage.mjs';
 import { pidAlive } from './liveness.mjs';
 import { processStart, processBirth } from './platform.mjs';
 import { maintenanceInput } from './instruction.mjs';
@@ -24,7 +24,6 @@ import { turnClosed as agyClosed } from '../hosts/antigravity/turn.mjs';
 // Importing this module does nothing by itself (no file, no stdin, no output, no exit), and it imports
 // only by relative paths, so any copy of this plugin folder can be loaded from that folder.
 const HOSTS = ['claude', 'codex', 'antigravity'];
-const ID = /^[A-Za-z0-9_-]+$/;
 const OUTCOMES = ['ok', 'error', 'interrupted'];
 const FOOTER = /^\[\[status:\s*(ask|wait|report|done)(?:\s*\|\s*(.+?))?\s*\]\]$/i;
 const LINE_MAX = 60;
@@ -119,11 +118,13 @@ export function parseStatusFooter(text) {
 export { maintenanceInput };
 
 const errorLine = (text) => Array.from(oneLine(text)).slice(0, ERROR_MAX).join('');
-// The first previous conversation with a last report, or null.
+// The first previous conversation with a last report, or null. Each is named as core/storage.mjs parsePreviousRef
+// reads it: a bare id is this app's, one of another app carries its host.
 function inherited(project, host, id, previous) {
   for (const from of [previous].flat()) {
-    if (typeof from !== 'string' || !ID.test(from) || from === id) continue;
-    const report = readReport(reportFile(project, host, from), host, from)?.value;
+    const ref = parsePreviousRef(from, host);
+    if (!ref || !HOSTS.includes(ref.host) || (ref.host === host && ref.id === id)) continue;
+    const report = readReport(reportFile(project, ref.host, ref.id), ref.host, ref.id)?.value;
     if (report?.last) return report;
   }
   return null;
@@ -131,7 +132,7 @@ function inherited(project, host, id, previous) {
 
 // The start hook: the turn running now. owner: the app process that runs the conversation ({pid, start});
 // without its pid nothing is written (a turn left open with no owner to check would never end).
-// previous: the conversation a /clear replaced with this one (an id, or a list of them, nearest first). While this
+// previous: the conversation a /clear or a handoff replaced with this one (a ref, or a list of them, nearest first). While this
 // one has no last report of its own it goes on from that one's.
 export function startReport(project, { host, id, text, owner, autoCompactOff, previous } = {}) {
   if (!kept(project) || !id || !owner?.pid) return;
@@ -141,7 +142,8 @@ export function startReport(project, { host, id, text, owner, autoCompactOff, pr
   const start = owner.start == null ? null : String(owner.start);
   const prior = was.last ? null : inherited(project, host, id, previous);
   // A Codex /clear can fail before the first token_count of the new rollout.
-  const tokens = host === 'codex' && maintenance ? was.tokens ?? prior?.tokens : was.tokens;
+  const handed = prior?.host === 'codex' ? prior.tokens : undefined;
+  const tokens = host === 'codex' && maintenance ? was.tokens ?? handed : was.tokens;
   atomicJSON(file, {
     host,
     id,
@@ -210,7 +212,7 @@ function closedBy(host, project, id, active) {
 // record says it ended (derived 'closed'): Codex and Antigravity read their record first, Claude its owner first.
 export function reportOf(project, { host, id, idleSince } = {}) {
   try {
-    if (!HOSTS.includes(host) || typeof id !== 'string' || !ID.test(id)) return null;
+    if (!HOSTS.includes(host) || typeof id !== 'string' || !ID_RE.test(id)) return null;
     if (typeof project !== 'string' || !path.isAbsolute(project)) return null;
     const read = readReport(reportFile(project, host, id), host, id);
     if (!read) return null;

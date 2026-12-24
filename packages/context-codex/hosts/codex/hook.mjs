@@ -2,19 +2,19 @@ import fs from 'node:fs';
 import { sessions } from '../../core/sessions.mjs';
 import { locations, takeNotices } from '../../core/storage.mjs';
 import { readStart } from '../../core/start.mjs';
-import { recentPart } from './recent.mjs';
+import { recentFromHost } from '../recent-any.mjs';
 import { HOOK_BUDGET, UNCONNECTED, resumePart } from '../../core/recovery.mjs';
 import { instructionsFor, SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { guide, refreshCore, coreParts, personPart } from '../../core/project.mjs';
-import { register, registered } from './register.mjs';
+import { register } from './register.mjs';
 import { engineOf } from './mode.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem, processStart } from '../../core/platform.mjs';
-import { writePresence, readPresence, engineFrom, take } from './threads.mjs';
-import { asMessage } from '../../core/inbox.mjs';
+import { writePresence, readPresence, engineFrom } from './threads.mjs';
+import { brokenNotice, inboxDir, migrateInbox, previousInboxChain, takeChain } from '../../core/inbox.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
+import { activeTfSeats, hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
@@ -37,15 +37,16 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 //     part records the start file's there, so a compaction, which reads no start file, keeps it).
 //   context      — the work context.
 //   recovery — after a compaction, or at the start of a conversation that replaces another
-//     (a start file's previous): what to do first, this conversation's record map, and after a
-//     /clear the last exchanges of the conversation it replaced.
+//     (a start file's previous, of any app: previous_host): what to do first, this conversation's record map, and
+//     after a /clear or handoff the last exchanges of the conversation it replaced (hosts/recent-any.mjs).
 //   tf       — a managed TF's manager gets its instructions and its radar (unmarked, now seen), a member
 //     its short notice (core/tf.mjs hookText), on every start but a fork, resume included. A conversation
 //     that replaces one in the TF (a start file's previous) takes over its place; a spawned one
 //     fills its slot (HEAD_CONTEXT_TF_SLOT, or the start file's tf_slot).
 // UserPromptSubmit:
 //   inbox        — messages other conversations left for this one while it could not be
-//     woken (its engine is not the shared one), given with the prompt; after them, for a managed TF's
+//     woken (its engine is not the shared one), and those still waiting for the conversations it replaced, of any
+//     app (core/inbox.mjs takeChain), given with the prompt; after them, for a managed TF's
 //     manager, the TF's radar when it changed since it last saw it (core/tf.mjs radarTurn). A radar that
 //     fails is one line on stderr; the messages still go in. Before all that it marks the turn started in the
 //     conversation's report (core/self-report.mjs startReport; its owner: the Codex engine among the ancestors).
@@ -82,6 +83,9 @@ const told = (fn) => {
     console.error(`head-context: ${error.message}`);
   }
 };
+// The conversation a start file names as replaced, as {host, id}, or null.
+const replacedOf = (request) =>
+  request?.previous ? { host: request.previous_host || 'codex', id: request.previous } : null;
 const failed = (name, error) => `head-context: 이 훅(${name})이 작업 맥락을 넣지 못했습니다: ${error.message}`;
 // What the parts of one start share: the input, and the work session store with the start file
 // read once (made when a part first needs it; a failure there fails only the parts that need it).
@@ -110,11 +114,12 @@ function startState(input) {
             } catch (error) {
               startProblem = `head-context: 시작 파일을 쓰지 못했습니다: ${error.message}`;
             }
+          const before = replacedOf(request);
           const where = {
             conversation_id: input.session_id,
             session_name: process.env.HEAD_CONTEXT_SESSION || request?.session,
             session_branch: request?.branch,
-            origins: request?.previous ? [{ conversation_id: request.previous, kind: 'clear' }] : [],
+            origins: before ? [{ conversation_id: before.id, host: before.host, kind: 'clear' }] : [],
           };
           shared = { value: { store, request, startProblem, where } };
         } catch (error) {
@@ -148,7 +153,7 @@ function startPart(name, s) {
       hookText(project, {
         host: 'codex',
         id,
-        previous: [start?.previous].filter(Boolean),
+        previous: [replacedOf(start)].filter(Boolean),
         slot: process.env.HEAD_CONTEXT_TF_SLOT || start?.tf_slot,
         pluginRoot: PLUGIN_ROOT,
       }) || null
@@ -168,6 +173,16 @@ function startPart(name, s) {
     } catch (error) {
       console.error(`head-context: ${error.message}`);
     }
+    if ((source === 'startup' || source === 'clear') && request?.previous)
+      told(() =>
+        migrateInbox(
+          project,
+          { host: 'codex', id },
+          [{ host: request.previous_host || 'codex', id: request.previous }],
+          inboxDir(project, 'codex', id),
+          activeTfSeats(project),
+        ),
+      );
     const place = store.start({ ...where, info: { transcript_path: input.transcript_path, memory: request?.memory } });
     let first = '';
     try {
@@ -204,19 +219,20 @@ function startPart(name, s) {
       return store.recovery({
         place: store.locate(where),
         source: 'compact',
-        starts: [{ id, transcript: input.transcript_path }],
+        starts: [{ id, host: 'codex', transcript: input.transcript_path }],
       });
-    if (request?.previous && !input.agent_id) {
+    const before = replacedOf(request);
+    if (before && !input.agent_id) {
       const place = store.locate(where);
       if (!place) return null;
-      const before = request.previous;
       const block = store.recovery({
         place,
         source: 'clear',
-        starts: [{ id, transcript: input.transcript_path }, { id: before }],
+        starts: [{ id, host: 'codex', transcript: input.transcript_path }, before],
       });
-      const file = store.connection(before)?.transcript_path || registered(before)?.transcript_path || null;
-      return [block, recentPart(file, { timeZone: locations(project).timezone })].filter(Boolean).join('\n\n');
+      return [block, recentFromHost(project, before, { timeZone: locations(project).timezone })]
+        .filter(Boolean)
+        .join('\n\n');
     }
     return null;
   }
@@ -238,21 +254,21 @@ try {
     id = input.session_id;
   if (input.hook_event_name === 'SubagentStart' && part === 'subagent') out(SUBAGENT_NOTICE, 'SubagentStart');
   else if (input.hook_event_name === 'UserPromptSubmit' && part === 'inbox' && id && project && !input.agent_id) {
+    let replaced = null;
+    try {
+      replaced = replacedOf(readStart(project, id, 'codex'));
+    } catch {
+      /* a bad start file is told by the session part */
+    }
     told(() => {
       const engine = engineOf();
-      // The conversation /clear replaced: the start file's, or the one its start hook recorded.
-      let start = null;
-      try {
-        start = readStart(project, id, 'codex');
-      } catch {
-        /* a bad start file is told by the session part */
-      }
       startReport(project, {
         host: 'codex',
         id,
         text: input.prompt,
         owner: engine.pid ? { pid: engine.pid, start: processStart(engine.pid) } : {},
-        previous: start?.previous ?? sessions(project, { host: 'codex' }).connection(id)?.cleared,
+        // The start file's, or the one the start hook recorded.
+        previous: replaced ?? sessions(project, { host: 'codex' }).connection(id)?.cleared,
       });
     });
     // Written again on every prompt. A conversation whose start hook wrote none (hooks
@@ -274,13 +290,12 @@ try {
     } catch (error) {
       console.error(`head-context: ${error.message}`);
     }
-    // Given first, then removed from the inbox (threads.mjs take).
-    const waiting = take(project, id);
-    const lost = waiting.broken.length
-      ? [
-          `head-context: 이 대화로 온 메시지 ${waiting.broken.length}개를 읽을 수 없어 전하지 못하고 따로 두었습니다: ${waiting.broken.join(', ')}`,
-        ]
-      : [];
+    // Given first, then removed from the inboxes: this conversation's and those of the ones it replaced.
+    const targets = previousInboxChain(project, { host: 'codex', id }, replaced ? [replaced] : [], {
+      includeSelf: true,
+      exclude: activeTfSeats(project),
+    });
+    const waiting = takeChain(project, targets, { strict: false });
     let radar = '';
     try {
       radar = radarTurn(project, { host: 'codex', id });
@@ -301,7 +316,7 @@ try {
       if (turn.grown)
         grown = sessions(project, { host: 'codex' }).growthNotice({ conversation_id: id, grown: turn.grown });
     });
-    const given = [...waiting.messages.map(asMessage), ...lost, radar, grown, wiki, ...takeNotices()]
+    const given = [...waiting.texts, brokenNotice(waiting.broken), radar, grown, wiki, ...takeNotices()]
       .filter(Boolean)
       .join('\n\n');
     if (given) fs.writeSync(1, `${hookOutput('UserPromptSubmit', { additionalContext: given })}\n`);

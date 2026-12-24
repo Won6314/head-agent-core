@@ -1,7 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { locations, atomicJSON, atomicText, readState, validName, noSymlink, line } from './storage.mjs';
+import {
+  locations,
+  atomicJSON,
+  atomicText,
+  readState,
+  validName,
+  noSymlink,
+  line,
+  parsePreviousRef,
+  formatPreviousRef,
+} from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
 import { sessions } from './sessions.mjs';
 import { reportOf, autoCompactOff } from './self-report.mjs';
@@ -496,21 +506,38 @@ export function fill(ctx, tf, { slot, host, id }) {
   ctx.save(tf);
   return member;
 }
-// A conversation that replaced another (/clear, a continuation) takes over its place in an open
-// TF: the old id goes to previous (once), the new id stands. Returns whether anything changed.
+// A place's holder replaced by {host, id}: the old address goes to previous (once). When the app changed, the bare
+// ids already there were of the old app and get its name, so every entry still names one conversation.
+function moveHolder(holder, { host, id }) {
+  const was = { host: holder.host, id: holder.id };
+  const before = (holder.previous || []).map((entry) => {
+    const ref = was.host === host ? null : parsePreviousRef(entry, was.host);
+    return ref ? `${ref.host}:${ref.id}` : entry;
+  });
+  holder.previous = [...new Set([...before, formatPreviousRef(was.host, was.id, host)])];
+  holder.host = host;
+  holder.id = id;
+}
+// A conversation that replaced another (/clear, a continuation, a handoff from another app) takes over its place in
+// an open TF. previous: refs as core/storage.mjs parsePreviousRef reads them. A member that changed app loses the
+// model and effort it was started with (the other app's names). Returns whether anything changed.
 export function follow(ctx, tf, { host, id, previous }) {
   let changed = false;
-  for (const old of previous || []) {
-    if (!old || old === id) continue;
-    if (tf.manager?.host === host && tf.manager?.id === old) {
-      tf.manager.previous = [...new Set([...(tf.manager.previous || []), old])];
-      tf.manager.id = id;
+  for (const entry of previous || []) {
+    const old = parsePreviousRef(entry, host);
+    if (!old || (old.host === host && old.id === id)) continue;
+    const holds = (who) => who?.host === old.host && who?.id === old.id;
+    if (holds(tf.manager)) {
+      moveHolder(tf.manager, { host, id });
       changed = true;
     }
     for (const m of current(tf))
-      if (m.host === host && m.id === old) {
-        m.previous = [...new Set([...(m.previous || []), old])];
-        m.id = id;
+      if (holds(m)) {
+        moveHolder(m, { host, id });
+        if (old.host !== host) {
+          delete m.model;
+          delete m.effort;
+        }
         m.updated_at = nowIso();
         changed = true;
       }
@@ -518,6 +545,51 @@ export function follow(ctx, tf, { host, id, previous }) {
   if (changed) ctx.save(tf);
   return changed;
 }
+// Conversations currently holding an active seat (manager or current member) in any open TF, as "<host>:<id>" keys.
+export function activeTfSeats(project) {
+  const seats = new Set();
+  let open;
+  try {
+    open = allTfs(project).filter(isOpen);
+  } catch {
+    return seats;
+  }
+  for (const tf of open)
+    for (const holder of [tf.manager, ...current(tf)])
+      if (holder?.host && holder?.id) seats.add(`${holder.host}:${holder.id}`);
+  return seats;
+}
+// Where a message to `target` (<host>:<id>) goes now: when that conversation's place in an open TF (manager or current
+// member) was taken over by another, the new holder's address. {redirected: false, to: target} for anything else, and
+// when the TF records cannot be read. The members and managers still running know the old address only.
+export function resolveMovedAddress(project, target) {
+  const stay = { redirected: false, to: target };
+  const ref = parsePreviousRef(target);
+  if (!ref || !['claude', 'codex', 'antigravity'].includes(ref.host)) return stay;
+  let open;
+  try {
+    open = allTfs(project).filter(isOpen);
+  } catch {
+    return stay;
+  }
+  const isTarget = (who) => who?.host === ref.host && who?.id === ref.id;
+  // A conversation that holds a live seat in any open TF (e.g. rejoined/promoted after handing off) is reached directly.
+  if (open.some((tf) => roleOf(tf, ref.host, ref.id))) return stay;
+  for (const tf of open)
+    for (const holder of [tf.manager, ...current(tf)]) {
+      if (!holder?.id || isTarget(holder)) continue;
+      if ((holder.previous || []).some((entry) => isTarget(parsePreviousRef(entry, holder.host))))
+        return {
+          redirected: true,
+          to: `${holder.host}:${holder.id}`,
+          role: holder === tf.manager ? MANAGER : holder.role,
+          tf: tf.name,
+        };
+    }
+  return stay;
+}
+// What the sender is told when its message went to the new address.
+export const movedNote = (to) => `참고: 대상 대화가 ${to}로 이동하여 새 주소로 전달했습니다.`;
 // A time the person named (--check-at): "YYYY-MM-DD HH:MM[:SS]" is this computer's time; anything else must
 // carry its zone (ISO 8601 with Z or ±hh:mm). Kept as ISO (UTC).
 export function timeOf(value) {
@@ -1113,8 +1185,8 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
 export const releasedText = (tf) => `관리 TF '${tf.title}'에서 풀렸습니다. 이제 관리자에게 보고하지 않아도 됩니다.`;
 
 // ②-8 the start hook's tf part, as its parts: a manager's [instructions, radar] (the radar unmarked, and now
-// seen), a member's [notice], [] outside an open TF. previous: the conversations this one replaced (ids, or a
-// function giving them, asked only when this conversation is not in an open TF already). slot: the
+// seen), a member's [notice], [] outside an open TF. previous: the conversations this one replaced (refs as follow
+// takes them, or a function giving them, asked only when this conversation is not in an open TF already). slot: the
 // HEAD_CONTEXT_TF_SLOT a spawned conversation starts with (<TF name>/<slot>). text: false leaves out the
 // instructions and the notice, radar: false the radar (then nothing is marked seen): a host that puts them in
 // as two outputs asks for each.
@@ -1123,11 +1195,15 @@ export function hookParts(project, { host, id, previous = [], slot, pluginRoot =
   const open = allTfs(project).filter(isOpen);
   if (!open.length) return [];
   const known = open.some((tf) => roleOf(tf, host, id));
-  const before = known ? [] : (typeof previous === 'function' ? previous() : previous || []).filter(Boolean);
+  const before = known
+    ? []
+    : (typeof previous === 'function' ? previous() : previous || [])
+        .map((entry) => parsePreviousRef(entry, host))
+        .filter(Boolean);
   const [slotTf, slotId] = typeof slot === 'string' && slot.includes('/') ? slot.split('/') : [null, null];
   const fillable =
     slotTf && open.some((tf) => tf.name === slotTf && current(tf).some((m) => m.slot === slotId && m.host === host));
-  const followable = before.some((old) => open.some((tf) => roleOf(tf, host, old)));
+  const followable = before.some((old) => open.some((tf) => roleOf(tf, old.host, old.id)));
   let tfs = open;
   if (fillable || followable)
     tfs = withTf(project, (ctx) => {
