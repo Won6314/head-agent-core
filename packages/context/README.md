@@ -377,6 +377,18 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
 
+## 0.12.2에서 바뀐 것
+
+- 시작 파일 통일 및 교차 호스트 복원(`core/start.mjs`, `core/storage.mjs`, `core/sessions.mjs`, `core/conversation-map.mjs`, `core/self-report.mjs`, `hosts/recent-any.mjs`):
+  - 시작 파일에 선택 필드 `previous_host`(`claude`·`codex`·`antigravity`)를 추가하고, `HEAD_CONTEXT_SESSION` 설정 시에도 시작 파일의 유효한 `branch`·`previous`·`previous_host`·`tf_slot`·`memory`가 함께 읽히도록 확장했다(`previous_host` 생략·기존 bare ID 연결 기록과 100% 하위 호환).
+  - Claude Code `SessionStart` 모든 파트가 `consume: false`(24시간 정리)로 시작 파일을 정식 소비해 세션·브랜치·메모리·`recovery`·`recent`·`tf`·`tf-radar`를 병렬 경합 없이 일원화했다.
+  - 3종 호스트 공용 최근 대화 원문 디스패처(`hosts/recent-any.mjs`, `node:sqlite` 비의존)를 추가해 6방향 및 다단 연속(`Claude → Antigravity → Codex`) 복원을 지원하고, Antigravity `recentPart`의 `beforeCheckpoint` 옵션 분리로 과거 컴팩트(`CHECKPOINT`) 이후 턴이 클리어·넘기기에서 잘리지 않도록 수정했다.
+- 관리 TF 교차 호스트 승계·옛 주소 자동 포워딩·인박스 선이관(`core/tf.mjs`, `core/inbox.mjs`, `core/app-turn.mjs`, `hosts/{claude,codex,antigravity}/*`, `hooks/{hooks.json,conversations.mjs}`, `scripts/relay.mjs`):
+  - 관리자·구성원이 다른 호스트로 넘어갈 때 `tf.json`의 `host`·`id` 갱신, 기존 bare `previous`의 호스트 정규화, 구성원 이전 호스트 `model`/`effort` 정리, `board.js` 재렌더 및 `tf-seen` 새 호스트 레이더 초기화를 수행한다.
+  - 실행 중인 구성원·관리자가 옛 주소(`<host>:<id>` 및 살아 있는 Claude `uds:<socket>`)로 보낸 메시지를 `resolveMovedAddress`로 새 호스트에 자동 포워딩한다(재합류·신규 TF 승격으로 현역 자리를 다시 점유한 대화는 직접 전달).
+  - 승계 `SessionStart` 시점에 이전 대화 인박스의 미수신 메시지를 승계자 인박스(Claude는 `handoff-claude-<id>`, Codex/Antigravity는 자기 인박스)로 선이관(`migrateInbox`)하고, 프롬프트 드레인 시 현역 TF 자리(`activeTfSeats`)는 건너뛰어 재합류 후 오탈취와 백로그 역류를 모두 차단한다. Claude는 `UserPromptSubmit` `inbox` 훅을 `radar`와 분리하고 `HOOK_BUDGET`(9,000자) 분할 전달 및 단일 초과 건 `.overflow/` 전문 보존으로 유실 0건을 보장한다.
+- 기록 색인은 그대로 `VERSION = 7`이다.
+
 ## 0.12.1에서 바뀐 것
 
 - 코어 지침(`HEAD_CORE.md`): 제안·결과물에 대한 지적·질문·의견을 받으면 바뀐 계획을 먼저 맞춘 뒤 실행한다는 독립 원리(`Align a revised proposal before executing.`)를 신설하고, `Use separate contexts for detailed work.`를 출처 위치 포함 요약 조사 위임 + 필요 시 원문 직독 분업 기준으로 보정했다(`How context works` 중복 어구 압축 포함, ≤ 9,000자).
