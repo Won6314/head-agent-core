@@ -14,7 +14,7 @@ import { writePresence, readPresence, engineFrom } from './threads.mjs';
 import { brokenNotice, inboxDir, migrateInbox, previousInboxChain, takeChain } from '../../core/inbox.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, slotPlace } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
@@ -55,7 +55,8 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 //     last turn ended (core/turn-tail.mjs beginTurn).
 // Stop:
 //   stop         — brings that count up to date (endTurn), then how the turn ended, with the answer's status line,
-//     to that report (endReport), then a member's board (boardTurn), then the open wiki is indexed (endWiki); no output.
+//     to that report (endReport), then a member's board (boardTurn), then the open wiki is indexed (endWiki), then what closes a
+//     member's conversation is started (core/tf.mjs retryClosers; a manager's prompt starts it again); no output.
 // The session part of a new start or /clear removes reports not changed for 30 days (pruneReports). A task
 // inside the conversation (agent_id) writes none. Each fails on its own: one line on stderr.
 // SubagentStart:
@@ -341,6 +342,7 @@ try {
       .join('\n\n');
     if (given) fs.writeSync(1, `${hookOutput('UserPromptSubmit', { additionalContext: given })}\n`);
     waiting.done();
+    await retryClosers(project, { host: 'codex', id });
   } else if (input.hook_event_name === 'Stop' && part === 'stop' && id && project && !input.agent_id) {
     let end = null;
     told(() => {
@@ -349,6 +351,7 @@ try {
     told(() => endReport(project, { host: 'codex', id, ...end, outcome: 'ok', text: input.last_assistant_message }));
     told(() => boardTurn(project, { host: 'codex', id }));
     told(() => endWiki(project, { host: 'codex', id }, sessions(project, { host: 'codex' }).openWiki(id)));
+    await retryClosers(project, { host: 'codex', id }, { own: true });
   } else if (input.hook_event_name === 'SessionStart' && (part === 'start' || START_PARTS.includes(part))) {
     const s = startState(input);
     if (part === 'start') {

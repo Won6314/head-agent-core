@@ -20,7 +20,7 @@ import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
-import { activeTfSeats, attachVacant, hookParts, radarTurn, boardTurn, slotPlace } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, hookParts, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen, readFixedState } from '../../core/turn-tail.mjs';
 
@@ -108,14 +108,16 @@ function unseenFixed(project, id) {
 const parentIn = (input, previous) =>
   rootOf(input) ?? (previous && 'parent' in previous ? previous.parent : parentOf(input));
 // Stop is told apart from everything else the hook does: no presence, no inbox, no registration, no output.
-function stopTurn(input) {
+async function stopTurn(input) {
+  const { conversationId: id, cwd: project } = input;
+  let own = false;
   told(() => {
-    const { conversationId: id, cwd: project } = input;
     const previous = registered(id);
     if (parentIn(input, previous)) return;
     const reason = input.terminationReason;
     const outcome = Object.hasOwn(STOP_OUTCOME, reason ?? '') ? STOP_OUTCOME[reason] : 'error';
     const self = { host: 'antigravity', id };
+    own = true;
     let end = null;
     told(() => {
       end = endTurn(project, { ...self, transcript: input.transcriptPath });
@@ -133,6 +135,8 @@ function stopTurn(input) {
     told(() => boardTurn(project, self));
     told(() => endWiki(project, self, sessions(project, { host: 'antigravity' }).openWiki(id)));
   });
+  // What closes a managed TF's member's conversation once this turn is over (core/tf.mjs retryClosers).
+  if (own) await retryClosers(project, { host: 'antigravity', id }, { own: true });
 }
 
 export async function runHook() {
@@ -445,6 +449,9 @@ export async function runHook() {
       ...(person ? { person } : {}),
       ...(replaces ? { replaces } : {}),
     });
+    // A managed TF's manager's turn: the conversations of its members left to close are tried again.
+    if (event === 'PreInvocation' && !parent && input.invocationNum === 0)
+      await retryClosers(project, { host: 'antigravity', id });
     if (seen && !parent) told(() => markSeen(project, { host: 'antigravity', id }, seen, { pendingFixed: false }));
   } catch (error) {
     console.error(`head-context: ${error.message}`);

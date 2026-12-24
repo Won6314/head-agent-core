@@ -16,7 +16,7 @@ import { SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
-import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, slotPlace } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
 import { startReport, endReport, pruneReports, autoCompactOff, backgroundTasks } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
@@ -72,7 +72,9 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 // wiki when the last turn ended (core/turn-tail.mjs beginTurn).
 // Stop, StopFailure and Interrupt (`turn-end`) bring that count up to date (endTurn), then write how the turn ended
 // to the report (endReport: ok with the answer's status line, error, interrupted), then draw a member's board again
-// (boardTurn), then index the open wiki (endWiki); they output nothing. A conversation run by a program (claude -p) keeps no count: it saves nothing. The
+// (boardTurn), then index the open wiki (endWiki), then, for a managed TF's member whose track ended or rests, start
+// what closes its conversation once this turn is over (core/tf.mjs retryClosers; a manager's prompt starts it again
+// for the ones left); they output nothing. A conversation run by a program (claude -p) keeps no count: it saves nothing. The
 // session part of a new start or /clear removes reports not changed for 30 days (pruneReports). A task inside the
 // conversation (agent_id) writes none.
 // Each of these fails on its own: one line on stderr, the rest of the hook goes on.
@@ -218,6 +220,7 @@ try {
         radar = radarTurn(project, self);
       });
       out('UserPromptSubmit', [radar, grown, wiki].filter(Boolean).join('\n\n'));
+      await retryClosers(project, self);
     }
   } else if (Object.hasOwn(TURN_END, event ?? '')) {
     if (part === 'turn-end' && !input.agent_id) {
@@ -238,6 +241,7 @@ try {
       );
       told(() => boardTurn(project, self));
       if (!copy) told(() => endWiki(project, self, sessions(project, { host: 'claude' }).openWiki(self.id)));
+      await retryClosers(project, self, { own: true });
     }
   } else if (event === 'PreToolUse' && TOOL.test(input.tool_name || '')) {
     const { agent_id: _ignored, ...rest } = input.tool_input || {};

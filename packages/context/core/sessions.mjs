@@ -53,6 +53,7 @@ import {
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { markSaved, markSeen, startWiki } from './turn-tail.mjs';
+import { syncTracks } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
@@ -412,6 +413,7 @@ export function sessions(
         return status === CLOSED ? { edits: [[placed.stem, (block) => withStatus(block, OPEN)]] } : {};
       });
       bind(placed.session, placed.stem, conversation_id);
+      tracks({ session: placed.session }, conversation_id);
     }
     return withGraphRead(project, (g) =>
       work(g, placed.session, placed.stem, { count: history_count, limit: map_limit, conversation_id }),
@@ -517,9 +519,10 @@ export function sessions(
     });
     // Repeating a save writes nothing; the place is put right if it was not moved then.
     bind(session, done.to, conversation_id);
+    const leaving = tracks({ session }, conversation_id);
     if (done.same)
       return {
-        text: `같은 기록이 이미 있어(${done.same}) 새로 쓰지 않았습니다. 이 대화의 자리: ${placeName(done.to)}.`,
+        text: `같은 기록이 이미 있어(${done.same}) 새로 쓰지 않았습니다. 이 대화의 자리: ${placeName(done.to)}.${leaving}`,
         written: false,
       };
     const how = done.opened
@@ -538,7 +541,7 @@ export function sessions(
       const left = todos(session).filter((t) => t.branch === stem).length;
       if (left) lines.push(`남은 작업 todo ${left}건은 백로그로 봅니다. 브랜치를 다시 열면 돌아옵니다.`);
     }
-    return { text: lines.join('\n') + referenceNotice(refs), written: true };
+    return { text: lines.join('\n') + leaving + referenceNotice(refs), written: true };
   };
   // A side note about the conversation's own state: a failure never changes what the tool did or answers.
   const aside = (fn) => {
@@ -547,6 +550,17 @@ export function sessions(
     } catch (error) {
       console.error(`head-context: ${error.message}`);
     }
+  };
+  // The managed TFs told of a change of a work session's branches (core/tf.mjs syncTracks); a failure never fails the
+  // change. What this conversation is told when its own track ended with it ('' else).
+  const tracks = (what, conversation_id) => {
+    let own;
+    aside(() => {
+      own = syncTracks(project, what).find((c) => c.host === host && c.id === conversation_id);
+    });
+    return own
+      ? `\n관리 TF '${own.title}' 명단에서 빠졌습니다. 이 턴이 끝나면 이 대화가 닫힙니다. 관리자에게 보낼 마지막 보고는 지금 하세요. 다른 일을 더 하면 닫히지 않습니다.`
+      : '';
   };
   const save = (args) => {
     const { text, written } = saveRecord(args);
@@ -572,26 +586,30 @@ export function sessions(
       name = branch || (bound.stem === 'main' ? null : bound.stem);
     if (!name || MAIN.includes(name)) throw new Error('중단할 작업 브랜치를 주세요. 메인은 중단하지 않습니다.');
     validName(name);
-    const to = write(bound.session, (doc) => {
+    const by = conversationKey(host, conversation_id);
+    const { to, since } = write(bound.session, (doc) => {
       const header = doc.headers.get(name);
       if (!header) throw new Error('작업 브랜치가 없습니다.');
       if (!isOpen(header.status)) throw new Error(`작업 브랜치 '${name}'은 이미 닫혀 있습니다.`);
       const to = doc.openAt(header.parent),
-        last = doc.own(name).findLast((e) => !isMerge(e));
+        last = doc.own(name).findLast((e) => !isMerge(e)),
+        since = doc.stamp();
       const dropped = entry({
         summary: last?.summary || name,
         history: header.recap || '중단했습니다.',
         status: ABANDONED,
         branch: name,
         reason,
-        conversation: conversationKey(host, conversation_id),
+        conversation: by,
         stem: to,
-        timestamp: doc.stamp(),
+        timestamp: since,
       });
-      return { edits: [[name, (block) => withStatus(block, ABANDONED)]], add: [dropped], result: to };
+      return { edits: [[name, (block) => withStatus(block, ABANDONED)]], add: [dropped], result: { to, since } };
     });
     if (bound.stem === name) bind(bound.session, to, conversation_id);
-    return `작업 브랜치 '${name}'을 중단하고 ${placeName(to)}에 중단 기록을 남겼습니다.${bound.stem === name ? ` 이 대화는 이제 ${placeName(to)}에 있습니다.` : ''}`;
+    const end = { since, by, text: `중단: ${reason.trim()}` };
+    const leaving = tracks({ session: bound.session, ended: { session: bound.session, branch: name, end } }, conversation_id);
+    return `작업 브랜치 '${name}'을 중단하고 ${placeName(to)}에 중단 기록을 남겼습니다.${bound.stem === name ? ` 이 대화는 이제 ${placeName(to)}에 있습니다.` : ''}${leaving}`;
   };
   // Alive conversations under their work session and work branch. What "alive" means is
   // the host's: a running process, or where processes come and go on their own (the

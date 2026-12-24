@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseHistory, branchBlocks } from './history.mjs';
 import { branchHeader } from './branch-format.mjs';
-import { isMerge, openAt } from './lifecycle.mjs';
+import { ABANDONED, isMerge, isOpen, openAt } from './lifecycle.mjs';
 import { openTodos, overdue, today } from './todo.mjs';
 import { locations, noSymlink, optionalRead, readError, readLoose, recordFile, validName } from './storage.mjs';
 
@@ -65,8 +65,38 @@ export function trackFacts(project, { session, branch }) {
     return { error: readError(error) };
   }
 }
-// Where a conversation works, as its connection file says: {session, branch (as written; null: main), at}. at: the
-// branch it is on now, the nearest open one at or above `branch` ('main' when none). null when it is connected to no
+// How a track was closed, from its session's facts: {since, by, text, record}, or null while it is open. since: the
+// time of the record that closed it; by: the conversation that did; text: the first line of its own recap, or why it was
+// dropped; record: the ID of the track's last record ('' when it has none), as read entry takes it.
+export function endingOf(facts, { session, branch }) {
+  const header = facts.headers?.get(branch);
+  if (!header || isOpen(header.status)) return null;
+  const last = facts.entries.findLast((e) => e.stem === branch && !isMerge(e)),
+    dropped = facts.entries.findLast((e) => isMerge(e) && e.branch === branch && e.status === ABANDONED),
+    from = header.status === ABANDONED ? dropped : last,
+    said = header.status === ABANDONED ? `중단: ${dropped?.reason || ''}` : header.recap.split('\n').find((l) => l.trim()) || '';
+  return {
+    since: from?.timestamp || header.started,
+    by: from?.conversation || '',
+    text: Array.from(said.trim()).slice(0, 200).join(''),
+    record: last ? `${session}/${branch}@${last.timestamp}` : '',
+  };
+}
+// Whether a place (placeOf) is on the track or on a work branch opened under it.
+export function onTrack(headers, place, { session, branch }) {
+  if (place?.session !== session) return false;
+  const seen = new Set();
+  for (let stem = place.branch; stem && stem !== 'main' && !seen.has(stem); stem = headers.get(stem)?.parent) {
+    if (stem === branch) return true;
+    seen.add(stem);
+  }
+  return false;
+}
+// The records a conversation left itself (what a branch merged or dropped left above it is none).
+export const ownRecords = (facts, conversation) =>
+  facts.entries.filter((e) => e.conversation === conversation && !isMerge(e));
+// Where a conversation works, as its connection file says: {session, branch (as written; null: main), at, bound_at}.
+// at: the branch it is on now, the nearest open one at or above `branch` ('main' when none). null when it is connected to no
 // work session; {session, branch, error} when the session cannot be read.
 export function placeOf(project, host, id) {
   let bound;
@@ -76,7 +106,7 @@ export function placeOf(project, host, id) {
     return null;
   }
   if (!bound?.session) return null;
-  const place = { session: bound.session, branch: bound.branch || null };
+  const place = { session: bound.session, branch: bound.branch || null, bound_at: bound.bound_at || null };
   if (!place.branch) return { ...place, at: 'main' };
   const { headers, error } = sessionFacts(project, place.session);
   return error ? { ...place, error } : { ...place, at: openAt(place.branch, (stem) => headers.get(stem)) };
