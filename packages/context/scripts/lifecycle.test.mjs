@@ -364,7 +364,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
       () => callTool(s, name, { ...args, agent_id: 'fork-1' }, 'a'),
       new RegExp(FORK_WRITE_REFUSED.slice(0, 20)),
     );
-  assert.match(callTool(s, 'read', { action: 'recent', agent_id: 'fork-1' }, 'a'), /본문/);
+  assert.match(callTool(s, 'read', { action: 'recent', branch: null, agent_id: 'fork-1' }, 'a'), /본문/);
   assert.match(callTool(s, 'list', { agent_id: 'fork-1' }, 'a'), /demo/);
   assert.match(callTool(s, 'todo', { action: 'list', agent_id: 'fork-1' }, 'a'), /열린 할 일이 없습니다/);
   assert.equal(
@@ -416,11 +416,11 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   // Past or current work checks any linked living outline first, then looks up records.
   assert.match(
     INSTRUCTIONS,
-    /\n\nRead\n- When: for current or past work \(what was done, what was decided\), use `read` before files and code: `read\(action: find\)` with one or two words from the question, then `read\(action: recent\)` if nothing matches\. A living outline that the context links is read first \(start-job\)\.\n/,
+    /\n\nRead\n- When: for current or past work \(what was done, what was decided\), use `read` before files and code: `find` with one or two words from the question, then `recent` if nothing matches\. `branch`: this work branch \(its line\), or null for the whole session\. A living outline that the context links is read first \(start-job\)\.\n/,
   );
   assert.match(
     skill,
-    /When loaded context or `context\.md` already links a living outline \(or the wiki root when one is open\) for the active work, read that outline first[^\n]+To find current or past work \(what was done, what was decided\), look first in the work session records with `read`: `read\(action: find\)` with one or two words from the question, and `read\(action: recent\)` if nothing matches\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\./,
+    /When loaded context or `context\.md` already links a living outline \(or the wiki root when one is open\) for the active work, read that outline first[^\n]+To find current or past work \(what was done, what was decided\), look first in the work session records with `read`: `read\(action: find, branch: <this work branch>\)` with one or two words from the question, and `read\(action: recent, branch: <this work branch>\)` if nothing matches\. A branch name covers that branch with the ones above and below it; on main, or when it is not there, give `branch: null` for the whole work session\. Look at files and code after that\. For outside facts \(pricing, external docs, service status\), go straight to that source\./,
   );
   assert.match(skill, /### Maintain a Living Outline for Evolving or Long-Running Deliverables/);
   for (const step of [

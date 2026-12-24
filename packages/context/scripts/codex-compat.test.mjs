@@ -98,8 +98,8 @@ for (const [writer, reader, name] of [
       [
         codexCall('r1', 'list'),
         codexCall('r1', 'load', { name: 'demo', branch: 'work' }),
-        codexCall('r1', 'read', { action: 'map', name: 'demo' }),
-        codexCall('r1', 'read', { action: 'find', name: 'demo', query: 'CROSS BODY' }),
+        codexCall('r1', 'read', { action: 'map', name: 'demo', branch: 'main' }),
+        codexCall('r1', 'read', { action: 'find', name: 'demo', branch: 'main', query: 'CROSS BODY' }),
         codexCall('r1', 'todo', { action: 'list', name: 'demo' }),
         codexCall('r1', 'conversations'),
       ],

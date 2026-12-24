@@ -99,6 +99,6 @@ export function trailLines(g, trail, { session, stem, count = TRAIL_COUNT, lineC
     for (const child of shown) if (parentOf(child) === n) draw(child, depth + 1);
   };
   for (const n of shown) if (!parentOf(n)) draw(n, 0);
-  if (shown.length < nodes.size) lines.push(`(외 ${nodes.size - shown.length}개 — read map branch=<이름>)`);
+  if (shown.length < nodes.size) lines.push(`(외 ${nodes.size - shown.length}개 — read map, branch: <이름>)`);
   return lines;
 }

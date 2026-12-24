@@ -268,7 +268,7 @@ test('other-session map does not rebind, load returns direction/map/body, MCP su
   assert.match(loaded, /DIRECTION_SECRET_19/);
   assert.match(loaded, /## 흐름/);
   assert.doesNotMatch(loaded, /# 지도:|BODY_SECRET/);
-  assert.match(callTool(s, 'read', { action: 'recent', count: 1 }, 'c'), /BODY_SECRET/);
+  assert.match(callTool(s, 'read', { action: 'recent', branch: null, count: 1 }, 'c'), /BODY_SECRET/);
   assert.throws(() => callTool(s, 'read', { action: 'oops' }, 'c'));
   const hook = runStart({ session_id: 'c', source: 'compact', cwd: dir }, { env: { CLAUDE_PROJECT_DIR: dir } });
   assert.match(hook.parts.session, /DIRECTION_SECRET_19/);
@@ -407,8 +407,8 @@ test('files: a record’s files and the files they link, as a tree — each once
   assert.match(s.inspect({ action: 'files', id: many, name: 'demo' }), /^# 파일: /);
   assert.throws(() => s.inspect({ action: 'files', id: short, depth: 4, conversation_id: 'c' }), /depth는 1~3/);
   assert.throws(() => s.inspect({ action: 'files', conversation_id: 'c' }), /id\(기록 지도 ID\) 또는 branch/);
-  assert.throws(() => callTool(s, 'read', { action: 'files', id: short, depth: 0 }, 'c'), /유효하지 않은 인자: depth/);
-  assert.match(callTool(s, 'read', { action: 'files', id: short, agent_id: 'fork' }, 'c'), /a\.md/); // a read: allowed in a fork
+  assert.throws(() => callTool(s, 'read', { action: 'files', id: short, branch: null, depth: 0 }, 'c'), /유효하지 않은 인자: depth/);
+  assert.match(callTool(s, 'read', { action: 'files', id: short, branch: null, agent_id: 'fork' }, 'c'), /a\.md/); // a read: allowed in a fork
 });
 // read find and entry (2026-12 read tool): words, short IDs and excerpts, other sessions, and every
 // ID form find and the map show.
@@ -447,7 +447,7 @@ test('find matches every query word in any case, leads each line with the ID ent
   s.save({ branch: null, files: [], summary: 'third', history: 'gamma words', next: 'n', conversation_id: 'd' });
   assert.equal(
     s.inspect({ action: 'find', query: 'gamma', conversation_id: 'c' }),
-    '(없음: 작업 세션 demo) 다른 작업 세션에 있음: other 1건 — read find에 name=<작업 세션>을 주어 다시 찾으세요.',
+    '(없음: 작업 세션 demo) 다른 작업 세션에 있음: other 1건 — read find에 name=<작업 세션>과 branch: null을 주어 다시 찾으세요.',
   );
   assert.equal(s.inspect({ action: 'find', query: 'zzz-nowhere', conversation_id: 'c' }), '(없음)');
   assert.match(s.inspect({ action: 'find', query: 'gamma', name: 'other', conversation_id: 'c' }), /^[0-9a-f]{5} /);
@@ -527,7 +527,7 @@ test('the read map stays within MAP_CHARS for any limit and says where it cut; a
     assert.ok(map.length <= MAP_CHARS, `${limit}: ${map.length}`);
     const last = map.split('\n').at(-1);
     const [, omitted] =
-      /^그 앞 ([\d,]+)개 — 글자 한도 30,000자에서 잘랐습니다\. 더 오래된 기록은 read find\(query\)로 찾아 entry로 읽으세요\.$/.exec(
+      /^그 앞 ([\d,]+)개 — 글자 한도 30,000자에서 잘랐습니다\. 더 오래된 기록은 read find\(query, branch: null\)로 찾아 entry로 읽으세요\.$/.exec(
         last,
       ) || [];
     assert.ok(omitted, last);

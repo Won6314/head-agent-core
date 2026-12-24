@@ -385,7 +385,7 @@ test('Antigravity MCP: authoritative meta, registration, shared records and chil
   const child = { ...meta, 'antigravity.google/conversation_id': 'child' };
   assert.deepEqual(callerOf({ params: { _meta: child } }), { conversation: 'c1', agent: 'child' });
   assert.equal(run(child, 'save', { branch: null, summary: 'forbidden', history: 'no', files: [] }).isError, true);
-  assert.equal(run(child, 'read', { action: 'overview', name: 'proof' }).isError, undefined);
+  assert.equal(run(child, 'read', { action: 'overview', name: 'proof', branch: null }).isError, undefined);
   assert.equal(run({}, 'list', {}).isError, true);
 });
 test('Claude sends Antigravity addresses through its relay; non-ACP owner queued and delivered once next invocation', async () => {

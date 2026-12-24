@@ -70,7 +70,7 @@ test("work context: data only — the work session part, then open branches, to-
   );
   assert.match(
     text,
-    /## 할 일 \(열린 1개\)\n- job · 기한 2099-01-05 · 할 일 하나\n\n## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ SUM-5 \(HEAD -> job\)\n/,
+    /## 작업 todo \(열린 1개\)\n- job · 기한 2099-01-05 · 할 일 하나\n\n## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ SUM-5 \(HEAD -> job\)\n/,
   );
   assert.match(text, /\|\/\n\* [0-9a-f]{5} [^\n]+ MAIN SUMMARY \(main\)\n\n## 이 작업 브랜치의 최근 기록: job\n/);
   assert.match(
@@ -80,7 +80,7 @@ test("work context: data only — the work session part, then open branches, to-
   assert.doesNotMatch(text, /BODY-2|NEXT-4|요약:|demo\/main@|MAIN FULL BODY/);
   // No reading guide in the data: the meaning lives in the server instructions.
   assert.doesNotMatch(text, /읽는 법|이어 가거나|자리|이름표|남은 일/);
-  assert.match(s.load({ conversation_id: 'seed', map_limit: 3 }), /그 앞 4개 — read map/);
+  assert.match(s.load({ conversation_id: 'seed', map_limit: 3 }), /그 앞 4개 — read map, branch: job/);
   const main = s.load({ name: 'demo', conversation_id: 'other' });
   assert.match(main, /이 대화의 작업 브랜치: 없음\(메인\)/);
   assert.doesNotMatch(main, /BODY-/);
@@ -160,7 +160,7 @@ test('the work context is cut down in order: fewer saves, then bodies to their f
   const id = /### ([0-9a-f]{5}) [^\n]+ HUGE-2\n/.exec(one)[1];
   assert.match(
     one,
-    new RegExp(`### ${id} [^\\n]+ HUGE-2\\nHEAD-OF-BODY [^\\n]* …\\(전문: read entry ${id}\\)\\n\\n다음: NEXT-2$`),
+    new RegExp(`### ${id} [^\\n]+ HUGE-2\\nHEAD-OF-BODY [^\\n]* …\\(전문: read entry ${id}, branch: null\\)\\n\\n다음: NEXT-2$`),
   );
   assert.doesNotMatch(one, /### [^\n]+ HUGE-1\n/);
   assert.match(one, /## 열린 작업 브랜치 \(1\)\n- job \(이 대화\)[^\n]+다음: NEXT-2/);
@@ -217,6 +217,6 @@ test('overview: a work session read without connecting — context.md whole, ope
     /## 최근 기록 \(작업 세션 전체, 3개\)\n\n### [^\n]+ MAIN SUMMARY\nMAIN FULL BODY\n\n### [^\n]+ JOB-1\nJOB-BODY-1\n\n### [^\n]+ JOB-2\nJOB-BODY-2\n\n다음: JOB-NEXT-2$/,
   );
   assert.doesNotMatch(out, /이 대화|HEAD ->/);
-  assert.equal(callTool(s, 'read', { action: 'overview', name: 'demo', agent_id: 'f' }, 'x'), out);
-  assert.match(callTool(s, 'read', { action: 'overview' }, 'seed'), /^# 작업 세션: demo/); // a connected conversation may leave the name out
+  assert.equal(callTool(s, 'read', { action: 'overview', name: 'demo', branch: null, agent_id: 'f' }, 'x'), out);
+  assert.match(callTool(s, 'read', { action: 'overview', branch: null }, 'seed'), /^# 작업 세션: demo/); // a connected conversation may leave the name out
 });

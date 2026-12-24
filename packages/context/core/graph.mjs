@@ -780,7 +780,7 @@ class Graph {
     const whole = [view.title, ...view.lines, ...(view.omitted ? [`그 앞 ${view.omitted}개`] : [])].join('\n');
     if (whole.length <= MAP_CHARS) return whole;
     const tail = (omitted) =>
-      `그 앞 ${omitted.toLocaleString('en-US')}개 — 글자 한도 ${MAP_CHARS.toLocaleString('en-US')}자에서 잘랐습니다. 더 오래된 기록은 read find(query)로 찾아 entry로 읽으세요.`;
+      `그 앞 ${omitted.toLocaleString('en-US')}개 — 글자 한도 ${MAP_CHARS.toLocaleString('en-US')}자에서 잘랐습니다. 더 오래된 기록은 read find(query, branch: ${stem && stem !== 'main' ? stem : 'null'})로 찾아 entry로 읽으세요.`;
     const text = (v) => [v.title, ...v.lines, tail(v.omitted)].join('\n');
     for (let n = 0; n < MAP_REDRAWS && text(view).length > MAP_CHARS && view.shown > 1; n++)
       view = draw(
@@ -935,6 +935,14 @@ class Graph {
         return words.every((w) => body.includes(w));
       });
     return limit === 0 ? results : results.slice(0, limit);
+  }
+  // find in one session, told apart by a branch's line (lineageOf): {inside: at most limit of those on it, outside: how
+  // many are off it}.
+  findWithin(line, { limit = 30, ...what }) {
+    checkLimit(limit);
+    const all = this.find({ ...what, limit: 0 }),
+      inside = all.filter((e) => line.has(e.stem));
+    return { inside: limit === 0 ? inside : inside.slice(0, limit), outside: all.length - inside.length };
   }
   sync(forced = new Set()) {
     const sources = [];

@@ -295,7 +295,7 @@ const project = () => {
       },
       id,
     );
-  const read = (args, id) => call('read', args, id);
+  const read = (args, id) => call('read', { branch: null, ...args }, id);
   call('create', { name: 'one', context: '# one\n\n방향' }, 'a');
   call('create', { name: 'two', context: '# two\n\n방향' }, 'ab');
   return { dir, s, call, save, read };
@@ -377,7 +377,7 @@ test('read branch: a branch or main with who worked on it, and refusals', () => 
   assert.match(read({ action: 'branch', branch: 'main', name: 'one' }), /\[claude:a\] · Merge branch 'A'\n/);
   for (const args of [{ branch: 'A' }, {}])
     assert.throws(() => read({ action: 'branch', ...args }, 'stranger'), /작업 세션 이름이 필요합니다/);
-  assert.throws(() => read({ action: 'branch', branch: '없음' }, 'a'), /작업 브랜치가 없습니다: 없음/);
+  assert.throws(() => read({ action: 'branch', branch: '없음' }, 'a'), /작업 브랜치 '없음'이 작업 세션 'one'에 없습니다\. 세션 전체를 보려면 branch: null입니다\./);
   for (const args of [{ name: 'one' }, { branch: 'A' }, { branch: 'main' }, { name: 'one', branch: 'A' }])
     assert.throws(
       () => read({ action: 'branch', all: true, ...args }, 'a'),

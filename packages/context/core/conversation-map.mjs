@@ -86,7 +86,7 @@ export function renderConversationMap(g, all, { session, stem, trail = [] }) {
     records = ownAll.filter((r) => !folded.has(`${r.session}\0${r.stem}`));
   const lines = [
     '## 이 대화가 남긴 기록 (최신이 위)',
-    '이 대화와 /clear·이어짐으로 이어진 앞 대화가 저장한 기록이다. 본문은 `read entry <짧은 ID>`로 읽는다(다른 작업 세션의 줄은 name도 준다).',
+    '이 대화와 /clear·이어짐으로 이어진 앞 대화가 저장한 기록이다. 본문은 `read entry <짧은 ID>, branch: null`로 읽는다(다른 작업 세션의 줄은 name도 준다).',
   ];
   const ordered = [...records].sort((a, b) => Date.parse(b.stamp) - Date.parse(a.stamp) || b.id.localeCompare(a.id));
   for (const record of ordered.slice(0, 15)) {
@@ -132,7 +132,7 @@ export function recoveryBlock(g, place, source, { records = [], wiki = false } =
     `1. 지금 목표와 기준: 위에 들어온 ${wiki ? 'context.md와 위키 루트가' : 'context.md가'} 최신이다. 오래된 기록과 다르면 context.md를 따른다.`,
     main
       ? '2. 최근 경과: 「이 대화가 남긴 기록」과 최근 대화에서 무엇이 정해졌는지 본다. 메인의 다른 기록은 다른 대화 것일 수 있다.'
-      : '2. 최근 경과: 이 작업 브랜치의 최근 기록과 최근 대화에서 무엇이 정해졌는지 본다. 본문이 줄어 있으면 `read recent`로 읽는다.',
+      : `2. 최근 경과: 이 작업 브랜치의 최근 기록과 최근 대화에서 무엇이 정해졌는지 본다. 본문이 줄어 있으면 \`read recent, branch: ${place.stem}\`로 읽는다.`,
     next
       ? `3. 지금 할 일: 마지막 기록의 다음 — ${next}. 사용자가 정한 일인지 최근 대화에서 확인한다.`
       : '3. 지금 할 일: 최근 대화에서 사용자가 마지막으로 정한 일을 찾는다.',

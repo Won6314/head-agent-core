@@ -40,7 +40,7 @@ const compactHead = `${compactTitle}\n${lead}`;
 const clearHead = `${clearTitle}\n이 대화는 /clear 전 대화의 자리(작업 세션·작업 브랜치)를 이어받았다.\n${lead}`;
 const goalStep = '1. 지금 목표와 기준: 위에 들어온 context.md가 최신이다. 오래된 기록과 다르면 context.md를 따른다.';
 const recentStep =
-  '2. 최근 경과: 이 작업 브랜치의 최근 기록과 최근 대화에서 무엇이 정해졌는지 본다. 본문이 줄어 있으면 `read recent`로 읽는다.';
+  '2. 최근 경과: 이 작업 브랜치의 최근 기록과 최근 대화에서 무엇이 정해졌는지 본다. 본문이 줄어 있으면 `read recent, branch: job`로 읽는다.';
 const mainBody = `${goalStep}\n2. 최근 경과: 「이 대화가 남긴 기록」과 최근 대화에서 무엇이 정해졌는지 본다. 메인의 다른 기록은 다른 대화 것일 수 있다.\n3. 지금 할 일: 최근 대화에서 사용자가 마지막으로 정한 일을 찾는다.`;
 const blockOf = (text) => text.split(`\n\n${mapTitle}`)[0];
 const mapOf = (text) => text.slice(text.indexOf(mapTitle));

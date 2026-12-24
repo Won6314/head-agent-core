@@ -419,7 +419,7 @@ test('the three start parts: the work session always, the work context, and afte
   assert.doesNotMatch(parts.session, /CONTEXT-TAIL/);
   assert.match(
     parts.context,
-    /^## 열린 작업 브랜치 \(1\)\n[\s\S]*\n## 할 일 [\s\S]*\n## 흐름 [\s\S]*\n## 이 작업 브랜치의 최근 기록: job\n[\s\S]*JOB-BODY\n\n다음: job next$/,
+    /^## 열린 작업 브랜치 \(1\)\n[\s\S]*\n## 작업 todo [\s\S]*\n## 흐름 [\s\S]*\n## 이 작업 브랜치의 최근 기록: job\n[\s\S]*JOB-BODY\n\n다음: job next$/,
   );
   const r = parts.recent;
   assert.match(r, /^# 최근 대화 \(직전 주고받기 5번, 원문\)\n/);

@@ -8,6 +8,8 @@ import {
   identity,
   overview,
   sessionPart,
+  sessionSaves,
+  todoScope,
   fittedContext,
   topicList,
   openBranches,
@@ -19,7 +21,7 @@ import { withGraph, withGraphRead, resolveRef, idSession, queryWords, checkpoint
 import { conversationKey, chainOf, recoveryText } from './conversation-map.mjs';
 import { clock } from './map-view.mjs';
 import { branchText, branchHeader, withStatus, withRecap, editBlock, legacyBranches } from './branch-format.mjs';
-import { isOpen, isMerge, openAt, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
+import { isOpen, isMerge, openAt, lineageOf, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
 import { trailOf } from './trail.mjs';
 import {
   openTodos,
@@ -139,10 +141,12 @@ function excerpt(e, words) {
 // What find answers: one line per record — the ID entry opens (the short ID, or
 // `session/shortID` when the search ran over every session), time, work branch, summary —
 // and under it the excerpt. Nothing found in a session that has the query words in other
-// sessions names those sessions instead.
-function findText(g, results, { scope, query, file }) {
+// sessions names those sessions instead. branch: the work branch whose line was searched ('' for a whole session);
+// outside: how many records of the session match off that line, told on a last line.
+function findText(g, results, { scope, query, file, branch = '', outside = 0 }) {
   const words = queryWords(query),
     time = clock(g.timezone);
+  const beside = outside ? `계통 밖 ${outside}건 — branch: null로 다시 찾으세요.` : '';
   if (results.length)
     return results
       .map((e) => {
@@ -151,18 +155,21 @@ function findText(g, results, { scope, query, file }) {
           cut = query ? excerpt(e, words) : '';
         return `${scope ? short : `${session}/${short}`} ${time(e.timestamp)} ${e.stem} · ${e.summary}${cut ? `\n    ${cut}` : ''}`;
       })
+      .concat(beside || [])
       .join('\n');
-  if (!scope || !query || file) return '(없음)';
+  const none = branch ? `(없음: 작업 브랜치 ${branch} 계통)` : '(없음)';
+  if (beside) return `${none} ${beside}`;
+  if (!scope || !query || file) return none;
   const elsewhere = new Map();
   for (const e of g.find({ query, limit: 0 })) {
     const session = idSession(e.id);
     if (session !== scope) elsewhere.set(session, (elsewhere.get(session) || 0) + 1);
   }
-  if (!elsewhere.size) return '(없음)';
+  if (!elsewhere.size) return none;
   const counts = [...elsewhere]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([session, n]) => `${session} ${n}건`);
-  return `(없음: 작업 세션 ${scope}) 다른 작업 세션에 있음: ${counts.join(', ')} — read find에 name=<작업 세션>을 주어 다시 찾으세요.`;
+  return `${branch ? none : `(없음: 작업 세션 ${scope})`} 다른 작업 세션에 있음: ${counts.join(', ')} — read find에 name=<작업 세션>과 branch: null을 주어 다시 찾으세요.`;
 }
 // What each conversation is doing, for choosing where a message goes: a copy's task,
 // the work branch's name (its topic), the last thing a person said to it, and on main
@@ -367,6 +374,18 @@ export function sessions(
       );
   };
   const todos = (name) => openTodos(directory(name));
+  // Those of them this conversation is shown where it works (todoScope); all when that cannot be read.
+  const shownTodos = (name, conversation_id) => {
+    const open = todos(name);
+    let shown = open;
+    if (open.length)
+      aside(() => {
+        shown = withGraphRead(project, (g) =>
+          todoScope(open, g.branches(name), effective(connection(conversation_id), g)),
+        ).mine;
+      });
+    return shown;
+  };
   const trail = (g, conversation_id) => (conversation_id ? trailOf(g, conversationKey(host, conversation_id)) : []);
   const work = (g, name, stem, { count = RECENT_COUNT, limit = SUMMARY_LIMIT, conversation_id } = {}) =>
     identity(g, {
@@ -1020,6 +1039,8 @@ export function sessions(
       });
       return load({ branch, conversation_id });
     },
+    // branch: a work branch (map, find and overview read its line, lineageOf; the others that branch), null the whole
+    // session; left out, as each action does on its own (callers in code only: the read tool asks for it).
     inspect({
       action = 'map',
       name,
@@ -1037,13 +1058,31 @@ export function sessions(
       if (MAIN.includes(branch)) branch = 'main';
       return (action === 'files' ? withGraph : withGraphRead)(project, (g) => {
         const previous = connection(conversation_id),
-          selected = name || previous?.session;
+          selected = name || previous?.session,
+          named = typeof branch === 'string' && branch !== 'main';
         if (action === 'entry') {
           if (!id) throw new Error('id가 필요합니다.');
           return g.entry(id, selected, branch).body;
         }
+        const requireSession = () => {
+          if (!selected) throw new Error('작업 세션 이름이 필요합니다.');
+        };
+        const requireBranch = () => {
+          requireSession();
+          g.session(selected);
+          if (named && !g.header(selected, branch))
+            throw new Error(
+              `작업 브랜치 '${branch}'이 작업 세션 '${selected}'에 없습니다. 세션 전체를 보려면 branch: null입니다.`,
+            );
+        };
         if (action === 'find') {
           if (!file && !query) throw new Error('find에는 file 또는 query가 필요합니다.');
+          if (named) {
+            requireBranch();
+            const line = lineageOf(g.branches(selected), branch),
+              { inside, outside } = g.findWithin(line, { file, query, session: selected, limit });
+            return findText(g, inside, { scope: selected, query, file, branch, outside });
+          }
           const scope =
             name || (!path.isAbsolute(file || '') && !(file || '').startsWith('~/') ? previous?.session : undefined);
           return findText(g, g.find({ file, query, session: scope, limit }), { scope, query, file });
@@ -1059,7 +1098,9 @@ export function sessions(
           if (name || branch) throw new Error('branch 조회에서 all: true는 name·branch와 함께 쓸 수 없습니다.');
           return g.activityOverview({ all: true, limit });
         }
-        if (!selected) throw new Error('작업 세션 이름이 필요합니다.');
+        requireSession();
+        if (action === 'files') return g.files(selected, { id, branch, depth });
+        requireBranch();
         if (action === 'branch')
           return branch ? g.branchView(selected, branch, { limit }) : g.activityOverview({ session: selected, limit });
         if (action === 'map') {
@@ -1071,19 +1112,18 @@ export function sessions(
             walked.filter((p) => p.session === selected).map((p) => p.stem),
           );
         }
-        if (action === 'files') return g.files(selected, { id, branch, depth });
-        if (action === 'overview') {
-          g.session(selected);
-          return overview(g, { name: selected, todos: openTodos(directory(selected)), today: today(timezone, now()) });
-        }
+        if (action === 'overview')
+          return overview(g, {
+            name: selected,
+            stem: named ? branch : 'main',
+            todos: openTodos(directory(selected)),
+            today: today(timezone, now()),
+          });
         if (action === 'recent') {
+          const bodies = (list) => list.map((e) => e.body).join('\n\n') || '(기록 없음)';
+          if (branch === null) return bodies(sessionSaves(g, selected, count).map((r) => g.detail(r)));
           const stem = branch || (!name && previous ? effective(previous, g) : 'main');
-          return (
-            g
-              .recent(selected, stem, count)
-              .map((e) => e.body)
-              .join('\n\n') || '(기록 없음)'
-          );
+          return bodies(g.recent(selected, stem, count));
         }
         throw new Error('action은 overview/map/recent/entry/find/files/conversation/branch입니다.');
       });
@@ -1173,7 +1213,7 @@ export function sessions(
       const text = root && Array.from(root.text);
       return [
         `head-context: 마지막 저장이나 알림 뒤로 컨텍스트가 약 ${amount}만 토큰 늘었습니다. 세부로 시야가 좁아지기 전에 지금까지의 판단·결론과 다음 할 일을 save로 정리하세요.`,
-        stuckLines(todos(session), today(timezone, now())).join('\n'),
+        stuckLines(shownTodos(session, conversation_id), today(timezone, now())).join('\n'),
         root &&
           `## 열린 위키의 루트: ${root.path}\n${text.slice(0, ROOT_CHARS).join('')}${text.length > ROOT_CHARS ? `\n…(뒷부분 생략 — 전문: ${path.join(directory(session), root.path)})` : ''}`,
       ]

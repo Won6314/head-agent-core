@@ -318,7 +318,7 @@ test('Codex subagent: a thread the conversation spawned reads through its conver
   const [load, read, todo, save, setupCall] = mcp(
     [
       call(1, 'load', { name: 'demo' }, 'root1'),
-      sub(2, 'read', { action: 'overview', name: 'demo' }),
+      sub(2, 'read', { action: 'overview', name: 'demo', branch: null }),
       sub(3, 'todo', { action: 'list', name: 'demo' }),
       sub(4, 'save', { branch: null, summary: 's', history: 'h', files: [] }),
       sub(5, 'setup', { action: 'setup' }),

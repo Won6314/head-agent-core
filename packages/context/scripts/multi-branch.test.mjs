@@ -194,7 +194,7 @@ test("places: a conversation left on a closed branch goes on at the nearest open
   save('B', 'B1');
   call('load', { name: 'demo', branch: 'B' }, 'd');
   save('B', 'B끝', { recap: 'r' });
-  assert.match(call('read', { action: 'recent', count: 1 }, 'd'), /A1|B끝/);
+  assert.match(call('read', { action: 'recent', branch: 'A', count: 1 }, 'd'), /A1|B끝/);
   save('D', 'D1', {}, 'd');
   assert.equal(
     withGraph(dir, (g) => g.header('demo', 'D').parent),
@@ -273,5 +273,5 @@ test('twelve and more branches: one line each at load, start, /clear and compact
   const { context } = s.parts(place, { budget: HOOK_BUDGET, conversation_id: 'c' });
   assert.ok(context.length <= HOOK_BUDGET, String(context.length));
   assert.match(trailPart(context), /이동: \(앞 \d+번\) … → /);
-  assert.match(trailPart(context), /\(외 \d+개 — read map branch=<이름>\)$/);
+  assert.match(trailPart(context), /\(외 \d+개 — read map, branch: <이름>\)$/);
 });
