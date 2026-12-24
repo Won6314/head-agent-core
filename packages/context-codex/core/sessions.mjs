@@ -882,9 +882,9 @@ export function sessions(
     tree,
     note,
     names: () => withGraphRead(project, (g) => g.names()),
-    list: () =>
+    list: ({ all = false } = {}) =>
       withGraphRead(project, (g) =>
-        [topicList(g), ...g.errors.map((e) => `${e.name}: 읽기 실패 — ${e.error}`)].join('\n'),
+        [topicList(g, { all }), ...g.errors.map((e) => `${e.name}: 읽기 실패 — ${e.error}`)].join('\n'),
       ),
     // One work session's open branches, for adapters outside the core.
     view: (name) =>

@@ -74,7 +74,13 @@ export function openBranches(g, name) {
 export function sessionPart(g, { name, stem, conversation = true }) {
   const s = g.session(name),
     b = stem === 'main' ? null : g.header(name, stem);
-  const lines = [`# 작업 세션: ${name}`, `작업 세션 폴더: ${path.join(g.topics, name)}`, '', s.context.trim()];
+  const lines = [
+    `# 작업 세션: ${name}`,
+    `작업 세션 폴더: ${path.join(g.topics, name)}`,
+    '',
+    '## context.md (전체)',
+    s.context.trim(),
+  ];
   if (conversation)
     lines.push(
       '',
@@ -349,7 +355,8 @@ export function topicLine(context) {
       .find((l) => l && !l.startsWith('#')) || '';
   return cut(line.replace(/^[-*>]\s*/, '').split(/(?<=[.!?。])\s/)[0], 100);
 }
-export function topicList(g) {
+export const LIST_DEFAULT_CHARS = 4500;
+export function topicList(g, { all = false } = {}) {
   const rows = g
     .names()
     .map((name) => {
@@ -365,11 +372,19 @@ export function topicList(g) {
     })
     .sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name));
   if (!rows.length) return '아직 작업 세션이 없습니다.';
-  return [
-    '# 작업 세션 목록 (최근 기록 순)',
-    ...rows.map(
-      (r) =>
-        `- ${r.name} — ${r.line || '(첫 문장 없음)'}${r.recent ? ` (최근: ${r.recent})` : ''}${r.open ? ` (열린 작업 브랜치 ${r.open}개)` : ''}`,
-    ),
-  ].join('\n');
+  const header = '# 작업 세션 목록 (최근 기록 순)';
+  const lines = rows.map(
+    (r) =>
+      `- ${r.name} — ${r.line || '(첫 문장 없음)'}${r.recent ? ` (최근: ${r.recent})` : ''}${r.open ? ` (열린 작업 브랜치 ${r.open}개)` : ''}`,
+  );
+  if (all) return [header, ...lines].join('\n');
+  const shown = [];
+  let chars = header.length;
+  for (const line of lines) {
+    if (shown.length > 0 && chars + 1 + line.length + 80 > LIST_DEFAULT_CHARS) break;
+    shown.push(line);
+    chars += 1 + line.length;
+  }
+  const rest = lines.length - shown.length;
+  return [header, ...shown, ...(rest > 0 ? [`그 외 ${rest}개 — list(all: true)`] : [])].join('\n');
 }

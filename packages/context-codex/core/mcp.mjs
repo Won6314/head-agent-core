@@ -5,11 +5,11 @@ import { setupTool } from './project.mjs';
 import { takeNotices } from './storage.mjs';
 import { runtimeProblem } from './platform.mjs';
 import { MAP_CHARS } from './graph.mjs';
-export const INSTRUCTIONS = `Load the start-job skill first when starting work. A conversation that was told at startup that it is not connected to a work session loads it on receiving the first message too.
+export const INSTRUCTIONS = `Load the start-job skill first when starting work. Skip it for a brief one-off question or lookup, even when not connected to a work session.
 
 Work Session
 - What: a bundle of work that will be continued in the next conversation or keeps being used. Its purpose and settled criteria are in context.md. What the host calls a "session" is this conversation and is different from a work session.
-- When: an unconnected conversation proposes one while answering the first message (start-job). Whether the work is to be continued is decided by the user; update working status in context.md in place, and change what the user settled only after the user agrees.
+- When: an unconnected conversation proposes one when the work looks continuing (start-job), not on a one-off question. The user decides whether to keep it; update working status in context.md in place, and change settled criteria only after user agreement.
 
 Work Branch
 - What: one piece of work opened and closed inside a work session. Several can be open at the same time; closing merges it into the branch it was opened from (main if none) and returns this conversation there.
@@ -28,7 +28,7 @@ Todo
 - When: the user defers something or later work arises (\`todo add\` with \`due\` and \`kind\`). One past its date is settled first: \`done\`, \`defer\` or \`drop\`.
 
 Memory
-- When: the user corrects how you talk or work, whatever the topic: follow the memory tool. Figures and criteria of a task go in its own document.
+- When: the user gives a standing correction to how you talk or work: follow the memory tool. Task criteria go in task docs.
 
 Wiki
 - When: only a large task without a product graph whose criteria interlock across several documents (start-job).
@@ -39,10 +39,14 @@ Other Conversations
 // skill describe in the app's terms. Each app gets the shared part and its own part only.
 export const APP_INSTRUCTIONS = {
   antigravity: `Tools in this app (Antigravity)
-- Call the record tools as the tools of the plugin MCP server head-context_session, through call_mcp_tool.
-- Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Antigravity's delivery is started (the ACP client that holds the conversation wakes it, or a terminal conversation that has finished wake registration is woken right away) or queued (received at the next input). An ACP conversation with no client that wakes it, an unregistered terminal conversation, and the desktop app are queued.
-- Agent (calling a subagent with a new context): invoke_subagent, the default way to delegate. It returns its result with send_message.
-- Fork (calling a subagent so that it takes over this conversation's context): fork_run, where installed, only for work that needs this whole conversation. It starts after this turn ends; the result arrives as a new input.`,
+- Record tools live on MCP server head-context_session via call_mcp_tool. Core calls (no schema JSON read needed first):
+  - read: {action: "find"|"recent"|"entry"|"map"|"overview"|"files"|"conversation"|"branch", query?, file?, id?, branch?, name?, count?, limit?, all?}
+  - list: {all?}
+  - save: {summary, history, branch: "<name>"|null, files: ["~/..."], goal?, next?, recap?}
+  - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?}
+- Sending: send(threadId: <recipient>, prompt). Delivery is started (waking ACP client or registered terminal) or queued (unregistered terminal, desktop app, or no waking client).
+- Agent (new context): invoke_subagent (default delegation; returns via send_message).
+- Fork (this whole context): fork_run, where installed, only when the full context is needed; starts after this turn and returns as a new input.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
 - Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps. Fork an execution when doing it here would pull a lot of intermediate output into this conversation: long fix-and-rerun loops where only the final working result matters, many steps you will not judge from, or large raw output a script cannot reduce. Every fork call re-reads this conversation's whole context, so it pays off only when it keeps tens of thousands of tokens out of here; otherwise do the execution directly.
@@ -103,8 +107,8 @@ export const SUBAGENT_NOTICE =
 export const DEFINITIONS = [
   [
     'list',
-    'Reads the list of work sessions: name, the first sentence of context.md, the latest record summary of the work session, and the number of open work branches, in order of most recent record. The record map is `read map`.',
-    {},
+    'Reads the list of work sessions: name, the first sentence of context.md, the latest record summary of the work session, and the number of open work branches, in order of most recent record. Long lists are capped to the most recent sessions; pass `all: true` for all. The record map is `read map`.',
+    { all: { type: 'boolean', description: 'Show every work session without the length cap.' } },
     [],
   ],
   [
@@ -204,7 +208,7 @@ export const DEFINITIONS = [
   ],
   [
     'memory',
-    'Short permanent memory that goes in at start, compaction, /clear and load, so a new conversation does not repeat a mistake. Two layers: scope "session" (this work session\'s memory.md; 12 items, 2,500 characters, 300 per item) and scope "global" (the project\'s .head/memory.md; 8 items, 1,200 characters, 250 per item; empty is normal). Put in only what holds whatever the topic and a new conversation starting tomorrow would get wrong: the user\'s corrections of how you talk or work, and settled preferences. Do not put in the figures and criteria of a task (the `## 사용자 확정` section of its wiki, context.md, or the task\'s own canonical document), environment pitfalls and entry points to canonical files (the document they belong to), the work session\'s purpose or boundaries (context.md), general rules of conduct (instructions, skills), work not yet done (todo), the outline or progress of ongoing work (save), or code and policy structure. Items already there stay as they are. Writing: global only when the user has said so or approved it. Session: what the user said or corrected is added at once with their words quoted in `evidence`; an item you inferred, and replacing or removing an item when full, after a one-line confirmation from the user. `add` needs `text` and `evidence` (the user\'s "words" with who said them, a `~/` path, or a record ID); the date is added. Over a limit the write is refused (Memory Full) with the current list; nothing is cut. `remove` takes `id`; removed IDs are not reused. To replace, remove then add. Every answer shows the current list and what is left. An item that disagrees with the user\'s current instruction, the project instructions, context.md or the actual code is stale: fix or remove it.',
+    'Short permanent memory that goes in at start, compaction, /clear and load, so a new conversation does not repeat a mistake. Two layers: scope "session" (this work session\'s memory.md; 12 items, 2,500 characters, 300 per item) and scope "global" (the project\'s .head/memory.md; 8 items, 1,200 characters, 250 per item; empty is normal). Put in only what holds whatever the topic and a new conversation starting tomorrow would get wrong: the user\'s corrections of how you talk or work, and settled preferences. Do not put in the figures and criteria of a task (the `## 사용자 확정` section of its wiki, context.md, or the task\'s own canonical document), environment pitfalls and entry points to canonical files (the document they belong to), the work session\'s purpose or boundaries (context.md), general rules of conduct (instructions, skills), work not yet done (todo), the outline or progress of ongoing work (save), or code and policy structure. Items already there stay as they are. Writing: global only when the user has said so or approved it. Session: a standalone standing correction or settled preference is added at once with their words quoted in `evidence`; a critique of a draft, proposal, or wording under review goes into the revised draft first and is written once agreed; an item you inferred, and replacing or removing an item when full, after a one-line confirmation from the user. `add` needs `text` and `evidence` (the user\'s "words" with who said them, a `~/` path, or a record ID); the date is added. Over a limit the write is refused (Memory Full) with the current list; nothing is cut. `remove` takes `id`; removed IDs are not reused. To replace, remove then add. Every answer shows the current list and what is left. An item that disagrees with the user\'s current instruction, the project instructions, context.md or the actual code is stale: fix or remove it.',
     {
       action: { type: 'string', enum: ['add', 'remove', 'list'] },
       scope: {

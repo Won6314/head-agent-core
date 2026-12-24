@@ -1,17 +1,17 @@
 ---
 name: start-job
-description: Load before starting work. In a conversation not connected to a work session, load it on receiving the first message too. Aligns the problem, goal, and constraints with the user, uses existing records first, and decides the work session, work branch, and how to proceed.
+description: Load before starting work. Skip for brief one-off questions or lookups, even when not connected to a work session. Aligns the problem, goal, and constraints with the user, uses existing records first, and decides the work session, work branch, and how to proceed.
 ---
 
 # Start Job
 
 ## First Message in an Unconnected Conversation
-If at startup you were told this conversation is not connected to a work session, propose a work session to keep the work in while answering the first message. Whether the work is to be continued is for the user to decide.
-- If it is a question, answer first and attach the proposal as one line at the end.
+If at startup you were told this conversation is not connected to a work session, propose a work session when the request looks like work to be continued (skip `start-job` and `list` for brief one-off questions or lookups; propose on a later turn if it grows into continuing work). Whether the work is to be continued is for the user to decide.
+- If it is a question that looks likely to continue, answer first and attach the proposal as one line at the end.
 - If it assigns work, state the purpose as you understood it in one line and propose.
-- If a work session in the list (`list`) fits, give that name; if none does, give a new name.
+- Only when proposing a work session, check `list` — if a work session fits, give that name; if none does, give a new name.
 - Form: "○○를 하는 일로 이해했습니다. 다음 대화에서 이어 가거나 계속 쓸 일이면 '○○' 작업 세션으로 남기겠습니다."
-- If the user accepts, load that work session. If it is a new name, create it with the confirmed purpose written as `context`. If the user corrects it, do as corrected. If the user does not accept, continue without a work session.
+- If the user accepts, load that work session. If it is a new name, create it with the confirmed purpose written as `context`. If the user corrects the proposed name or purpose, confirm the revised wording before creating or writing it. If the user does not accept, continue without a work session.
 
 ## 1. Understand the Problem
 Read the user's request and the conversation and work out what the problem is and what result is wanted. Also check what is already decided and the constraints to keep. If the meaning or scope is not clear, ask. When there are several things to choose, ask only about those that change the result, with a recommendation; decide the rest and report them.
@@ -57,6 +57,8 @@ So choose by "what knowledge does this work need" and "will this conversation us
 | Agent (calling a subagent with a new context; on desktop, a new side conversation) | An answer not pulled toward this conversation's context is needed, or there is too much material to read directly. Independent review, exploration where no one knows what will turn up (delegated separately to several), research over a large volume of material, and work after this conversation has gone deep into details. The brief carries the goal, the needed material, the constraints, and observations with no interpretation attached | Reviewing a produced result against a rubric. Having several agents separately look for a way to build or a solution. Re-examining the verification method itself after the same correction has been made several times |
 
 - How to call them (which tool gets what) follows this app's instructions ("Tools in this app"). In a default fork the same model takes over this conversation, so it does not cross apps.
+- **Agent (one-off subagent with a new context)**: default to this app's built-in subagent tool (see "Tools in this app" in the server instructions) for bounded searches, summary surveys with source locations, independent reviews, and decided single-slice implementations. Where a cross-model tool is installed, use a different model family when distinct reasoning tendencies or an independent perspective on the same context help (such as multi-model blind exploration or cross-family critique).
+- **Managed TF (manager + persistent member conversations)**: when a large effort splits into multiple continuing tracks that each run through several stages (investigation -> design -> implementation/verification) and accumulate their own context, autonomously open a managed TF (`tf-manager` skill), assign each track to a member conversation (which uses subagents inside its own track), and close finished members autonomously while gathering user-level decisions at checkpoints.
 - Review of a result you made yourself is delegated to an agent, not a fork, because a fork takes over the same thinking.
 - When delegating to an agent, do not block it from reading primary sources (code, documents, data). What is filtered out is the preceding stage's long conversation and overturned drafts (conversation bias); the brief carries only the confirmed outputs and the needed background summary. Only in a task that extracts two sides separately and sets them against each other (such as two-sided independent extraction, or pre-deploy change analysis), write in the brief the condition that the opposite side's output is not looked at during that task.
 - When it is unclear whether to build or review directly or to delegate, delegate. This conversation keeps what was agreed and the results returned. Reading the facts a judgment will use follows the `research` skill.
