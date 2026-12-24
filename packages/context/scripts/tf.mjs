@@ -3,8 +3,10 @@
 //   promote --name N [--title T] [--goal G] [--permission full|project]
 //   join --name N --role R
 //   close (--close R | --keep R)… [--all close|keep] [--reason R] · add --role R --conversation ADDR
-//   remove (--close R | --keep R) [--reason X]
-//   spawn --role R --session S --prompt P [--model M] [--effort E] · board --part P … · status [--key K | --role R]
+//   remove (--close R | --keep R | --role R when it has no conversation) [--reason X]
+//   spawn --session S --branch B [--role R] [--goal G] [--parent P] --prompt T [--model M] [--effort E]   (a new track)
+//   spawn --role R --prompt T [--model M] [--effort E]   (a new conversation for one there already)
+//   board --part P … · status [--key K | --role R]
 //   address <R|관리자>
 //   marks [--name N] · told --name N (--key K | --role R) [--via X]   (any conversation of the project, 0.10.4)
 // It finds the conversation itself (the nearest app among its ancestors and the conversation id
@@ -393,31 +395,54 @@ export const actions = {
     });
     return `'${role}'을 명단에서 풀고 그 대화를 닫았습니다(${r.how}). 닫은 대화에는 풀림 안내를 보내지 않습니다.${open}`;
   },
+  // A new track (--session and --branch), or a new conversation for one there already (--role alone).
   spawn(who, o) {
     T.withTf(who.project, (ctx) => mine(ctx, who));
     if (guide(who.project, { host: who.host })) T.E.E12();
-    const session = String(o.session ?? '');
-    if (!session || !sessions(who.project, { host: who.host }).names().includes(session)) T.E.E13(session);
-    const role = T.checkRole(o.role);
     const prompt = o.prompt;
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 100000) T.E.E14();
     // 0.10.5: the model and reasoning effort the manager chose, passed on as given; none: the app's default.
     const model = T.choiceOf(o.model, '--model'),
       effort = T.choiceOf(o.effort, '--effort');
     const chosen = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+    const resume = !given(o.session) && !given(o.branch);
+    if (resume ? !given(o.role) : !given(o.session) || !given(o.branch)) T.E.E47();
+    const store = sessions(who.project, { host: who.host });
+    const track = resume ? null : { session: String(o.session), branch: validName(String(o.branch).trim()) };
+    if (track && !store.names().includes(track.session)) T.E.E13(track.session);
     const slot = randomUUID(),
-      id = who.host === 'claude' ? randomUUID() : null;
+      seat = { host: who.host, id: who.host === 'claude' ? randomUUID() : null, slot, ...chosen };
+    const { tf, member, undo } = T.withTf(who.project, (ctx) => {
+      const { tf } = mine(ctx, who);
+      return resume
+        ? { tf, ...T.reseat(ctx, tf, String(o.role), seat) }
+        : { tf, member: T.reserve(ctx, tf, { ...seat, ...track, role: o.role }), undo: (ctx, tf) => T.unreserve(ctx, tf, slot) };
+    });
+    const { role, session, branch } = member;
+    const onTf = (fn) =>
+      T.withTf(who.project, (ctx) => {
+        const again = ctx.get(tf.name);
+        if (again) fn(ctx, again);
+      });
+    // Its work branch is open before the conversation starts there.
+    let opened;
+    try {
+      opened = store.openTrack({ session, branch, goal: o.goal, parent: o.parent });
+    } catch (error) {
+      onTf(undo);
+      T.E.E15(error.message);
+    }
     // The project may start members its own way (an environment holding the conversations, e.g. mobile chat):
     // its starter gets the request with where and how the conversation starts. Without one: the app's command line.
-    const command = tfSpawnCommand(who.project, who.host);
-    const tf = T.withTf(who.project, (ctx) => {
-      const { tf } = mine(ctx, who);
-      T.reserve(ctx, tf, { role, host: who.host, id, slot, session, ...chosen });
+    const command = tfSpawnCommand(who.project, who.host),
+      file = T.requestFile(who.project, slot);
+    let error, answer;
+    try {
       T.writeRequest(who.project, slot, {
         tf: tf.name,
         role,
         host: who.host,
-        id,
+        id: seat.id,
         session,
         prompt,
         permission: tf.permission,
@@ -431,20 +456,21 @@ export const actions = {
             }
           : {}),
       });
-      return tf;
-    });
-    let error, answer;
-    if (command) ({ error, answer } = deps.startWith(who.project, command, T.requestFile(who.project, slot)));
-    else error = deps.startNew(who.project, slot);
-    if (command) fs.rmSync(T.requestFile(who.project, slot), { force: true });
-    if (error) {
-      T.withTf(who.project, (ctx) => {
-        const again = ctx.get(tf.name);
-        if (again) T.unreserve(ctx, again, slot);
-      });
-      fs.rmSync(T.requestFile(who.project, slot), { force: true });
-      T.E.E15(error.message);
+      if (command) ({ error, answer } = deps.startWith(who.project, command, file));
+      else error = deps.startNew(who.project, slot);
+    } catch (e) {
+      error = e;
     }
+    if (command || error) fs.rmSync(file, { force: true });
+    if (error) {
+      onTf((ctx, again) => T.spawnFailed(ctx, again, { slot, role, why: error.message }));
+      T.E.E15(error.message, true);
+    }
+    const unused = [given(o.goal) ? '--goal' : '', given(o.parent) ? '--parent' : ''].filter(Boolean);
+    const note =
+      opened.existed && unused.length
+        ? ` 작업 브랜치 '${session}/${branch}'은 이미 있어 ${unused.join('·')}를 쓰지 않았습니다.`
+        : '';
     const asked = T.modelLine(chosen);
     if (command) {
       // The model the starter says it started on. A starter from before 0.10.5 says none: it took no model, so the
@@ -453,16 +479,13 @@ export const actions = {
         ...(model && typeof answer?.model === 'string' && answer.model ? { model: answer.model } : {}),
         ...(effort && typeof answer?.effort === 'string' && answer.effort ? { effort: answer.effort } : {}),
       };
-      T.withTf(who.project, (ctx) => {
-        const again = ctx.get(tf.name);
-        const started = typeof answer?.conversationId === 'string' ? answer.conversationId : id;
-        if (again) T.started(ctx, again, { slot, host: who.host, id: started }, got);
-      });
+      const started = typeof answer?.conversationId === 'string' ? answer.conversationId : seat.id;
+      onTf((ctx, again) => T.started(ctx, again, { slot, host: who.host, id: started }, got));
       const ignored = [model && !got.model ? '--model' : '', effort && !got.effort ? '--effort' : ''].filter(Boolean);
       const on = T.modelLine(got);
-      return `띄웠습니다: '${role}'(이 프로젝트의 띄우기 명령${on ? `, ${on}` : ''}). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${ignored.length ? ` 이 프로젝트의 띄우기 명령이 ${ignored.join('·')}를 받지 않아(0.10.5 전의 띄우기 명령) 그 앱의 기본으로 떴습니다.` : ''}`;
+      return `띄웠습니다: '${role}'(이 프로젝트의 띄우기 명령${on ? `, ${on}` : ''}). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${ignored.length ? ` 이 프로젝트의 띄우기 명령이 ${ignored.join('·')}를 받지 않아(0.10.5 전의 띄우기 명령) 그 앱의 기본으로 떴습니다.` : ''}${note}`;
     }
-    return `띄우는 중: '${role}'${asked ? `(${asked})` : ''}. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${asked ? ' 그 앱이 이 이름을 모르면 첫 턴이 실패해 명단에서 빠지고 이 대화로 까닭이 옵니다.' : ''}`;
+    return `띄우는 중: '${role}'${asked ? `(${asked})` : ''}. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${asked ? ' 그 앱이 이 이름을 모르면 첫 턴이 실패해 줄이 막힘으로 남고 이 대화로 까닭이 옵니다.' : ''}${note}`;
   },
   board(who, o) {
     const { did, tf, saw } = T.withTf(who.project, (ctx) => {

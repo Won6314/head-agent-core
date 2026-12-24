@@ -16,7 +16,7 @@ import { SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
-import { activeTfSeats, hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, slotPlace } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
 import { startReport, endReport, pruneReports, autoCompactOff } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
@@ -53,7 +53,8 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 //   tf      — on start, /clear, compact and resume: a managed TF's manager gets its instructions, a
 //     member its short notice (core/tf.mjs hookParts). A conversation that replaced one in the TF
 //     (continued, /clear, its start file's previous) takes over its place; a spawned one fills its slot
-//     (HEAD_CONTEXT_TF_SLOT, or the tf_slot of its start file).
+//     (HEAD_CONTEXT_TF_SLOT, or the tf_slot of its start file) and starts on that line's work branch. A person's new
+//     conversation started on the branch of a track without one takes it (core/tf.mjs attachVacant).
 //   tf-radar — at the same starts, a manager's radar (unmarked; it marks it seen, so the first turn gets
 //     none): an output of its own, so the instructions never share a cap with it. It takes over a
 //     replaced manager's place too (whichever of the two runs first), but fills no slot (a slot is a
@@ -142,12 +143,18 @@ try {
       ...ancestry(project, input),
     ];
   };
-  const where = () => ({
-    conversation_id: input.session_id,
-    session_name: process.env.HEAD_CONTEXT_SESSION || loadStart().request?.session,
-    session_branch: loadStart().request?.branch,
-    origins: store.connection(input.session_id) ? [] : allOrigins(),
-  });
+  // A spawned member's place in its TF: its variable, or the start file its starter wrote.
+  const slotOf = () => process.env.HEAD_CONTEXT_TF_SLOT || loadStart().request?.tf_slot;
+  const where = () => {
+    const bound = store.connection(input.session_id),
+      track = bound?.session ? null : slotPlace(project, { ...self, slot: slotOf() });
+    return {
+      conversation_id: input.session_id,
+      session_name: track?.session || process.env.HEAD_CONTEXT_SESSION || loadStart().request?.session,
+      session_branch: track?.branch || loadStart().request?.branch,
+      origins: bound ? [] : allOrigins(),
+    };
+  };
   // This conversation and the ones it goes on from, for what they saved.
   const startsOf = ({ origins }) => [
     { id: input.session_id, host: 'claude', transcript: input.transcript_path },
@@ -387,9 +394,13 @@ try {
           .filter((l) => l.kind === 'continued' || l.kind === 'clear')
           .map((l) => ({ host: l.host || 'claude', id: l.conversation_id }));
       const radar = part === 'tf-radar';
-      // A spawned member's place: its variable, or the start file its starter wrote (the radar is a manager's,
-      // whose place is no slot).
-      const slot = radar ? null : process.env.HEAD_CONTEXT_TF_SLOT || loadStart().request?.tf_slot;
+      // The radar is a manager's, whose place is no slot.
+      const slot = radar ? null : slotOf();
+      // A person's new conversation started on the work branch of a track that has none: it takes that track.
+      if (!radar && source === 'startup' && !slot && !copy && process.env.AGENT_TASK_WORKER !== '1' && !runtimeProblem())
+        told(() => {
+          if (!allOrigins().length) attachVacant(project, { ...self, place: () => store.locate(where()) });
+        });
       const text = hookText(project, {
         host: 'claude',
         id: input.session_id,

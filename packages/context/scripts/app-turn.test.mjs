@@ -544,7 +544,7 @@ test('spawn: the first turn runs in the work session with the TF slot; the place
   T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf1', host: 'codex', id: 'mgr' }));
   const who = { host: 'codex', id: 'mgr', project: dir };
   plan({ newId: 'cx-born' });
-  actions.spawn(who, { role: '작업', session: 's1', prompt: 'OK라고만 답하고 관리자에게 보고해' });
+  actions.spawn(who, { role: '작업', session: 's1', branch: 'w1', prompt: 'OK라고만 답하고 관리자에게 보고해' });
   const [first] = await until(() => log().length && log(), 'codex first turn');
   assert.deepEqual(first.argv, [
     'exec',
@@ -567,7 +567,7 @@ test('spawn: the first turn runs in the work session with the TF slot; the place
   plan();
   T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf2', host: 'claude', id: 'cm' }));
   sessions(dir, { host: 'claude' }).load({ name: 's1', conversation_id: 'cm' });
-  actions.spawn({ host: 'claude', id: 'cm', project: dir }, { role: '둘', session: 's1', prompt: '해 줘' });
+  actions.spawn({ host: 'claude', id: 'cm', project: dir }, { role: '둘', session: 's1', branch: 'w2', prompt: '해 줘' });
   const [claudeFirst] = await until(() => log().length && log(), 'claude first turn');
   const member = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf2/tf.json'), 'utf8')).members[0];
   assert.deepEqual(claudeFirst.argv, [
@@ -589,7 +589,7 @@ test('spawn: the first turn runs in the work session with the TF slot; the place
   await until(() => lockGone(dir, 'claude', member.id), 'claude released');
   // A start that gives no conversation: the line stays 막힘 with why, the manager told with the first words.
   plan({ result: 'silent' });
-  actions.spawn(who, { role: '셋', session: 's1', prompt: '못 뜰 일' });
+  actions.spawn(who, { role: '셋', session: 's1', branch: 'w3', prompt: '못 뜰 일' });
   const gone = await until(() => {
     const m = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf1/tf.json'), 'utf8')).members.find(
       (x) => x.role === '셋',
@@ -628,7 +628,7 @@ if (mode === 'fail') { console.error('앞 줄'); console.error('모바일챗 띄
   for (const tfSpawn of [null, { codex: [process.execPath, starter, 'ok'] }]) {
     setting(tfSpawn);
     plan();
-    const out = actions.spawn(who, { role: tfSpawn ? '명령줄2' : '명령줄', session: 's1', prompt: '해 줘' });
+    const out = actions.spawn(who, { role: tfSpawn ? '명령줄2' : '명령줄', session: 's1', branch: tfSpawn ? 'w4b' : 'w4', prompt: '해 줘' });
     assert.match(out, /^띄우는 중: /);
     const [first] = await until(() => log().length && log(), 'command line first turn');
     assert.deepEqual(first.argv.slice(0, 2), ['-p', '--session-id']);
@@ -640,7 +640,7 @@ if (mode === 'fail') { console.error('앞 줄'); console.error('모바일챗 띄
   // The project's starter for this app: run with the request last, the command line not at all.
   setting({ claude: [process.execPath, starter, 'ok'] });
   plan();
-  const out = actions.spawn(who, { role: '환경', session: 's1', prompt: '환경에서 해 줘' });
+  const out = actions.spawn(who, { role: '환경', session: 's1', branch: 'w5', prompt: '환경에서 해 줘' });
   assert.equal(
     out,
     "띄웠습니다: '환경'(이 프로젝트의 띄우기 명령). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.",
@@ -672,14 +672,16 @@ if (mode === 'fail') { console.error('앞 줄'); console.error('모바일챗 띄
     (({ id, slot }) => ({ id, slot }))(members().find((m) => m.role === '환경')),
     { id: place.id, slot: undefined },
   );
-  // A starter that fails: refused with its last line, the roster put back, no request left.
+  // A starter that fails: refused with its last line, its line left 막힘 on its branch, no request left.
   setting({ claude: [process.execPath, starter, 'fail'] });
   const before = members();
   assert.throws(
-    () => actions.spawn(who, { role: '실패', session: 's1', prompt: 'x' }),
-    (e) => e.code === 'E15' && e.message === '띄우지 못했습니다: 모바일챗 띄우기: 서버에 닿지 못했습니다. 명단은 되돌렸습니다.',
+    () => actions.spawn(who, { role: '실패', session: 's1', branch: 'w6', prompt: 'x' }),
+    (e) => e.code === 'E15' && e.message === '띄우지 못했습니다: 모바일챗 띄우기: 서버에 닿지 못했습니다. 줄은 막힘으로 남겼습니다. 고친 뒤 spawn --role로 다시 붙이세요.',
   );
-  assert.deepEqual(members(), before);
+  assert.deepEqual(members().slice(0, -1), before);
+  const left = members().at(-1);
+  assert.deepEqual([left.role, left.status, left.id, 'slot' in left, left.failed.why], ['실패', '막힘', null, false, '모바일챗 띄우기: 서버에 닿지 못했습니다']);
   assert.deepEqual(requests(), []);
 });
 
@@ -692,7 +694,7 @@ test('verbose json (the message list, a folder with verbose on): a spawn is fill
   // runNew: a Claude member whose first turn answers with the list.
   T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tfv2', host: 'claude', id: 'vm' }));
   plan({ verbose: true });
-  actions.spawn({ host: 'claude', id: 'vm', project: dir }, { role: '목록', session: 's1', prompt: '해 줘' });
+  actions.spawn({ host: 'claude', id: 'vm', project: dir }, { role: '목록', session: 's1', branch: 'w7', prompt: '해 줘' });
   const [first] = await until(() => log().length && log(), 'first turn');
   const id = first.argv[2];
   await until(() => lockGone(dir, 'claude', id), 'released');
@@ -824,7 +826,7 @@ console.log(JSON.stringify({ ok: true, conversationId: request.id, ...(request.m
     fs.writeFileSync(config, JSON.stringify({ ...base, tf_spawn: { claude: [process.execPath, starter, mode] } }));
   setting('new');
   assert.equal(
-    actions.spawn(who, { role: '가벼운', session: 's1', prompt: '해 줘', model: 'haiku', effort: 'low' }),
+    actions.spawn(who, { role: '가벼운', session: 's1', branch: 'w8', prompt: '해 줘', model: 'haiku', effort: 'low' }),
     "띄웠습니다: '가벼운'(이 프로젝트의 띄우기 명령, 모델 claude-haiku-5-5 · 추론 low). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.",
   );
   const got = JSON.parse(fs.readFileSync(kept, 'utf8'));
@@ -840,35 +842,35 @@ console.log(JSON.stringify({ ok: true, conversationId: request.id, ...(request.m
     return { answer: { ok: true, conversationId: request.id, model: 'claude-sonnet-5-5' } };
   };
   try {
-    actions.spawn(who, { role: '이미 참', session: 's1', prompt: '해 줘', model: 'sonnet' });
+    actions.spawn(who, { role: '이미 참', session: 's1', branch: 'w9', prompt: '해 줘', model: 'sonnet' });
   } finally {
     deps.startWith = was;
   }
   m = members().find((x) => x.role === '이미 참');
   assert.deepEqual([m.model, 'slot' in m], ['claude-sonnet-5-5', false]);
   // None given: nothing in the request, nothing on the line.
-  actions.spawn(who, { role: '기본', session: 's1', prompt: '해 줘' });
+  actions.spawn(who, { role: '기본', session: 's1', branch: 'w10', prompt: '해 줘' });
   assert.equal('model' in JSON.parse(fs.readFileSync(kept, 'utf8')), false);
   assert.equal('model' in members().find((x) => x.role === '기본'), false);
   // A starter from before 0.10.5 (it says no model): started on the app's default, told so, nothing on the line.
   setting('old');
   assert.match(
-    actions.spawn(who, { role: '옛', session: 's1', prompt: '해 줘', model: 'haiku', effort: 'low' }),
+    actions.spawn(who, { role: '옛', session: 's1', branch: 'w11', prompt: '해 줘', model: 'haiku', effort: 'low' }),
     /이 프로젝트의 띄우기 명령이 --model·--effort를 받지 않아\(0\.10\.5 전의 띄우기 명령\) 그 앱의 기본으로 떴습니다\.$/,
   );
   m = members().find((x) => x.role === '옛');
   assert.equal('model' in m || 'effort' in m, false);
-  // A name the app does not know: refused with the starter's words, the roster as it was.
+  // A name the app does not know: refused with the starter's words, the others as they were.
   setting('refuse');
   const before = members();
   assert.throws(
-    () => actions.spawn(who, { role: '모름', session: 's1', prompt: 'x', model: 'nope' }),
+    () => actions.spawn(who, { role: '모름', session: 's1', branch: 'w12', prompt: 'x', model: 'nope' }),
     (e) =>
       e.code === 'E15' &&
       e.message ===
-        "띄우지 못했습니다: 모바일챗 띄우기: 모르는 모델 'nope'입니다(띄우지 않음). 이 앱에서 고를 수 있는 모델: haiku, sonnet. 명단은 되돌렸습니다.",
+        "띄우지 못했습니다: 모바일챗 띄우기: 모르는 모델 'nope'입니다(띄우지 않음). 이 앱에서 고를 수 있는 모델: haiku, sonnet. 줄은 막힘으로 남겼습니다. 고친 뒤 spawn --role로 다시 붙이세요.",
   );
-  assert.deepEqual(members(), before);
+  assert.deepEqual(members().slice(0, -1), before);
 });
 
 test('0.10.5 the command line (no starter): each app starts the member on the chosen model and effort and keeps them on its resumed turns; a refused first turn leaves the line 막힘 and tells the manager', async () => {
@@ -880,7 +882,7 @@ test('0.10.5 the command line (no starter): each app starts the member on the ch
   const who = { host: 'codex', id: 'mgr5', project: dir };
   // Codex: -m and the model_reasoning_effort setting, first and resumed.
   plan({ newId: 'cx-5' });
-  actions.spawn(who, { role: '코덱스', session: 's1', prompt: '해 줘', model: 'gpt-x', effort: 'low' });
+  actions.spawn(who, { role: '코덱스', session: 's1', branch: 'w13', prompt: '해 줘', model: 'gpt-x', effort: 'low' });
   const [first] = await until(() => log().length && log(), 'codex first turn');
   assert.deepEqual(first.argv.slice(-5), ['-m', 'gpt-x', '-c', 'model_reasoning_effort="low"', '해 줘']);
   await until(() => tfJson().members[0].id === 'cx-5', 'filled');

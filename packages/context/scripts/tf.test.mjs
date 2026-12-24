@@ -233,7 +233,7 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
   assert.deepEqual([closed.recent[0].kind, closed.recent[0].text], ['끝남', 'TF 닫음: 다 함']);
   for (const args of [
     ['add', '--role', '둘', '--conversation', 'claude:b1'],
-    ['spawn', '--role', '둘', '--session', 's1', '--prompt', 'x'],
+    ['spawn', '--role', '둘', '--session', 's1', '--branch', 'w14', '--prompt', 'x'],
     ['board', '--part', 'goal', '--text', 'g'],
     ['close'],
     ['close', '--all', 'keep'],
@@ -484,13 +484,13 @@ test('T9 board: ask, answer, row ended twice — the asks empty, one decision an
   );
 });
 
-test('T10 spawn refused: first-run questions left (E12), session and prompt (E13, E14); a starter that throws (E15) puts the roster back', () => {
+test('T10 spawn refused: first-run questions left (E12), session and prompt (E13, E14); a starter that throws (E15) leaves the line 막힘', () => {
   const dir = project();
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
   const config = path.join(dir, '.head/config.json');
   fs.writeFileSync(config, JSON.stringify({ first_run: { setup: 'done' } }));
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--prompt', 'x'])),
+    refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--branch', 'w15', '--prompt', 'x'])),
     /^이 프로젝트에 첫 실행 질문이 남아 있어/,
   );
   fs.writeFileSync(
@@ -498,39 +498,42 @@ test('T10 spawn refused: first-run questions left (E12), session and prompt (E13
     JSON.stringify({ first_run: { setup: 'never_ask', method: 'never_ask', survey: 'never_ask' } }),
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 'none', '--prompt', 'x'])),
+    refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 'none', '--branch', 'w16', '--prompt', 'x'])),
     /^작업 세션 'none'이 없습니다\.$/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--prompt', ' '])),
+    refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--branch', 'w17', '--prompt', ' '])),
     /^첫 지시는 비어 있지 않고 100,000바이트 이하여야 합니다\.$/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--prompt', '가'.repeat(40000)])),
+    refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--branch', 'w18', '--prompt', '가'.repeat(40000)])),
     /100,000바이트/,
   );
-  const before = read(dir, 'tf1');
+  assert.deepEqual(read(dir, 'tf1').members, []);
   const was = deps.startNew;
   deps.startNew = () => new Error('시험 실패');
   try {
     assert.throws(
-      () => actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '작업', session: 's1', prompt: '해 줘' }),
-      (e) => e.code === 'E15' && e.message === '띄우지 못했습니다: 시험 실패. 명단은 되돌렸습니다.',
+      () => actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '작업', session: 's1', branch: 'w20', prompt: '해 줘' }),
+      (e) => e.code === 'E15' && e.message === '띄우지 못했습니다: 시험 실패. 줄은 막힘으로 남겼습니다. 고친 뒤 spawn --role로 다시 붙이세요.',
     );
   } finally {
     deps.startNew = was;
   }
-  assert.deepEqual(read(dir, 'tf1').members, before.members);
+  assert.deepEqual(
+    read(dir, 'tf1').members.map((m) => [m.role, m.status, m.id, m.failed.why]),
+    [['작업', '막힘', null, '시험 실패']],
+  );
   assert.deepEqual(
     fs.readdirSync(path.join(dir, '.head/state/turn')).filter((f) => f.startsWith('new-') && f.endsWith('.json')),
     [],
   );
-  // A starter that starts: the place and the owner-only request it reads.
+  // The line is taken up again by its name alone: the place and the owner-only request its starter reads.
   deps.startNew = () => null;
   try {
     const out = actions.spawn(
       { host: 'claude', id: 'm1', project: dir },
-      { role: '작업', session: 's1', prompt: '해 줘' },
+      { role: '작업', prompt: '해 줘' },
     );
     assert.equal(out, "띄우는 중: '작업'. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.");
   } finally {
@@ -1266,7 +1269,7 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
     ['--model', 'a'.repeat(81)],
   ])
     assert.match(
-      refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--prompt', 'x', flag, value])),
+      refused(tf(dir, 'claude', 'm1', ['spawn', '--role', '작업', '--session', 's1', '--branch', 'w19', '--prompt', 'x', flag, value])),
       new RegExp(`^${flag}에는 그 앱이 아는 이름 하나를 줍니다.*${flag}를 빼면 그 앱의 기본으로 뜹니다\\.$`),
     );
   assert.deepEqual(read(dir, 'tf1').members, before.members);
@@ -1276,14 +1279,14 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
     assert.equal(
       actions.spawn(
         { host: 'claude', id: 'm1', project: dir },
-        { role: '가벼운 일', session: 's1', prompt: '해 줘', model: 'haiku', effort: 'low' },
+        { role: '가벼운 일', session: 's1', branch: 'w22', prompt: '해 줘', model: 'haiku', effort: 'low' },
       ),
-      "띄우는 중: '가벼운 일'(모델 haiku · 추론 low). 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다. 그 앱이 이 이름을 모르면 첫 턴이 실패해 명단에서 빠지고 이 대화로 까닭이 옵니다.",
+      "띄우는 중: '가벼운 일'(모델 haiku · 추론 low). 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다. 그 앱이 이 이름을 모르면 첫 턴이 실패해 줄이 막힘으로 남고 이 대화로 까닭이 옵니다.",
     );
-    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', prompt: '해 줘' });
+    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', branch: 'w23', prompt: '해 줘' });
     actions.spawn(
       { host: 'claude', id: 'm1', project: dir },
-      { role: '강도만', session: 's1', prompt: '해 줘', effort: 'high' },
+      { role: '강도만', session: 's1', branch: 'w24', prompt: '해 줘', effort: 'high' },
     );
   } finally {
     deps.startNew = was;

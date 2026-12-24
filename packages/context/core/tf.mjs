@@ -106,7 +106,12 @@ export const E = {
     ),
   E13: (session) => fail('E13', `작업 세션 '${session}'이 없습니다.`),
   E14: () => fail('E14', '첫 지시는 비어 있지 않고 100,000바이트 이하여야 합니다.'),
-  E15: (cause) => fail('E15', `띄우지 못했습니다: ${cause}. 명단은 되돌렸습니다.`),
+  // stays: the line is kept as 막힘 (the start itself failed), else the roster is as it was.
+  E15: (cause, stays) =>
+    fail(
+      'E15',
+      `띄우지 못했습니다: ${String(cause).replace(/\.$/, '')}. ${stays ? '줄은 막힘으로 남겼습니다. 고친 뒤 spawn --role로 다시 붙이세요.' : '명단은 되돌렸습니다.'}`,
+    ),
   E16: () => fail('E16', '이 대화는 관리 TF에 속하지 않습니다.'),
   E17: () => fail('E17', '구성원은 "관리자" 주소만 받습니다.'),
   E18: (role) => fail('E18', `'${role}'은 아직 띄우는 중입니다. 첫 턴이 끝나면 주소가 생깁니다.`),
@@ -176,6 +181,32 @@ export const E = {
   E45: (flag, nth) =>
     fail('E45', `--${flag} ${nth}번째 값의 꼴이 맞지 않습니다. "${FORMS[flag]}"으로 씁니다.`),
   E46: (flag) => fail('E46', `--${flag}은 비워 둘 수 없습니다.`),
+  // Tracks: a member line is a work branch.
+  E47: () =>
+    fail(
+      'E47',
+      '새 트랙에는 --session과 --branch가 모두 필요합니다. 브랜치를 열 만큼 이어지지 않는 단발 일은 트랙으로 띄우지 말고 에이전트에 맡기세요. 있던 트랙을 이어 가려면 --role만 주세요.',
+    ),
+  E48: (branch) =>
+    fail(
+      'E48',
+      `브랜치 이름 '${branch}'을 줄 이름으로 쓸 수 없습니다(40자 초과, 금지 기호, 또는 이미 있는 이름). --role로 줄 이름을 따로 주세요.`,
+    ),
+  E49: (track, holder) =>
+    fail(
+      'E49',
+      `'${trackOf(track)}'는 이미 관리 TF '${holder.tf.title}'의 ${holder.member ? `'${holder.name}'` : holder.name}가 쓰고 있습니다. 한 브랜치는 한 트랙입니다. 이 TF의 트랙을 이어 가려면 spawn --role <줄>입니다.`,
+    ),
+  E50: (m) =>
+    fail(
+      'E50',
+      `'${m.role}'에는 이미 일하는 대화가 있습니다(${m.host}:${m.id}). 새 대화로 바꾸려면 먼저 wait --role ${m.role}로 닫으세요.`,
+    ),
+  E53: (role) =>
+    fail(
+      'E53',
+      `'${role}' 줄에 작업 브랜치가 없습니다. 그 대화가 다음 저장에서 자기 브랜치를 열면 줄에 적힙니다.`,
+    ),
 };
 // How the values of the repeated flags are written (status prints them back the same way).
 const FORMS = {
@@ -255,11 +286,16 @@ const otherOpen = (tfs, host, id, except) => {
 // A new role name: one line, at most 40 characters, not the manager's name, none of the marks the radar
 // reads (E6). Whether it is taken by another current member is asked where the member is known (taken()).
 const RADAR_MARKS = /[=*>!:[\]]/;
+const nameable = (role) =>
+  typeof role === 'string' &&
+  Boolean(role.trim()) &&
+  !/[\r\n]/.test(role) &&
+  role.trim().length <= 40 &&
+  role.trim() !== MANAGER &&
+  !RADAR_MARKS.test(role);
 export function checkRole(role) {
-  if (typeof role !== 'string' || !role.trim() || /[\r\n]/.test(role) || role.trim().length > 40) E.E6();
-  role = role.trim();
-  if (role === MANAGER || RADAR_MARKS.test(role)) E.E6();
-  return role;
+  if (!nameable(role)) E.E6();
+  return role.trim();
 }
 const taken = (tf, role) => current(tf).find((m) => m.role === role) || null;
 // A role as the radar writes it: its runs of spaces are one _ (a line of the radar is split by spaces).
@@ -533,10 +569,24 @@ export function choiceOf(value, flag) {
 // What a member line says of the model it was started on: '모델 haiku', '모델 haiku · 추론 low', '추론 low'; '' for none.
 export const modelLine = (m) =>
   [m?.model ? `모델 ${m.model}` : '', m?.effort ? `추론 ${m.effort}` : ''].filter(Boolean).join(' · ');
-// ②-5 spawn: an empty place for a conversation still being started (slot), with its request file.
+// The name of a new track's line: the one given, else its work branch's; one that cannot be a name (E6, E48).
+export function trackRole(tf, { role, branch }) {
+  if (role !== undefined) {
+    const name = checkRole(role);
+    if (taken(tf, name)) E.E6();
+    return name;
+  }
+  if (!nameable(branch) || taken(tf, branch)) E.E48(branch);
+  return branch;
+}
+// ②-5 spawn: an empty place for a conversation still being started (slot).
 // model, effort (0.10.5): what the manager chose, kept on the line when given.
-export function reserve(ctx, tf, { role, host, id, slot, session, model, effort }) {
-  if (taken(tf, role)) E.E6();
+export function reserve(ctx, tf, { role, host, id, slot, session, branch, model, effort }) {
+  if (branch) {
+    const holder = holderOf(ctx.tfs, { session, branch }, ctx.project);
+    if (holder) E.E49({ session, branch }, holder);
+  }
+  role = trackRole(tf, { role, branch });
   const at = nowIso();
   const member = {
     role,
@@ -544,7 +594,9 @@ export function reserve(ctx, tf, { role, host, id, slot, session, model, effort 
     id,
     previous: [],
     slot,
+    slot_at: at,
     session,
+    ...(branch ? { branch } : {}),
     how: 'spawned',
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
@@ -556,6 +608,31 @@ export function reserve(ctx, tf, { role, host, id, slot, session, model, effort 
   tf.members = [...(tf.members || []), member];
   ctx.save(tf);
   return member;
+}
+// A new conversation for a track there already: its line takes the slot of the one being started. A start still under
+// way is left alone (E18): its slot is younger than a starter may take, or its first turn runs. undo(ctx, tf) puts the
+// line back as it was, with no conversation.
+const STARTING = 180000;
+export function reseat(ctx, tf, given, { host, id, slot, model, effort }) {
+  const role = roleName(tf, given),
+    member = taken(tf, role);
+  if (!member) E.E11(role);
+  if (!member.branch) E.E53(role);
+  if (member.id && !member.slot) E.E50(member);
+  if (member.slot && (Date.now() - Date.parse(member.slot_at) < STARTING || running(ctx.project, member))) E.E18(role);
+  const { slot: _slot, slot_at: _slotAt, ...was } = structuredClone(member);
+  sit(member, { host, id });
+  const at = nowIso();
+  for (const key of ['model', 'effort']) delete member[key];
+  Object.assign(member, { slot, slot_at: at, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+  ctx.save(tf);
+  const undo = (ctx, tf) => {
+    const i = tf.members.findIndex((m) => m.slot === slot);
+    if (i < 0) return;
+    tf.members[i] = { ...was, id: null };
+    ctx.save(tf);
+  };
+  return { member, undo };
 }
 // 0.10.5: the model and effort the starter says the conversation actually got (an alias may come back as the model
 // it names); a value it does not say is left out. The line is found by its slot, or (its start hook already filled
@@ -605,15 +682,28 @@ export function fill(ctx, tf, { slot, host, id }) {
   ctx.save(tf);
   return member;
 }
-// A place's holder replaced by {host, id}: the old address goes to previous (once). When the app changed, the bare
-// ids already there were of the old app and get its name, so every entry still names one conversation.
-function moveHolder(holder, { host, id }) {
-  const was = { host: holder.host, id: holder.id };
-  const before = (holder.previous || []).map((entry) => {
-    const ref = was.host === host ? null : parsePreviousRef(entry, was.host);
+// A place's previous as a holder of the app `host` keeps it. When the app changed, the bare ids already there were of
+// the old app and get its name, so every entry still names one conversation.
+const previousFor = (holder, host) =>
+  (holder.previous || []).map((entry) => {
+    const ref = holder.host === host ? null : parsePreviousRef(entry, holder.host);
     return ref ? `${ref.host}:${ref.id}` : entry;
   });
-  holder.previous = [...new Set([...before, formatPreviousRef(was.host, was.id, host)])];
+// A conversation (its id null while it is being started) takes a track that has none: 진행 again, and a track like any
+// other from now on. Another app's: the model and effort of the one before go (that app's names).
+function sit(member, { host, id }) {
+  const at = nowIso();
+  if (member.host !== host) {
+    member.previous = previousFor(member, host);
+    delete member.model;
+    delete member.effort;
+  }
+  for (const key of ['waiting', 'failed', 'legacy']) delete member[key];
+  Object.assign(member, { host, id, status: '진행', status_at: at, updated_at: at });
+}
+// A place's holder replaced by {host, id}: the old address goes to previous (once).
+function moveHolder(holder, { host, id }) {
+  holder.previous = [...new Set([...previousFor(holder, host), formatPreviousRef(holder.host, holder.id, host)])];
   holder.host = host;
   holder.id = id;
 }
@@ -1325,6 +1415,43 @@ export function hookParts(project, { host, id, previous = [], slot, pluginRoot =
     if (who?.role === 'member') return text ? [memberText(project, tf, who.member, { pluginRoot })] : [];
   }
   return [];
+}
+// Where a conversation started for a track begins: {session, branch} of its line, found by its slot (<TF name>/<slot>)
+// or, once a start hook has filled the place, by its id; null when it has no such line. Reads only, so the parts of
+// one start that run side by side all get the same answer.
+export function slotPlace(project, { host, id, slot }) {
+  const [name, key] = typeof slot === 'string' ? slot.split('/') : [];
+  if (!key) return null;
+  try {
+    const tf = allTfs(project).find((t) => t.name === name && isOpen(t));
+    const line = tf && seated(tf).find((m) => m.host === host && (m.slot === key || (id && m.id === id)));
+    return line?.branch ? { session: line.session, branch: line.branch } : null;
+  } catch (error) {
+    console.error(`head-context: 관리 TF에서 시작할 자리를 읽지 못했습니다: ${error.message}`);
+    return null;
+  }
+}
+// A person's new conversation started on a track that has none becomes its conversation. For a first start only, of a
+// conversation with no slot, no conversation before it and no program running it: the caller sees to that. place():
+// where it starts ({session, stem}), asked only when an open TF has such a track. Returns whether it took one.
+export function attachVacant(project, { host, id, place }) {
+  if (!id || !ID.test(id)) return false;
+  const empty = (m) => vacant(m) && m.branch && !m.closing;
+  const free = (tfs) => tfs.filter(isOpen).some((tf) => current(tf).some(empty)) && !tfs.some((tf) => isOpen(tf) && roleOf(tf, host, id));
+  if (!free(allTfs(project))) return false;
+  const at = place();
+  if (!at) return false;
+  return withTf(project, (ctx) => {
+    if (!free(ctx.tfs)) return false;
+    for (const tf of ctx.tfs.filter(isOpen)) {
+      const line = current(tf).find((m) => empty(m) && m.session === at.session && m.branch === at.stem);
+      if (!line) continue;
+      sit(line, { host, id });
+      ctx.save(tf);
+      return true;
+    }
+    return false;
+  });
 }
 // The same as one text (a host that puts the tf part in as one output): the parts a blank line apart.
 export const hookText = (project, o) => hookParts(project, o).join('\n\n');

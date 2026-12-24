@@ -356,6 +356,15 @@ export function sessions(
       started,
     })}`;
   };
+  const requireOpenParent = (doc, above) => {
+    if (above === 'main') return;
+    const header = doc.headers.get(above);
+    if (!header) throw new Error('부모 작업 브랜치가 없습니다.');
+    if (!isOpen(header.status))
+      throw new Error(
+        `부모 작업 브랜치 '${above}'은 닫혀 있습니다(상태: ${header.status}). 그 아래에 열려면 먼저 attach해 다시 열거나 열린 상위 브랜치를 주세요.`,
+      );
+  };
   const todos = (name) => openTodos(directory(name));
   const trail = (g, conversation_id) => (conversation_id ? trailOf(g, conversationKey(host, conversation_id)) : []);
   const work = (g, name, stem, { count = RECENT_COUNT, limit = SUMMARY_LIMIT, conversation_id } = {}) =>
@@ -937,6 +946,30 @@ export function sessions(
       const before = connection(conversation_id);
       return withFixed(load({ name, conversation_id }), conversation_id, before);
     },
+    // A work branch made ready for a conversation still to come (a managed TF's track), no conversation moved: opened
+    // when there is none (under parent, main when left out), opened again when it is closed, left as it is when open;
+    // a dropped one is refused. Returns whether it was there already.
+    openTrack({ session, branch, goal, parent }) {
+      if (MAIN.includes(branch)) throw new Error('main/메인은 메인의 예약 이름입니다.');
+      validName(branch);
+      const above = parent === undefined || MAIN.includes(parent) ? 'main' : validName(parent);
+      if (oneLine(goal)) line(goal, 'goal');
+      return write(session, (doc) => {
+        const header = doc.headers.get(branch);
+        if (header?.status === ABANDONED)
+          throw new Error(`'${branch}'은 중단한 작업 브랜치입니다. 이어 갈 일이면 새 이름으로 여세요.`);
+        if (header)
+          return {
+            edits: header.status === OPEN ? [] : [[branch, (block) => withStatus(block, OPEN)]],
+            result: { existed: true },
+          };
+        requireOpenParent(doc, above);
+        return {
+          add: [declaration(doc, { session, name: branch, goal, parent: above, started: doc.stamp() })],
+          result: { existed: false },
+        };
+      });
+    },
     branch({ action, branch, parent, goal, conversation_id, reason }) {
       if (action === 'attach') {
         if (!branch) throw new Error('branch가 필요합니다.');
@@ -961,14 +994,7 @@ export function sessions(
         if (doc.headers.has(branch))
           throw new Error(`작업 브랜치 '${branch}'이 이미 있습니다. 이어 가려면 attach하세요.`);
         // A parent given by name is that branch or none; left out, it is where this conversation is.
-        if (above !== 'main') {
-          const header = doc.headers.get(above);
-          if (!header) throw new Error('부모 작업 브랜치가 없습니다.');
-          if (!isOpen(header.status))
-            throw new Error(
-              `부모 작업 브랜치 '${above}'은 닫혀 있습니다(상태: ${header.status}). 그 아래에 열려면 먼저 attach해 다시 열거나 열린 상위 브랜치를 주세요.`,
-            );
-        }
+        requireOpenParent(doc, above);
         const from = parent === undefined ? doc.openAt(bound.stem) : above;
         return {
           add: [declaration(doc, { session: bound.session, name: branch, goal, parent: from, started: doc.stamp() })],

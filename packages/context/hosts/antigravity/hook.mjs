@@ -20,7 +20,7 @@ import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
-import { activeTfSeats, hookParts, radarTurn, boardTurn } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, hookParts, radarTurn, boardTurn, slotPlace } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen, readFixedState } from '../../core/turn-tail.mjs';
 
@@ -240,10 +240,18 @@ export async function runHook() {
             if (request.branch !== undefined && !(inherited && store.names().includes(inherited)))
               store.load({ name: request.session, branch: request.branch, conversation_id: id });
           }
+          // A spawned member starts on its line's work branch.
+          const track = store.connection(id)?.session
+            ? null
+            : slotPlace(project, {
+                host: 'antigravity',
+                id,
+                slot: process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot,
+              });
           const where = {
             conversation_id: id,
-            session_name: process.env.HEAD_CONTEXT_SESSION || request?.session,
-            session_branch: request?.branch,
+            session_name: track?.session || process.env.HEAD_CONTEXT_SESSION || request?.session,
+            session_branch: track?.branch || request?.branch,
             origins: cleared ? [{ conversation_id: cleared, host: clearedHost, kind: 'clear' }] : [],
           };
           if (start && cleared)
@@ -325,14 +333,18 @@ export async function runHook() {
         if (clearedRecent) parts.push(clearedRecent);
         // A managed TF's manager gets its instructions and its radar (two steps; the radar unmarked, now
         // seen), a member its notice; the conversation a /clear left hands its TF place over, a spawned
-        // one fills its slot (the variable, or its start file's tf_slot).
+        // one fills its slot (the variable, or its start file's tf_slot). A person's new conversation started on the
+        // work branch of a track that has none takes that track.
+        const slot = process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot;
+        if (start && !slot && !cleared && process.env.AGENT_TASK_WORKER !== '1')
+          told(() => attachVacant(project, { host: 'antigravity', id, place: () => place }));
         try {
           parts.push(
             ...hookParts(project, {
               host: 'antigravity',
               id,
               previous: cleared ? [{ host: clearedHost, id: cleared }] : [],
-              slot: process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot,
+              slot,
               pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
             }),
           );

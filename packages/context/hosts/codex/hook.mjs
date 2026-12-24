@@ -14,7 +14,7 @@ import { writePresence, readPresence, engineFrom } from './threads.mjs';
 import { brokenNotice, inboxDir, migrateInbox, previousInboxChain, takeChain } from '../../core/inbox.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activeTfSeats, hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, slotPlace } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
@@ -42,7 +42,8 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 //   tf       — a managed TF's manager gets its instructions and its radar (unmarked, now seen), a member
 //     its short notice (core/tf.mjs hookText), on every start but a fork, resume included. A conversation
 //     that replaces one in the TF (a start file's previous) takes over its place; a spawned one
-//     fills its slot (HEAD_CONTEXT_TF_SLOT, or the start file's tf_slot).
+//     fills its slot (HEAD_CONTEXT_TF_SLOT, or the start file's tf_slot) and starts on that line's work branch. A
+//     person's new conversation started on the branch of a track without one takes it (core/tf.mjs attachVacant).
 // UserPromptSubmit:
 //   inbox        — messages other conversations left for this one while it could not be
 //     woken (its engine is not the shared one), and those still waiting for the conversations it replaced, of any
@@ -115,10 +116,15 @@ function startState(input) {
               startProblem = `head-context: 시작 파일을 쓰지 못했습니다: ${error.message}`;
             }
           const before = replacedOf(request);
+          // A spawned member starts on its line's work branch.
+          const slot = process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot,
+            track = store.connection(input.session_id)?.session
+              ? null
+              : slotPlace(project, { host: 'codex', id: input.session_id, slot });
           const where = {
             conversation_id: input.session_id,
-            session_name: process.env.HEAD_CONTEXT_SESSION || request?.session,
-            session_branch: request?.branch,
+            session_name: track?.session || process.env.HEAD_CONTEXT_SESSION || request?.session,
+            session_branch: track?.branch || request?.branch,
             origins: before ? [{ conversation_id: before.id, host: before.host, kind: 'clear' }] : [],
           };
           shared = { value: { store, request, startProblem, where } };
@@ -149,12 +155,25 @@ function startPart(name, s) {
       } catch {
         /* a bad start file is told by the session part */
       }
+    const slot = process.env.HEAD_CONTEXT_TF_SLOT || start?.tf_slot;
+    // A person's new conversation started on the work branch of a track that has none takes that track.
+    if (source === 'startup' && !slot && !start?.previous && process.env.AGENT_TASK_WORKER !== '1')
+      told(() =>
+        attachVacant(project, {
+          host: 'codex',
+          id,
+          place: () => {
+            const { store, where } = s.shared();
+            return store.locate(where);
+          },
+        }),
+      );
     return (
       hookText(project, {
         host: 'codex',
         id,
         previous: [replacedOf(start)].filter(Boolean),
-        slot: process.env.HEAD_CONTEXT_TF_SLOT || start?.tf_slot,
+        slot,
         pluginRoot: PLUGIN_ROOT,
       }) || null
     );
