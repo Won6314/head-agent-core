@@ -3,7 +3,7 @@ import path from 'node:path';
 import { HOST_RE, ID_RE, locations, readState, recordFile } from '../core/storage.mjs';
 import { transcriptsOf as claudeTranscriptsOf } from './claude/process.mjs';
 import { recentPart as claudeRecent } from './claude/recent.mjs';
-import { recentPart as codexRecent } from './codex/recent.mjs';
+import { recentPart as codexRecent, rolloutAt } from './codex/recent.mjs';
 import { registered as codexRegistered } from './codex/register.mjs';
 import { recentPart as agyRecent, steps as agySteps } from './antigravity/transcript.mjs';
 import { appData as agyAppData } from './antigravity/wake-key.mjs';
@@ -13,8 +13,13 @@ import { appData as agyAppData } from './antigravity/wake-key.mjs';
 // Node still gives them), and the imports are literal so that scripts/build-codex.mjs takes every parser along.
 
 // Where the conversation's record is: the path given, the one on its connection record, else the app's own place for
-// it (fallbackTranscript: where a Claude caller expects it, used when it is there). null when there is no telling.
-export function resolveTranscriptPath(project, { host, id, transcriptPath, fallbackTranscript } = {}) {
+// it (fallbackTranscript: where a Claude caller expects it, used when it is there); a Codex one archived since, where it
+// went. null when there is no telling.
+export function resolveTranscriptPath(project, target = {}) {
+  const file = recordedPath(project, target);
+  return target.host === 'codex' ? rolloutAt(file) : file;
+}
+function recordedPath(project, { host, id, transcriptPath, fallbackTranscript }) {
   if (transcriptPath) return transcriptPath;
   if (!HOST_RE.test(host ?? '') || !ID_RE.test(id ?? '')) return null;
   try {

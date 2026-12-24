@@ -3,6 +3,7 @@ import { socketThere } from '../../core/platform.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
 import { readTail } from '../../core/storage.mjs';
 import { restoreRead } from '../../core/instruction.mjs';
+import { rolloutAt } from './recent.mjs';
 import { isCodexProcess, readPresence } from './threads.mjs';
 
 // Codex for the command-line turn (core/app-turn.mjs). A conversation run from a terminal is one
@@ -49,7 +50,7 @@ function firstEnd(lines, startedAt) {
   return { closed: null, earliest };
 }
 export function turnClosed(project, id, active) {
-  const file = readPresence(project, id)?.transcript_path;
+  const file = rolloutAt(readPresence(project, id)?.transcript_path);
   if (!file) return null;
   const whole = fs.statSync(file).size <= ROLLOUT_TAIL;
   const tail = readTail(file, ROLLOUT_TAIL);
