@@ -374,6 +374,20 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
 
+## 0.12.1에서 바뀐 것
+
+- 코어 지침(`HEAD_CORE.md`): 제안·결과물에 대한 지적·질문·의견을 받으면 바뀐 계획을 먼저 맞춘 뒤 실행한다는 독립 원리(`Align a revised proposal before executing.`)를 신설하고, `Use separate contexts for detailed work.`를 출처 위치 포함 요약 조사 위임 + 필요 시 원문 직독 분업 기준으로 보정했다(`How context works` 중복 어구 압축 포함, ≤ 9,000자).
+- 서버 안내문·도구(`core/mcp.mjs`, `core/recovery.mjs`, `core/sessions.mjs`, `hosts/claude/hook.mjs`):
+  - 미연결 대화의 단순 1회성 질문·조회에는 `start-job`·`list` 로드를 강제하지 않게 좁혔고, `memory`는 단독 상시 교정·확정 선호는 즉시 기록하되 검토 중인 초안·제안 지적은 수정 초안에 먼저 반영하고 합의 뒤 기록하게 구분했다.
+  - Antigravity 전용 안내에 핵심 4도구(`read`·`list`·`save`·`todo`) 인자 요약을 넣어 첫 호출 전 스키마 `.json` 개별 읽기 왕복을 없앴다(세 앱 안내문 모두 ≤ 3,800자).
+  - `list` 기본 출력을 4,500자 이하로 제한하고(`그 외 N개 — list(all: true)`) `all: true`로 전체 조회를 지원해 Antigravity ~6KB 파일 빠짐 2왕복을 해소했다.
+  - 시작 주입 `context.md` 본문에 `## context.md (전체)` 헤더를 붙여(잘림 시 `## context.md (일부)`) 짧은 세션의 동일 파일 재읽기를 막았다.
+- 스킬(`research`, `start-job`, `tf-manager`):
+  - `research/SKILL.md`: 다중 파일·로그 탐색·요약 조사는 출처 위치(`파일:줄`·절·기록 ID)를 붙여 순정 서브에이전트에 위임하고, 요약이 부실·의심스럽거나 결정이 걸린 구절 및 요약 시 요점을 잃는 대상은 직접 읽도록 개편했다.
+  - `start-job/SKILL.md`: 미연결 단발 질문 예외, 세션 제안 교정 시 문구 재확인, 순정 에이전트 우선·이종 성향 교차 호출·다중 트랙 자율 관리 TF 기준을 반영했다.
+  - `tf-manager/SKILL.md`: 다중 지속 트랙의 관리 TF 자율 승격(`promote`) 및 통합 완료 구성원 자율 종료(`remove --close`)를 명시했다.
+- 기록 색인은 그대로 `VERSION = 7`이다.
+
 ## 0.12.0에서 바뀐 것
 
 - 컨텍스트 알림: 마지막 저장이나 알림 뒤로 컨텍스트가 10만 토큰 넘게 늘면 다음 턴 시작에 저장을 권한다(`core/turn-tail.mjs`, `.head/state/turn-tail/`). 늘지 않은 턴에는 아무것도 넣지 않는다.

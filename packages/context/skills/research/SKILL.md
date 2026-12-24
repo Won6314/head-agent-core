@@ -5,17 +5,18 @@ description: Read when starting to gather facts a judgment will use, and when st
 
 # Research
 
-Research is done in two ways, depending on whether what to find is settled. If you can say what you are looking for and can guess where the answer is, it is research where what to find is settled. These are questions like what this document says, what the point of this page is, or how to do this with this library. For such research, reading directly is the default, and it is delegated to one agent only when there is a lot to read (Section 1). A question where candidates appear only once you look is exploration where no one knows what will turn up. These are questions like a solution, candidate ways to implement, or the cause of a problem whose cause is unknown. Such exploration is delegated separately to several agents that do not know of each other, regardless of the amount of material (Section 2). Either way, results are received with a source attached to each item and confirmed by comparing against the primary source (Section 3).
+Research splits along two axes: whether the target is known or open-ended, and whether a summary suffices or primary reading is required. Searching across files, records, or logs to locate facts or summarize material goes to a subagent that attaches the exact source location to every item, keeping raw search noise out of the judging context; whenever a returned summary is thin, inconsistent, doubtful, or carries the judgment, read that primary passage directly at once (Section 1). Read directly from the start when summarizing would lose what matters or when the target is already narrowed to a short primary source (Section 1). Open exploration where candidates appear only once you look goes separately to several independent contexts—using different model families where cross-model tools are available and distinct reasoning tendencies help—that cannot see each other (Section 2). Either way, results are received with a source attached to each item and confirmed against the primary source when needed (Section 3).
 
-## 1. For Research Where What to Find Is Settled, Reading Directly Is the Default
+## 1. Delegate Summary Surveys with Source Locations, and Read Directly What Should Not Be Summarized
 
 **Rationale**
-Facts obtained through research become the premise of later judgments. A result that someone else read and summarized looks like fact even when it is wrong, and once it becomes the premise of a judgment no one checks it again, which leads to hallucination. Reading and confirming the primary source yourself is wrong less often, and when it is wrong you can trace back where it was misread. But the more there is to read, the more the context fills with detail, and the harder it becomes to keep the context a judgment needs. So whether to read directly is decided by how much there is to read.
+Sweeping multiple files, long codebases, or raw logs inside the main conversation fills the judging context with search noise and narrows later decisions. At the same time, an untraceable summary looks like fact even when wrong. Delegating the sweep while requiring an exact source location (`file:line`, section, record ID) on every finding keeps the main context light and lets HEAD verify any critical or doubtful point directly in the primary source.
 
 **Rules**
-- Read directly the primary sources a judgment will use. If there are work records, look in the records first; then, if the project has a set starting point for investigation (such as a product graph), narrow there which primary sources to read; then read those sources (files, code, documents, web pages).
-- Before reading, first look at the list and size of what is to be read (number of files, pages, records). If there is so much that reading it directly would make it hard to keep the context a judgment needs, delegate to one agent. When delegating, set the question and where to read.
-- If the size cannot be known in advance, read a part, then estimate the remaining amount and decide.
+- Delegate multi-file, log, or record searches and summary surveys to a subagent (using this app's built-in subagent tool first), requiring the exact source location on every returned item and separating observed facts, inferences, and unfound items.
+- If a returned summary is thin, self-contradictory, or suspicious, or if a specific passage carries the decision, open and read that primary source directly right away.
+- Read directly from the start when a summary would strip away what the judgment needs (such as tone, phrasing, visual/UX flow, or a short step-by-step live diagnosis where each compact output picks the next command) or when the target is already narrowed to 1–2 short passages.
+- If there are work records or a project investigation entry point (such as a product graph), start there before sweeping raw files.
 
 **Scope**
 - Used for: when HEAD looks in the primary sources for facts to use in a judgment, a plan, or an answer.
@@ -27,7 +28,7 @@ Facts obtained through research become the premise of later judgments. A result 
 When exploration where no one knows what will turn up is done in only one context, it finds only variations of the ideas that have already come up. The longer a context has handled one problem, the more easily it is stuck in the direction it first saw, and the harder it is for it to notice by itself. This holds even when there is little material. When the work is delegated separately to several agents that cannot see each other's content, each looks for an answer from a different direction. If the brief states the option HEAD has thought of, all of them explore on the basis of that option, and delegating separately to several loses its point.
 
 **Rules**
-- Delegate the same question separately to several agents that do not know of each other. Have each start in a new context, and use different models too where available.
+- Delegate the same question separately to several agents that do not know of each other. Have each start in a new context, using different model families where cross-model tools are available and distinct reasoning tendencies help.
 - Give each the problem, goal, and constraints. If there are confirmed facts that will be the starting point of the exploration, give them as well. The option HEAD thought of beforehand is not written in the brief; it is set alongside and looked at when the results come back and are compared.
 - Sort the returned options into those several produced together, those only one produced, and those that conflict with one another. Present to the user only the options where the conclusion changes with the choice, together with a recommendation.
 
