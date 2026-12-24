@@ -1768,8 +1768,11 @@ function inLine(project, tf) {
 }
 // Whether the manager's last radar had this line as one to go on with now (its date has come), for whoever else would
 // tell it (scripts/todo-due.mjs).
-export const dueSeen = (project, tf, m) =>
-  Boolean(seenOf(project, tf, tf.manager?.host, tf.manager?.id)?.mem?.[m.role]?.includes('~due'));
+export const dueSeen = (project, tf, m) => {
+  const token = seenOf(project, tf, tf.manager?.host, tf.manager?.id)?.mem?.[m.role],
+    { due } = trackFacts(project, m).todo || {};
+  return Boolean(token?.includes('~due') && due && token.includes(`,${due.slice(5)}`));
+};
 // The radar a manager gets with its instructions (the start hook, promote): unmarked, and now seen. A radar that
 // cannot be read fails the caller (a start hook part tells it in one line); one not marked seen comes once more.
 export function startRadar(project, given, who) {
