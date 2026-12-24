@@ -537,7 +537,7 @@ test('result lines are kept to the last 500', async () => {
   assert.equal(rows[0].n, 1);
 });
 
-test('spawn: the first turn runs in the work session with the TF slot; the place is filled (Claude by its given id, Codex by its answer); a failure lets it go and tells the manager', async () => {
+test('spawn: the first turn runs in the work session with the TF slot; the place is filled (Claude by its given id, Codex by its answer); a failure leaves it 막힘 and tells the manager', async () => {
   const dir = project();
   sessions(dir, { host: 'codex' }).load({ name: 's1', conversation_id: 'mgr' });
   codexWindow(dir, 'mgr');
@@ -587,16 +587,16 @@ test('spawn: the first turn runs in the work session with the TF slot; the place
     'claude filled',
   );
   await until(() => lockGone(dir, 'claude', member.id), 'claude released');
-  // A start that gives no conversation: the place is let go, the manager told with the first words.
+  // A start that gives no conversation: the line stays 막힘 with why, the manager told with the first words.
   plan({ result: 'silent' });
   actions.spawn(who, { role: '셋', session: 's1', prompt: '못 뜰 일' });
   const gone = await until(() => {
     const m = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf1/tf.json'), 'utf8')).members.find(
       (x) => x.role === '셋',
     );
-    return m.removed_at && m;
-  }, 'let go');
-  assert.match(gone.removed_reason, /^띄우기 실패: /);
+    return m.failed && m;
+  }, 'failed');
+  assert.deepEqual([gone.status, gone.id, 'slot' in gone], ['막힘', null, false]);
   const told = await until(() => {
     const got = drain(dir, 'mgr');
     return got.length && got;
@@ -734,7 +734,8 @@ test('a first turn that gives no id: the notice, the place and a state/turn line
   assert.match(calls[1].argv.at(-1), /첫 턴 동안 보낸 말/);
   const want = /^띄우기 실패: 결과에서 대화 ID를 읽지 못했습니다 \(종료 코드 0 · stdout 끝: 앞 줄 ⏎ \{"type":"result","is_error":false,"result":"done"\} · stderr 끝: 경고 한 줄\)$/;
   const place = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tfn/tf.json'), 'utf8')).members[0];
-  assert.match(place.removed_reason, want);
+  assert.deepEqual([place.status, place.id, 'slot' in place], ['막힘', null, false]);
+  assert.match(`띄우기 실패: ${place.failed.why}`, want);
   const told = drain(dir, 'nmgr');
   assert.equal(told.length, 1);
   assert.match(told[0].text, /^`claude:11111111` 대화에 메시지를 넣지 못했습니다: 띄우기 실패: 결과에서 대화 ID를 읽지 못했습니다 \(종료 코드 0 · /);
@@ -870,7 +871,7 @@ console.log(JSON.stringify({ ok: true, conversationId: request.id, ...(request.m
   assert.deepEqual(members(), before);
 });
 
-test('0.10.5 the command line (no starter): each app starts the member on the chosen model and effort and keeps them on its resumed turns; a refused first turn lets the place go and tells the manager', async () => {
+test('0.10.5 the command line (no starter): each app starts the member on the chosen model and effort and keeps them on its resumed turns; a refused first turn leaves the line 막힘 and tells the manager', async () => {
   const dir = project();
   sessions(dir, { host: 'codex' }).load({ name: 's1', conversation_id: 'mgr5' });
   codexWindow(dir, 'mgr5');
@@ -907,7 +908,7 @@ test('0.10.5 the command line (no starter): each app starts the member on the ch
     for (const args of [adapter.newArgs({ id: 'i', prompt: 'p' }), adapter.resumeArgs({ id: 'i', message: 'p' })])
       assert.equal(args.includes('--model') || args.includes('--effort'), false, host);
   }
-  // Claude through runNew: the flags before the prompt; a first turn that fails on the chosen name lets the place go.
+  // Claude through runNew: the flags before the prompt; a first turn that fails on the chosen name leaves the line 막힘.
   T.withTf(dir, (ctx) => T.promote(ctx, { name: 'tf7', host: 'codex', id: 'mgr7' }));
   sessions(dir, { host: 'codex' }).load({ name: 's1', conversation_id: 'mgr7' });
   codexWindow(dir, 'mgr7');
@@ -924,8 +925,7 @@ test('0.10.5 the command line (no starter): each app starts the member on the ch
   const call = log()[0].argv;
   assert.deepEqual(call.slice(-4), ['--model', 'nope', '--', '첫 지시']);
   const place = JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf7/tf.json'), 'utf8')).members[0];
-  assert.equal(place.removed_reason, '띄우기 실패: 모델 nope로 첫 턴이 실패함: 시험 오류');
-  assert.equal(T.current(T.allTfs(dir).find((t) => t.name === 'tf7')).length, 0, 'not on the roster');
+  assert.deepEqual([place.status, place.id, place.failed.why], ['막힘', id, '모델 nope로 첫 턴이 실패함: 시험 오류']);
   const told = await until(() => {
     const got = drain(dir, 'mgr7');
     return got.length && got;
@@ -939,5 +939,5 @@ test('0.10.5 the command line (no starter): each app starts the member on the ch
   plan({ newResult: 'fail' });
   await runNew(dir, slot2);
   const kept = T.current(T.allTfs(dir).find((t) => t.name === 'tf7'));
-  assert.deepEqual(kept.map((m) => [m.role, m.id]), [['기본', id2]]);
+  assert.deepEqual(kept.map((m) => [m.role, m.id, m.status]), [['모름', id, '막힘'], ['기본', id2, '진행']]);
 });

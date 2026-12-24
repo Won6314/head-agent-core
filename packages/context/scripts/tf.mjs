@@ -177,17 +177,16 @@ const addressOf = (who) => `${who.host}:${who.id}`;
 // What runs outside this process; a test replaces it.
 export const deps = { startNew, startWith, closeWith, heldNow };
 
-// 0.10.4 remove --close: which member and what becomes of its conversation. One member, one choice, no default.
+// 0.10.4 remove: which member, and with --close or --keep what becomes of its conversation. One member, one choice.
 function removal(o) {
   const close = Object.hasOwn(o, 'close'),
     keep = Object.hasOwn(o, 'keep');
-  if (!close && !keep) T.E.E30();
-  const named = listOf(close ? o.close : o.keep);
+  const named = listOf(close ? o.close : keep ? o.keep : undefined);
   if (named.length > 1) T.E.E30();
   const role = named[0] || String(o.role ?? '').trim();
   if (close && keep) T.E.E32(role);
   if (!role || (named[0] && given(o.role) && String(o.role).trim() !== named[0])) T.E.E30();
-  return { role, left: close ? 'closed' : 'kept' };
+  return { role, left: close ? 'closed' : keep ? 'kept' : null };
 }
 const given = (value) => value !== undefined && String(value).trim() !== '';
 // Close a member's conversation the way the one holding it can (0.10.4). Never forced: a turn running, or an app or
@@ -269,7 +268,7 @@ export const actions = {
     if (all !== null && !Object.hasOwn(T.LEFT, all)) T.E.E34();
     const closing = listOf(o.close),
       keeping = listOf(o.keep);
-    // Each current member's choice, named or by --all; none left out (E31), none twice (E32), none unknown (E11).
+    // The choice for each member with a conversation, named or by --all; none left out (E31), none twice (E32), none unknown (E11).
     const { tf, members, left } = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
       const members = T.current(tf);
@@ -285,11 +284,12 @@ export const actions = {
           left[role] = value;
         }
       for (const m of members) if (!left[m.role] && all) left[m.role] = T.LEFT[all];
-      const open = members.filter((m) => !left[m.role]).map((m) => m.role);
+      const open = members.filter((m) => !T.vacant(m) && !left[m.role]).map((m) => m.role);
       if (open.length) T.E.E31(open);
       return { tf, members, left };
     });
-    const toClose = members.filter((m) => left[m.role] === 'closed');
+    const workers = members.filter((m) => !T.vacant(m));
+    const toClose = workers.filter((m) => left[m.role] === 'closed');
     // A turn running on one to close: nothing is closed and the TF stays open.
     for (const m of toClose)
       if (T.running(who.project, m))
@@ -309,7 +309,7 @@ export const actions = {
             T.removeMember(ctx, again, c.member.role, reason || 'TF 닫기', 'closed');
         return null;
       }
-      T.close(ctx, again, reason, left);
+      T.close(ctx, again, reason);
       return again;
     });
     if (!done) {
@@ -321,9 +321,10 @@ export const actions = {
         `${failed.length > 1 ? `(닫지 못한 구성원 ${failed.length}: ${failed.map((x) => `'${x.member.role}'`).join(', ')}) ` : ''}${gone}나머지 구성원과 TF는 그대로 열려 있습니다. 그 대화가 쉴 때 다시 close 하거나 --keep으로 남기세요.`,
       );
     }
-    const kept = members.filter((m) => left[m.role] === 'kept');
+    const kept = workers.filter((m) => left[m.role] === 'kept');
     const lines = [
-      `관리 TF '${done.title}'을 닫았습니다. 구성원은 모두 명단에서 풀렸고(기록은 남음) 현황판은 닫힘으로 남습니다.`,
+      `관리 TF '${done.title}'을 닫았습니다. 구성원은 모두 명단에서 풀렸고 현황판은 닫힘으로 남습니다.`,
+      ...T.leftOpen(who.project, members),
       ...(closed.length ? [`대화를 닫은 구성원: ${closed.map((c) => `'${c.member.role}'(${c.how})`).join(', ')}. 닫은 대화에는 안내를 보내지 않습니다.`] : []),
       ...(kept.length
         ? [
@@ -359,22 +360,26 @@ export const actions = {
     const reason = optionalLine(o.reason, 'reason');
     const { role: named, left } = removal(o);
     const role = T.roleName(was, named);
-    if (left === 'kept') {
-      const { tf, member } = T.withTf(who.project, (ctx) => {
-        const { tf } = mine(ctx, who);
-        return { tf, member: T.removeMember(ctx, tf, role, reason, 'kept') };
-      });
-      const note = `'${member.role}'을 명단에서만 풀었습니다. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다.`;
-      const text = T.releasedText(tf);
-      return member.id ? `${note}\n\n${text}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.` : `${note}\n\n${text}`;
-    }
-    // Close: the conversation first; only a closed one leaves the roster (not closed: the roster stays as it was).
-    const { tf, member } = T.withTf(who.project, (ctx) => {
+    // A line with no conversation has nothing to close or keep. One to close stays on the roster until it is closed.
+    const { tf, member, gone } = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
       const member = T.current(tf).find((m) => m.role === role);
       if (!member) T.E.E11(role);
-      return { tf, member };
+      const vacant = T.vacant(member);
+      if (!vacant && !left) T.E.E30();
+      const gone = vacant || left === 'kept';
+      if (gone) T.removeMember(ctx, tf, role, reason, vacant ? null : left);
+      return { tf, member, gone };
     });
+    const open = T.leftOpen(who.project, [member])
+      .map((l) => `\n${l}`)
+      .join('');
+    if (T.vacant(member)) return `'${role}'을 명단에서 뺐습니다.${open}`;
+    if (gone) {
+      const note = `'${role}'을 명단에서만 풀었습니다. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다.${open}`;
+      const text = T.releasedText(was);
+      return member.id ? `${note}\n\n${text}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.` : `${note}\n\n${text}`;
+    }
     const r = closeConversation(who.project, tf, member);
     if (!r.closed)
       T.E.E33(
@@ -386,7 +391,7 @@ export const actions = {
       const again = mine(ctx, who).tf;
       if (T.current(again).some((m) => m.role === role)) T.removeMember(ctx, again, role, reason, 'closed');
     });
-    return `'${role}'을 명단에서 풀고 그 대화를 닫았습니다(${r.how}). 닫은 대화에는 풀림 안내를 보내지 않습니다.`;
+    return `'${role}'을 명단에서 풀고 그 대화를 닫았습니다(${r.how}). 닫은 대화에는 풀림 안내를 보내지 않습니다.${open}`;
   },
   spawn(who, o) {
     T.withTf(who.project, (ctx) => mine(ctx, who));
@@ -460,13 +465,15 @@ export const actions = {
     return `띄우는 중: '${role}'${asked ? `(${asked})` : ''}. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${asked ? ' 그 앱이 이 이름을 모르면 첫 턴이 실패해 명단에서 빠지고 이 대화로 까닭이 옵니다.' : ''}`;
   },
   board(who, o) {
-    const { did, tf } = T.withTf(who.project, (ctx) => {
+    const { did, tf, saw } = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
-      return { did: T.boardLine(ctx, tf, o.part, o), tf };
+      const saw = T.sawAll(who.project, tf, who);
+      return { did: T.boardLine(ctx, tf, o.part, o), tf, saw };
     });
     if (did === 'same') return '바뀐 것이 없습니다.';
-    // The manager has the whole TF counted in this answer: its next turn gets no radar for this change.
-    T.seeTf(who.project, tf, who);
+    // The answer counts the TF: a manager that had seen everything before this change has seen it now too. Otherwise
+    // what it had not seen comes in the next turn's radar.
+    if (saw) T.seeTf(who.project, tf, who);
     return T.radarAck(tf, o.part);
   },
   // 0.10.4: the marked things still waiting on the person, in every open TF of this project (or one), for whoever tells

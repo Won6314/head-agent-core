@@ -229,10 +229,8 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
   const closed = read(dir, 'tf1');
   assert.equal(closed.status, 'closed');
   assert.deepEqual(closed.asks, []);
-  assert.equal(closed.members[0].removed_reason, '다 함');
-  assert.equal(closed.members[0].left, 'kept');
-  assert.ok(closed.members[0].removed_at);
-  assert.deepEqual(closed.recent[0].kind, '끝남');
+  assert.deepEqual(closed.members, []);
+  assert.deepEqual([closed.recent[0].kind, closed.recent[0].text], ['끝남', 'TF 닫음: 다 함']);
   for (const args of [
     ['add', '--role', '둘', '--conversation', 'claude:b1'],
     ['spawn', '--role', '둘', '--session', 's1', '--prompt', 'x'],
@@ -248,13 +246,12 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
   // The member that was let go is in no TF now.
   assert.match(refused(tf(dir, 'claude', 'b1', ['status'])), /^이 대화는 관리 TF에 속하지 않습니다\.$/);
   assert.match(fs.readFileSync(path.join(dir, '.head/tf/tf1/board.js'), 'utf8'), /"status":"closed"/);
-  // Promote again: open again under this manager; the old member line stays let go.
+  // Promote again: open again under this manager.
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
   assert.equal(read(dir, 'tf1').status, 'open');
-  assert.ok(read(dir, 'tf1').members[0].removed_at);
 });
 
-test('T6 a member of another TF: E10; let go, then bound to the other — the old line keeps removed_at', () => {
+test('T6 a member of another TF: E10; let go, then bound to the other — the old line is gone, one line of it in recent', () => {
   const dir = project();
   for (const id of ['x1', 'm2']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
@@ -270,10 +267,10 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
   const added = ok(tf(dir, 'claude', 'm2', ['add', '--role', '작업', '--conversation', 'claude:x1']));
   assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- .*지금 관리자 주소: claude:m2 /);
   assert.match(added, /주소: claude:x1\n이 주소로 위 안내를 보내세요\./);
-  assert.equal(read(dir, 'tf1').members[0].removed_reason, '옮김');
+  assert.deepEqual(read(dir, 'tf1').members, []);
+  assert.match(read(dir, 'tf1').recent[0].text, /^작업.* · 대화 남김 · 옮김$/);
   assert.equal(read(dir, 'tf2').members[0].how, 'bound');
   assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--keep', '작업'])), /^이 TF에 '작업' 구성원이 없습니다\.$/);
-  assert.equal(read(dir, 'tf1').members[0].left, 'kept');
 });
 
 test('T7 a spawned place is filled by the first start hook (HEAD_CONTEXT_TF_SLOT) once; the member notice', () => {
@@ -952,15 +949,13 @@ test('0.10.4 remove: no choice is refused with both choices (E30, E32); --close 
   // Close: a conversation nothing runs (a command-line one between turns) has no process to close.
   const closed = ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', '--reason', '끝']));
   assert.equal(closed.trim(), "'하나'을 명단에서 풀고 그 대화를 닫았습니다(도는 프로세스가 없음). 닫은 대화에는 풀림 안내를 보내지 않습니다.");
-  const one = read(dir, 'tf1').members.find((m) => m.role === '하나');
-  assert.ok(one.removed_at);
-  assert.equal(one.left, 'closed');
-  assert.equal(one.removed_reason, '끝');
+  assert.deepEqual(read(dir, 'tf1').members.map((m) => m.role), ['둘']);
+  assert.match(read(dir, 'tf1').recent[0].text, /^하나.* · 대화 닫음 · 끝$/);
   // --role with an empty --keep at the end is the same member.
   const kept = ok(tf(dir, 'claude', 'm1', ['remove', '--role', '둘', '--keep']));
   assert.match(kept, /^'둘'을 명단에서만 풀었습니다\. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다\.\n\n관리 TF 'tf1'에서 풀렸습니다\./);
   assert.match(kept, /주소: claude:b2\n이 주소로 위 안내를 보내세요\./);
-  assert.equal(read(dir, 'tf1').members.find((m) => m.role === '둘').left, 'kept');
+  assert.deepEqual(read(dir, 'tf1').members, []);
 });
 
 test('0.10.4 remove --close never forces: a turn running or a process holding it is told and the roster stays', () => {
@@ -1018,7 +1013,7 @@ test('0.10.4 the project closer (tf_close.<host>): it closes what it holds, refu
     refused(tf(dir, 'claude', 'm1', ['remove', '--close', '둘'])),
     /^'둘'의 대화를 닫지 못했습니다: 모바일챗 닫기: 대화가 턴을 돌고 있습니다\. 명단은 그대로입니다/,
   );
-  assert.ok(!read(dir, 'tf1').members.find((m) => m.role === '둘').removed_at);
+  assert.ok(read(dir, 'tf1').members.find((m) => m.role === '둘'));
   // Not held there and nothing else holds it: no process to close.
   assert.match(ok(tf(dir, 'claude', 'm1', ['remove', '--close', '셋'])), /\(도는 프로세스가 없음\)/);
   // The request files are gone.
@@ -1054,12 +1049,8 @@ test('0.10.4 close: each member closed or kept (E31 names the ones left out, --a
   let now = read(dir, 'tf1');
   assert.equal(now.status, 'open');
   assert.deepEqual(
-    now.members.map((m) => [m.role, Boolean(m.removed_at), m.left || null]),
-    [
-      ['가', true, 'closed'],
-      ['나', false, null],
-      ['다', false, null],
-    ],
+    now.members.map((m) => m.role),
+    ['나', '다'],
   );
   // Again, '나' kept this time (--all for the rest).
   const out = ok(tf(dir, 'claude', 'm1', ['close', '--keep', '나', '--all', 'close', '--reason', '끝']));
@@ -1068,14 +1059,7 @@ test('0.10.4 close: each member closed or kept (E31 names the ones left out, --a
   assert.match(out, /대화를 남긴 구성원\(스스로 도는 대화로 돌아감\): '나'\. 아래 안내를 각 주소로 보내세요\.\n관리 TF '하나'에서 풀렸습니다\..*\n주소: claude:b2/);
   now = read(dir, 'tf1');
   assert.equal(now.status, 'closed');
-  assert.deepEqual(
-    now.members.map((m) => [m.role, m.left]),
-    [
-      ['가', 'closed'],
-      ['나', 'kept'],
-      ['다', 'closed'],
-    ],
-  );
+  assert.deepEqual(now.members, []);
   assert.deepEqual(got().map((r) => r.role), ['가', '나', '다']);
   // A TF with no current member closes with no choice.
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
@@ -1506,7 +1490,7 @@ test('role names as the radar writes them: every command that names a member tak
   assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '크리스마스_이벤트_기획'])), /^크리스마스 이벤트 기획 · 끝남 · claude:c1/);
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '무료_압박'])), 'claude:c2\n');
   ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '닫을_일']));
-  assert.ok(read(dir, 'tfn').members[2].removed_at);
+  assert.equal(read(dir, 'tfn').members.length, 2);
   // Two members with the same radar form: the exact name still works, the _ form is E11.
   ok(tf(dir, 'claude', 'm1', ['add', '--role', '무료_압박', '--conversation', 'claude:c3']));
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '무료_압박'])), 'claude:c3\n');
@@ -1517,13 +1501,7 @@ test('role names as the radar writes them: every command that names a member tak
   ok(tf(dir, 'claude', 'm1', ['close', '--keep', '크리스마스_이벤트_기획', '--close', '무료_압박']));
   const t = read(dir, 'tfn');
   assert.equal(t.status, 'closed');
-  assert.deepEqual(
-    t.members.filter((m) => m.removed_reason === 'TF 닫음').map((m) => [m.role, m.left]),
-    [
-      ['크리스마스 이벤트 기획', 'kept'],
-      ['무료 압박', 'closed'],
-    ],
-  );
+  assert.deepEqual(t.members, []);
 });
 
 test('status --key / --role: one ask or one member line, whole (text, waiting, detail, mark); E41 for both, E21/E11 for none', () => {

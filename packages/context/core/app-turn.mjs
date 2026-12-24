@@ -12,6 +12,7 @@ import {
   roleOf,
   withTf,
   fill,
+  spawnFailed,
   current,
   turnBase,
   requestFile,
@@ -560,7 +561,7 @@ export async function runNew(project, slot) {
     }
     id = r.id && /^[A-Za-z0-9_-]+$/.test(r.id) ? r.id : null;
     // 0.10.5: a member started on a chosen model whose first turn failed did not start: an app that does not know the
-    // name (Claude, Codex) still opens the conversation and fails its first turn. Its place goes as a failed spawn's.
+    // name (Claude, Codex) still opens the conversation and fails its first turn. Its line stays as a failed spawn's.
     const refused = Boolean(id && (model || effort) && !r.ok);
     const cause = !id ? noIdCause(r, done) : refused ? { reason: `${modelLine({ model, effort })}로 첫 턴이 실패함: ${r.error}` } : null;
     let manager = null;
@@ -570,15 +571,7 @@ export async function runNew(project, slot) {
       manager = tf.manager;
       if (id && !refused) fill(ctx, tf, { slot, host, id });
       else {
-        // Its start hook may have filled the place already (a refused first turn still ran it).
-        const member =
-          current(tf).find((m) => m.slot === slot) ||
-          (refused ? current(tf).find((m) => m.host === host && m.id === id) : null);
-        if (member) {
-          member.removed_at = nowIso();
-          member.removed_reason = `띄우기 실패: ${cause.reason}`;
-          ctx.save(tf);
-        } else ctx.render(tf);
+        if (!spawnFailed(ctx, tf, { slot, role, why: cause.reason })) ctx.render(tf);
       }
     });
     if (id && !refused)
