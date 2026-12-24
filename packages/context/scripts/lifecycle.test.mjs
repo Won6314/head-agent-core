@@ -213,18 +213,32 @@ test('todo add: due and kind both required, a real day from today on; the same i
   add('"원문" · [auto_readonly]', '2026-12-30');
   assert.match(s.todo({ action: 'list', conversation_id: 'a' }), /결정 필요 · "원문" · \[auto_readonly\]/);
 });
-test('todo add is refused while something is past its date or 12 are open, and the same for another work session', () => {
+test('todo add: the backlog is refused while it has something past its date or 12 open, a work branch while it has 5 open or something past its date; neither blocks the other', () => {
   const { dir, s, add, day, lines } = calendar();
   for (let i = 1; i <= 12; i++) add(`일 ${i}`, '2026-12-30');
   assert.throws(() => add('열셋째', '2026-12-30'), /열린 할 일이 12건입니다\(상한 12건\)/);
   assert.match(add('일 1', '2026-12-30'), /이미 있습니다/); // what is there already comes before the limit
   s.create({ name: 'other', context: '# other\n\n방향', conversation_id: 'b' });
   const toDemo = () => add('부탁', '2027-02-01', { name: 'demo', conversation_id: 'b' });
-  assert.throws(toDemo, /작업 세션 'demo'에 기한 지난 할 일 0건, 열린 할 일 12건이 있어 넣지 않았습니다\. 그 세션의 대화나 비서에게/);
+  assert.throws(toDemo, /작업 세션 'demo'의 백로그에 기한 지난 할 일 0건, 열린 할 일 12건이 있어 넣지 않았습니다\. 그 세션의 대화나 비서에게/);
+  // The full backlog leaves a work branch its own five, from another work session too.
+  const work = (text, due = '2026-12-31') => add(text, due, { name: 'demo', branch: 'job', conversation_id: 'b' });
+  assert.throws(() => work('없는 곳'), /작업 브랜치 'job'이 없거나 닫혀 있습니다\. 백로그에 넣으려면 branch: null입니다\. 넣지 않았습니다\./);
+  s.save({ branch: 'job', next: 'n', files: [], summary: '일', history: 'x', conversation_id: 'a' });
+  add('이 브랜치 일', '2027-01-30'); // where this conversation is
+  for (let i = 1; i <= 4; i++) work(`몫 ${i}`);
+  assert.throws(() => work('여섯째'), /작업 브랜치 'job'에 열린 작업 todo가 5건입니다\(상한 5건\)/);
+  s.todo({ action: 'drop', match: '몫 4', reason: '안 함', name: 'demo', branch: 'job', conversation_id: 'b' });
+  assert.match(s.todo({ action: 'list', branch: 'job', conversation_id: 'a' }), /열린 4개\)\n- job · 기한 2026-12-31/);
+  assert.match(s.todo({ action: 'list', branch: null, conversation_id: 'a' }), /열린 12개/);
+  s.load({ name: 'demo', branch: 'main', conversation_id: 'a' });
   day('2026-12-31');
   assert.throws(() => add('새 일', '2027-02-01'), /기한이 지난 할 일이 12건 있습니다\.\n- 기한 2026-12-30\(D\+1\) · 일 12\n[\s\S]*넣지 않았습니다\.$/);
   assert.throws(toDemo, (e) => /기한 지난 할 일 12건/.test(e.message) && e.message.split('\n- ').length === 6);
-  assert.equal(lines().length, 12);
+  work('기한 전', '2027-01-15');
+  assert.equal(lines().length, 18);
+  day('2027-01-01');
+  assert.throws(() => work('밀린 뒤', '2027-01-15'), /작업 브랜치 'job'에 기한이 지난 작업 todo가 3건 있습니다\.\n/);
   assert.match(add('여기 일', '2027-02-01', { conversation_id: 'b' }), /'other' 할 일에 더했습니다/);
 });
 test('todo defer adds up on one tag, drop keeps the line with its reason; the ones put off again and again stand apart', () => {
@@ -277,27 +291,32 @@ test('todo defer of an old line without a date or a kind only gives it a date', 
   s.todo({ action: 'defer', match: '옛 줄', due: '2026-12-30', conversation_id: 'a' });
   assert.deepEqual(lines(), ['- [ ] 2026-09-18 기한 2026-12-30(수) "옛 줄"']);
 });
-test('a save that closes a branch waits for the overdue to-dos: refused whole, while next, main, abandon and a repeated close go through', () => {
+test('a save that closes a branch waits for the overdue to-dos of that branch: refused whole, while next, main, abandon and a repeated close go through', () => {
   const { dir, s, add, day } = calendar();
   const save = (extra) => s.save({ files: [], summary: '일', history: 'x', conversation_id: 'a', ...extra });
-  add('밀린 일', '2026-12-24');
+  add('밀린 백로그', '2026-12-24');
   save({ branch: 'done', next: 'n' });
-  save({ branch: 'done', summary: '닫음', recap: 'r' });
+  add('옆 일', '2026-12-24');
+  assert.match(save({ branch: 'done', summary: '닫음', recap: 'r' }), /남은 작업 todo 1건은 백로그로 봅니다\. 브랜치를 다시 열면 돌아옵니다\./);
+  save({ branch: 'job', next: 'n' });
+  add('밀린 일', '2026-12-24');
   day('2026-12-27');
   assert.match(save({ branch: 'done', summary: '닫음', recap: 'r' }), /같은 기록이 이미/); // closed before it was overdue
   save({ branch: 'job', next: '이어서' });
   const before = read(dir, 'demo', 'history.md');
-  for (const branch of ['job', 'opened-and-closed'])
-    assert.throws(
-      () => save({ branch, summary: '닫음', recap: 'r' }),
-      /기한이 지난 할 일이 1건 있어 작업 브랜치를 닫지 않았습니다\. 기록하지 않았습니다\.\n- 기한 2026-12-24\(D\+3\) · 밀린 일\n[\s\S]*next를 주어 저장하세요/,
-    );
+  assert.throws(
+    () => save({ branch: 'job', summary: '닫음', recap: 'r' }),
+    /작업 브랜치 'job'에 기한이 지난 작업 todo가 1건 있어 닫지 않았습니다\. 기록하지 않았습니다\.\n- job · 기한 2026-12-24\(D\+3\) · 밀린 일\n[\s\S]*next를 주어 저장하세요/,
+  );
   assert.equal(read(dir, 'demo', 'history.md'), before);
+  // What is left on a closed branch and the backlog do not hold up another branch.
+  assert.match(save({ branch: 'opened-and-closed', summary: '닫음', recap: 'r' }), /작업 브랜치를 닫아/);
+  assert.match(s.todo({ action: 'list', conversation_id: 'a' }), /- 백로그\(닫힌 브랜치 done\) · 기한 2026-12-24\(D\+3\) · 결정 필요 · 옆 일/);
   save({ branch: 'job', summary: '둘', next: '이어서' });
   save({ branch: null, summary: '메인' });
   save({ branch: 'drop-me', next: 'n' });
   s.branch({ action: 'abandon', branch: 'drop-me', reason: '그만둠', conversation_id: 'a' });
-  s.todo({ action: 'done', match: '밀린', conversation_id: 'a' });
+  s.todo({ action: 'done', match: '밀린 일', conversation_id: 'a' });
   assert.match(save({ branch: 'job', summary: '닫음', recap: 'r' }), /작업 브랜치를 닫아/);
 });
 test('todo-due: what is due in every work session, read only; folders the index leaves out and links are skipped, a broken one is told', () => {

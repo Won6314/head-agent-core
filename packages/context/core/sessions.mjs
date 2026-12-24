@@ -28,6 +28,8 @@ import {
   deferTodo,
   dropTodo,
   closeRefusal,
+  branchFilter,
+  kindOf as todoKind,
   listOrder,
   stuckLines,
   todoState,
@@ -476,7 +478,7 @@ export function sessions(
         own = entry({ summary, history, next, files: refs.files, conversation, stem, timestamp });
       const same = repeated(doc, { stem, header, own, conversation, closes, recap: wrap });
       if (same) return { result: { same, to: closes ? doc.openAt(header.parent) : stem } };
-      const refusal = closes && closeRefusal(directory(session), today(timezone, now()));
+      const refusal = closes && closeRefusal(directory(session), today(timezone, now()), stem);
       if (refusal) throw new Error(refusal);
       const opened = stem !== 'main' && !header,
         parent = opened ? doc.openAt(bound.stem) : header?.parent;
@@ -524,6 +526,8 @@ export function sessions(
       );
       const above = done.to === 'main' ? '' : withGraphRead(project, (g) => lastOwn(g, session, done.to)?.next || '');
       if (above) lines.push(`${done.to}의 다음: ${above}`);
+      const left = todos(session).filter((t) => t.branch === stem).length;
+      if (left) lines.push(`남은 작업 todo ${left}건은 백로그로 봅니다. 브랜치를 다시 열면 돌아옵니다.`);
     }
     return { text: lines.join('\n') + referenceNotice(refs), written: true };
   };
@@ -723,23 +727,35 @@ export function sessions(
     if (lines.length === 2) lines.push('', '(살아 있는 대화 없음)');
     return lines.join('\n');
   };
-  const todo = ({ action, text, due, kind, match, reason, name, conversation_id }) => {
-    const own = connection(conversation_id)?.session,
+  // branch: a work branch's to-dos, null the backlog; left out, all of them, or for add the branch this conversation
+  // is on (on main or for another work session, the backlog).
+  const todo = ({ action, text, due, kind, match, reason, name, branch, conversation_id }) => {
+    const bound = connection(conversation_id),
+      own = bound?.session,
       target = name || withGraphRead(project, (g) => resolve(conversation_id, g)).session,
       dir = directory(target),
       time = { timeZone: timezone, now: now() },
       day = today(timezone, time.now);
-    withGraphRead(project, (g) => g.session(target));
+    const { headers, here } = withGraphRead(project, (g) => {
+      g.session(target);
+      return {
+        headers: new Map(g.branches(target).map((b) => [b.name, b])),
+        here: target === own ? effective(bound, g) : 'main',
+      };
+    });
+    const only = branchFilter(branch, headers);
     if (action === 'add') {
-      const { line, same } = addTodo(dir, { text, due, kind, ...time, other: target === own ? null : target });
+      const on = branch !== undefined ? branch : here === 'main' ? null : here,
+        other = target === own ? null : target;
+      const { line, same } = addTodo(dir, { text, due, kind, branch: on, headers, ...time, other });
       return same
         ? `같은 할 일이 이미 있습니다: 기한 ${same.due} · ${TODO_KINDS[same.kind]}(${same.kind})`
         : `작업 세션 '${target}' 할 일에 더했습니다.\n${line}`;
     }
     const CHANGES = {
-      done: () => [doneTodo(dir, match), (r) => `끝냄: ${r.hits[0].text}`],
-      defer: () => [deferTodo(dir, { match, due, reason, ...time }), (r) => `미룸: ${todoState(r.item, day).slice(2)}`],
-      drop: () => [dropTodo(dir, { match, reason, ...time }), (r) => `버림: ${r.hits[0].text}`],
+      done: () => [doneTodo(dir, match, only), (r) => `끝냄: ${r.hits[0].text}`],
+      defer: () => [deferTodo(dir, { match, only, due, reason, ...time }), (r) => `미룸: ${todoState(r.item, day).slice(2)}`],
+      drop: () => [dropTodo(dir, { match, only, reason, ...time }), (r) => `버림: ${r.hits[0].text}`],
     };
     if (Object.hasOwn(CHANGES, action ?? '')) {
       const [r, answer] = CHANGES[action]();
@@ -752,9 +768,12 @@ export function sessions(
         : '맞는 열린 할 일이 없습니다.';
     }
     if (action === 'list') {
-      const open = listOrder(openTodos(dir), day);
+      const open = listOrder(openTodos(dir).filter(only), day),
+        label = (t) => (t.branch && todoKind(t, headers) === 'backlog' ? `백로그(닫힌 브랜치 ${t.branch})` : t.branch);
       return open.length
-        ? [`# 할 일: ${target} (열린 ${open.length}개)`, ...open.map((t) => todoState(t, day))].join('\n')
+        ? [`# 할 일: ${target} (열린 ${open.length}개)`, ...open.map((t) => todoState(t, day, { label: label(t) }))].join(
+            '\n',
+          )
         : `작업 세션 '${target}'에 열린 할 일이 없습니다.`;
     }
     throw new Error('action은 add/list/done/defer/drop입니다.');

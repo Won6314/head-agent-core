@@ -43,7 +43,7 @@ export const APP_INSTRUCTIONS = {
   - read: {action: "find"|"recent"|"entry"|"map"|"overview"|"files"|"conversation"|"branch", query?, file?, id?, branch?, name?, count?, limit?, all?}
   - list: {all?}
   - save: {summary, history, branch: "<name>"|null, files: ["~/..."], goal?, next?, recap?}
-  - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?}
+  - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?, branch?}
 - Sending: send(threadId: <recipient>, prompt). Delivery is started (waking ACP client or registered terminal) or queued (unregistered terminal, desktop app, or no waking client).
 - Agent (new context): invoke_subagent (default delegation; returns via send_message).
 - Fork (this whole context): fork_run, where installed, only when the full context is needed; starts after this turn and returns as a new input.`,
@@ -194,7 +194,7 @@ export const DEFINITIONS = [
   ],
   [
     'todo',
-    'The todos of a work session (todo.md): work for a later date. `add` when the user puts something off or later work arises, `list` when the user asks about todos, `done` when it is finished. `add` needs `text`, `due` and `kind`. Write `text` with the task and its scope stated clearly so there is no misunderstanding later, quoting the original words of the user as evidence. Do not write as settled what the user has not decided. `due` (YYYY-MM-DD) is a real date from today on; convert a relative date. What this work does next goes in `next` of `save`, not here. `kind` is `auto_readonly` (read-only checking and judging that can be finished without asking the user, nothing beyond that) or `needs_decision` (the user decides). `add` is refused while the work session has a todo past its date or 12 open ones, also for another session given as `name`: settle those first. An item past its date is settled with `done`, `defer` (a later `due`, `reason` optional; how often and how long it was put off stays on the line) or `drop` (not to be done, `reason` required; the line stays in the file). While one is past its date, a save that closes a work branch is refused. `done`, `defer` and `drop` act only when `match` fits exactly one open item. `list` shows the ones that keep being put off first. Omitting `name` means the work session of this conversation.',
+    'The todos of a work session (todo.md): work for a later date. Two kinds: a work todo is on a work branch and is what is left of that work (what it waits for, a date to check, a follow-up); the backlog has no branch and is work not started yet. What is left on a branch that closes counts as backlog, and is a work todo again when the branch is reopened. `add` when the user puts something off or later work arises, `list` when the user asks about todos, `done` when it is finished. `add` needs `text`, `due` and `kind`. Write `text` with the task and its scope stated clearly so there is no misunderstanding later, quoting the original words of the user as evidence. Do not write as settled what the user has not decided. `due` (YYYY-MM-DD) is a real date from today on; convert a relative date. What this work does next goes in `next` of `save`, not here. `kind` is `auto_readonly` (read-only checking and judging that can be finished without asking the user, nothing beyond that) or `needs_decision` (the user decides). A work todo is refused while its branch has 5 open ones or one past its date; a backlog item, while the backlog has 12 open ones or one past its date. Neither blocks the other, and it is the same for another session given as `name`: settle those first. An item past its date is settled with `done`, `defer` (a later `due`, `reason` optional; how often and how long it was put off stays on the line) or `drop` (not to be done, `reason` required; the line stays in the file). While a work todo is past its date, a save that closes its branch is refused. `done`, `defer` and `drop` act only when `match` fits exactly one open item. `list` shows the ones that keep being put off first. Omitting `name` means the work session of this conversation.',
     {
       action: { type: 'string', enum: ['add', 'list', 'done', 'defer', 'drop'] },
       text: string,
@@ -203,6 +203,11 @@ export const DEFINITIONS = [
       match: string,
       reason: { type: 'string', description: 'Why it is dropped (required for drop) or deferred.' },
       name: string,
+      branch: {
+        type: ['string', 'null'],
+        description:
+          'A work branch name, or null for the backlog. add: where it goes; omitted, the work branch of this conversation (the backlog on main or for another session). list, done, defer, drop: only those; omitted, all.',
+      },
     },
     ['action'],
   ],

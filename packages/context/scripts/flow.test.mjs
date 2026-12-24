@@ -70,7 +70,7 @@ test("work context: data only — the work session part, then open branches, to-
   );
   assert.match(
     text,
-    /## 할 일 \(열린 1개\)\n- 기한 2099-01-05 · 할 일 하나\n\n## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ SUM-5 \(HEAD -> job\)\n/,
+    /## 할 일 \(열린 1개\)\n- job · 기한 2099-01-05 · 할 일 하나\n\n## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ SUM-5 \(HEAD -> job\)\n/,
   );
   assert.match(text, /\|\/\n\* [0-9a-f]{5} [^\n]+ MAIN SUMMARY \(main\)\n\n## 이 작업 브랜치의 최근 기록: job\n/);
   assert.match(
@@ -210,7 +210,7 @@ test('overview: a work session read without connecting — context.md whole, ope
       `# 작업 세션: demo\n작업 세션 폴더: ${fs.realpathSync(dir)}/.head/sessions/demo\n\n## context.md (전체)\nFLOW DIRECTION\n\n## 열린 작업 브랜치 (1)\n- job · 마지막 `,
     ),
   );
-  assert.match(out, /## 할 일 \(열린 1개\)\n- 기한 2099-01-05 · TODO-X/);
+  assert.match(out, /## 할 일 \(열린 1개\)\n- job · 기한 2099-01-05 · TODO-X/);
   assert.match(out, /## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ JOB-2 \(job\)\n/);
   assert.match(
     out,
