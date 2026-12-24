@@ -748,6 +748,7 @@ test('3d. messages still waiting for the replaced conversation reach the new one
 
     const reactivate = async () => {
       if (scenario === 'rejoin') {
+        sessions(d, { host: 'codex' }).branch({ action: 'create', branch: 'rejoined', conversation_id: 'm-old' });
         await tfScript(d, 'codex', 'm-old', ['join', '--name', 'tf1', '--role', 'rejoined']);
         assert.equal(await tfScript(d, 'claude', 'm-new', ['address', 'rejoined']), 'codex:m-old', label);
       } else {
@@ -814,8 +815,10 @@ test('3d. messages still waiting for the replaced conversation reach the new one
     const b1 = await prompt(d, 'claude', 'm-b');
     assert.ok(b1.includes('PRE-1') && b1.includes('PRE-2') && !b1.includes('PRE-3'), `${label} b1`);
     // A reactivates and gets a new message while B hands over to C.
-    if (scenario === 'rejoin') await tfScript(d, 'codex', 'm-a', ['join', '--name', 'tf1', '--role', 'rejoined']);
-    else await tfScript(d, 'codex', 'm-a', ['promote', '--name', 'tf2', '--title', 'TF2', '--goal', '두번째']);
+    if (scenario === 'rejoin') {
+      sessions(d, { host: 'codex' }).branch({ action: 'create', branch: 'rejoined', conversation_id: 'm-a' });
+      await tfScript(d, 'codex', 'm-a', ['join', '--name', 'tf1', '--role', 'rejoined']);
+    } else await tfScript(d, 'codex', 'm-a', ['promote', '--name', 'tf2', '--title', 'TF2', '--goal', '두번째']);
     const forA = `FOR-ACTIVE-A-${label}`;
     put(d, 'codex', 'm-a', forA);
     handOver(d, ['claude', 'm-b'], [thirdHost, 'm-c']);

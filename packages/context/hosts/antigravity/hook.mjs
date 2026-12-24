@@ -215,6 +215,7 @@ export async function runHook() {
           clearedRecent = '',
           place = null,
           request = null;
+        const slotOf = () => process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot;
         if (problem) parts.push(problem);
         else {
           const store = sessions(project, { host: 'antigravity' });
@@ -241,13 +242,10 @@ export async function runHook() {
               store.load({ name: request.session, branch: request.branch, conversation_id: id });
           }
           // A spawned member starts on its line's work branch.
-          const track = store.connection(id)?.session
-            ? null
-            : slotPlace(project, {
-                host: 'antigravity',
-                id,
-                slot: process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot,
-              });
+          const track =
+            slotOf() && !store.connection(id)?.session
+              ? slotPlace(project, { host: 'antigravity', id, slot: slotOf() })
+              : null;
           const where = {
             conversation_id: id,
             session_name: track?.session || process.env.HEAD_CONTEXT_SESSION || request?.session,
@@ -335,7 +333,7 @@ export async function runHook() {
         // seen), a member its notice; the conversation a /clear left hands its TF place over, a spawned
         // one fills its slot (the variable, or its start file's tf_slot). A person's new conversation started on the
         // work branch of a track that has none takes that track.
-        const slot = process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot;
+        const slot = slotOf();
         if (start && !slot && !cleared && process.env.AGENT_TASK_WORKER !== '1')
           told(() => attachVacant(project, { host: 'antigravity', id, place: () => place }));
         try {

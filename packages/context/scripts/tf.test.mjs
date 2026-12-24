@@ -62,7 +62,12 @@ function project() {
   sessions(dir, { host: 'claude' }).create({ name: 's2', context: '# s2\n\n둘째', conversation_id: 'm0' });
   return dir;
 }
-const connect = (dir, host, id, name = 's1') => sessions(dir, { host }).load({ name, conversation_id: id });
+// A conversation of a work session, on a work branch of its own.
+const connect = (dir, host, id, name = 's1') => {
+  const s = sessions(dir, { host });
+  s.load({ name, conversation_id: id });
+  s.branch({ action: 'create', branch: `${host}-${id}`, conversation_id: id });
+};
 const read = (dir, name) => JSON.parse(fs.readFileSync(path.join(dir, '.head/tf', name, 'tf.json'), 'utf8'));
 const MANAGER_BODY = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8').trim();
 
@@ -951,12 +956,12 @@ test('0.10.4 remove: no choice is refused with both choices (E30, E32); --close 
   assert.deepEqual(read(dir, 'tf1').members, before);
   // Close: a conversation nothing runs (a command-line one between turns) has no process to close.
   const closed = ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', '--reason', '끝']));
-  assert.equal(closed.trim(), "'하나'을 명단에서 풀고 그 대화를 닫았습니다(도는 프로세스가 없음). 닫은 대화에는 풀림 안내를 보내지 않습니다.");
+  assert.equal(closed.trim(), "'하나'을 명단에서 풀고 그 대화를 닫았습니다(도는 프로세스가 없음). 닫은 대화에는 풀림 안내를 보내지 않습니다.\n브랜치 's1/claude-b1'는 열린 채 남았습니다.");
   assert.deepEqual(read(dir, 'tf1').members.map((m) => m.role), ['둘']);
   assert.match(read(dir, 'tf1').recent[0].text, /^하나.* · 대화 닫음 · 끝$/);
   // --role with an empty --keep at the end is the same member.
   const kept = ok(tf(dir, 'claude', 'm1', ['remove', '--role', '둘', '--keep']));
-  assert.match(kept, /^'둘'을 명단에서만 풀었습니다\. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다\.\n\n관리 TF 'tf1'에서 풀렸습니다\./);
+  assert.match(kept, /^'둘'을 명단에서만 풀었습니다\. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다\.\n브랜치 's1\/claude-b2'는 열린 채 남았습니다\.\n\n관리 TF 'tf1'에서 풀렸습니다\./);
   assert.match(kept, /주소: claude:b2\n이 주소로 위 안내를 보내세요\./);
   assert.deepEqual(read(dir, 'tf1').members, []);
 });

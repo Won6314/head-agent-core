@@ -118,9 +118,10 @@ function startState(input) {
           const before = replacedOf(request);
           // A spawned member starts on its line's work branch.
           const slot = process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot,
-            track = store.connection(input.session_id)?.session
-              ? null
-              : slotPlace(project, { host: 'codex', id: input.session_id, slot });
+            track =
+              slot && !store.connection(input.session_id)?.session
+                ? slotPlace(project, { host: 'codex', id: input.session_id, slot })
+                : null;
           const where = {
             conversation_id: input.session_id,
             session_name: track?.session || process.env.HEAD_CONTEXT_SESSION || request?.session,

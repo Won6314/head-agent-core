@@ -147,7 +147,8 @@ try {
   const slotOf = () => process.env.HEAD_CONTEXT_TF_SLOT || loadStart().request?.tf_slot;
   const where = () => {
     const bound = store.connection(input.session_id),
-      track = bound?.session ? null : slotPlace(project, { ...self, slot: slotOf() });
+      slot = slotOf(),
+      track = slot && !bound?.session ? slotPlace(project, { ...self, slot }) : null;
     return {
       conversation_id: input.session_id,
       session_name: track?.session || process.env.HEAD_CONTEXT_SESSION || loadStart().request?.session,

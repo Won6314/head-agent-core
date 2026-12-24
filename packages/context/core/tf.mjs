@@ -202,10 +202,20 @@ export const E = {
       'E50',
       `'${m.role}'에는 이미 일하는 대화가 있습니다(${m.host}:${m.id}). 새 대화로 바꾸려면 먼저 wait --role ${m.role}로 닫으세요.`,
     ),
+  E52: () =>
+    fail(
+      'E52',
+      '그 대화는 메인에 있습니다. 자기 작업 브랜치를 먼저 연 뒤(save의 branch에 새 이름) 다시 하세요.',
+    ),
   E53: (role) =>
     fail(
       'E53',
       `'${role}' 줄에 작업 브랜치가 없습니다. 그 대화가 다음 저장에서 자기 브랜치를 열면 줄에 적힙니다.`,
+    ),
+  E60: (role) =>
+    fail(
+      'E60',
+      `'${role}'에는 지금 대화가 없습니다. 이어 가려면 spawn --role ${role} --prompt <첫 지시>입니다.`,
     ),
 };
 // How the values of the repeated flags are written (status prints them back the same way).
@@ -301,14 +311,19 @@ const taken = (tf, role) => current(tf).find((m) => m.role === role) || null;
 // A role as the radar writes it: its runs of spaces are one _ (a line of the radar is split by spaces).
 export const radarRole = (role) => String(role).trim().replace(/\s+/g, '_');
 // The role a manager named, as the roster keeps it: a current member's name exactly, else the one current member
-// whose radar form it is. Anything else (none, or more than one such member) comes back as given, trimmed, for the
-// caller to refuse (E11). Every input that names a member goes through here; what follows uses the kept name.
+// whose radar form it is, whose track it is (<session>/<branch>), or whose work branch it is. Anything else (none, or
+// more than one such member) comes back as given, trimmed, for the caller to refuse (E11). Every input that names a member goes through here; what follows uses the kept name.
 export function roleName(tf, given) {
   if (typeof given !== 'string') return given;
   const role = given.trim();
   if (taken(tf, role)) return role;
-  const like = current(tf).filter((m) => radarRole(m.role) === radarRole(role));
-  return like.length === 1 ? like[0].role : role;
+  const ways = [
+    (m) => radarRole(m.role) === radarRole(role),
+    (m) => m.branch && trackOf(m) === role,
+    (m) => m.branch === role,
+  ];
+  const like = ways.map((is) => current(tf).filter(is)).find((found) => found.length);
+  return like?.length === 1 ? like[0].role : role;
 }
 const oneLine = (value, label) => (value === undefined || value === null ? undefined : line(String(value), label));
 // A short board field: one line within its cap (E27), counted in characters as the page shows them.
@@ -508,14 +523,32 @@ export function close(ctx, tf, reason) {
   pushRecent(ctx, tf, '끝남', reason ? `TF 닫음: ${reason}` : 'TF 닫음');
   ctx.save(tf);
 }
-// ②-3 add / C9 join: a member line for an existing conversation. Same TF, same role, same
-// conversation: nothing changes. Returns the member.
-export function addMember(ctx, tf, { role, host, id, session, how }) {
-  const holder = taken(tf, role);
-  if (holder) {
-    if (holder.host === host && holder.id === id) return holder;
-    E.E6();
+// ②-3 add / C9 join: an existing conversation put on the track of the work branch it is on (place: placeOf): the line
+// of this TF that has none, else a new line. On its line already: nothing changes. move (add): one that works on
+// another line of this TF leaves that line waiting; without it that is refused. Returns the member.
+export function seat(ctx, tf, { role, host, id, place, how, move = false }) {
+  if (place.error) throw new Error(`그 대화의 작업 세션 기록을 읽지 못했습니다: ${place.error}`);
+  if (place.at === 'main') E.E52();
+  const track = { session: place.session, branch: place.at },
+    own = current(tf).find((m) => m.host === host && m.id === id),
+    holder = holderOf(ctx.tfs, track, ctx.project);
+  // A line from before tracks: written again, it gets its branch (markLegacy).
+  if (own && !own.branch && !holder) {
+    ctx.save(tf);
+    return own;
   }
+  if (own && holder?.member === own && (role === undefined || role === own.role)) return own;
+  const free = holder?.tf === tf && holder.member && vacant(holder.member) && !holder.member.closing;
+  if (holder && !free) E.E49(track, holder);
+  if (own && !move) E.E2(tf, { role: 'member', member: own });
+  const name = free ? null : trackRole(tf, { role, branch: track.branch });
+  if (own) leave(own);
+  if (free) sit(holder.member, { host, id });
+  const member = free ? holder.member : addMember(ctx, tf, { role: name, host, id, ...track, how });
+  ctx.save(tf);
+  return member;
+}
+export function addMember(ctx, tf, { role, host, id, session, branch, how }) {
   const at = nowIso();
   const member = {
     role,
@@ -523,6 +556,7 @@ export function addMember(ctx, tf, { role, host, id, session, how }) {
     id,
     previous: [],
     session,
+    ...(branch ? { branch } : {}),
     how,
     status: '진행',
     next: '',
@@ -700,6 +734,13 @@ function sit(member, { host, id }) {
   }
   for (const key of ['waiting', 'failed', 'legacy']) delete member[key];
   Object.assign(member, { host, id, status: '진행', status_at: at, updated_at: at });
+}
+// A track's conversation goes elsewhere: the line stays, waiting, with none.
+function leave(member) {
+  const at = nowIso();
+  member.previous = [...new Set([...(member.previous || []), member.id])];
+  delete member.closing;
+  Object.assign(member, { id: null, status: '기다림', status_at: at, updated_at: at });
 }
 // A place's holder replaced by {host, id}: the old address goes to previous (once).
 function moveHolder(holder, { host, id }) {

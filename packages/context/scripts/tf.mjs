@@ -1,13 +1,13 @@
 // The managed TF script (관리 TF). A conversation runs it from its app's shell, in the project:
 //   node <plugin>/scripts/tf.mjs <action> [--key value]
 //   promote --name N [--title T] [--goal G] [--permission full|project]
-//   join --name N --role R
-//   close (--close R | --keep R)… [--all close|keep] [--reason R] · add --role R --conversation ADDR
+//   join --name N [--role R]
+//   close (--close R | --keep R)… [--all close|keep] [--reason R] · add --conversation ADDR [--role R]
 //   remove (--close R | --keep R | --role R when it has no conversation) [--reason X]
 //   spawn --session S --branch B [--role R] [--goal G] [--parent P] --prompt T [--model M] [--effort E]   (a new track)
 //   spawn --role R --prompt T [--model M] [--effort E]   (a new conversation for one there already)
 //   board --part P … · status [--key K | --role R]
-//   address <R|관리자>
+//   address <R|관리자>   (R: a line's name, its <session>/<branch>, or a work branch no other line has)
 //   marks [--name N] · told --name N (--key K | --role R) [--via X]   (any conversation of the project, 0.10.4)
 // It finds the conversation itself (the nearest app among its ancestors and the conversation id
 // that app gives its shell) and the project: the folder the app recorded for that conversation (the
@@ -28,6 +28,7 @@ import { registered as agyRegistered } from '../hosts/antigravity/register.mjs';
 import { AGY as AGY_NAME } from '../hosts/antigravity/process.mjs';
 import { appData } from '../hosts/antigravity/wake-key.mjs';
 import * as T from '../core/tf.mjs';
+import { placeOf } from '../core/tf-track.mjs';
 import { binOf, startNew, startWith, closeWith, heldNow } from '../core/app-turn.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -246,9 +247,8 @@ export const actions = {
     return text;
   },
   join(who, o) {
-    const role = T.checkRole(o.role);
-    const bound = connected(who.project, who.host, who.id);
-    if (!bound) T.E.E24(who.found);
+    const role = o.role === undefined ? undefined : T.checkRole(o.role);
+    if (!connected(who.project, who.host, who.id)) T.E.E24(who.found);
     const name = validName(o.name);
     const { tf, member } = T.withTf(who.project, (ctx) => {
       const tf = ctx.get(name);
@@ -258,7 +258,8 @@ export const actions = {
         const w = T.roleOf(other, who.host, who.id);
         if (w) T.E.E2(other, w);
       }
-      const member = T.addMember(ctx, tf, { role, host: who.host, id: who.id, session: bound.session, how: 'joined' });
+      const place = placeOf(who.project, who.host, who.id);
+      const member = T.seat(ctx, tf, { role, host: who.host, id: who.id, place, how: 'joined' });
       return { tf, member };
     });
     return `${T.memberText(who.project, tf, member, { pluginRoot: PLUGIN_ROOT })}\n\n관리자 주소: ${addressOf(tf.manager)}\n이 주소로 관리자에게 '${member.role}'로 들어왔다고 알리세요.`;
@@ -341,7 +342,7 @@ export const actions = {
   },
   add(who, o) {
     T.withTf(who.project, (ctx) => mine(ctx, who));
-    const role = T.checkRole(o.role);
+    const role = o.role === undefined ? undefined : T.checkRole(o.role);
     const to = target(who.project, o.conversation);
     const store = sessions(who.project, { host: to.host });
     const bound = store.connection(to.id);
@@ -352,7 +353,8 @@ export const actions = {
       if (to.host === who.host && to.id === who.id) T.E.E9();
       for (const other of ctx.tfs.filter((t) => t.status === 'open' && t.name !== tf.name))
         if (T.roleOf(other, to.host, to.id)) T.E.E10(other);
-      const member = T.addMember(ctx, tf, { role, host: to.host, id: to.id, session: bound.session, how: 'bound' });
+      const place = placeOf(who.project, to.host, to.id);
+      const member = T.seat(ctx, tf, { role, host: to.host, id: to.id, place, how: 'bound', move: true });
       return { tf, member };
     });
     return `${T.memberText(who.project, tf, member, { pluginRoot: PLUGIN_ROOT })}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.`;
@@ -543,6 +545,7 @@ export const actions = {
     const role = T.roleName(b.tf, asked);
     const member = T.current(b.tf).find((m) => m.role === role);
     if (!member) T.E.E11(role);
+    if (T.vacant(member)) T.E.E60(role);
     if (!member.id) T.E.E18(role);
     return addressOf(member);
   },
