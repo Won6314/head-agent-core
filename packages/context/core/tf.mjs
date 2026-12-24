@@ -333,6 +333,14 @@ export function belonging(tfs, host, id) {
     if (tf.manager?.host === host && tf.manager?.id === id) return { tf, role: 'manager' };
   return null;
 }
+// Whether one of these conversations ({host, id}: one and those it replaced) manages an open TF. A TF that cannot be
+// read is no answer here.
+export const managesOpen = (project, chain) =>
+  Boolean(
+    quietly(() =>
+      allTfs(project).some((tf) => isOpen(tf) && chain.some(({ host, id }) => roleOf(tf, host, id)?.role === 'manager')),
+    ),
+  );
 // The open TF (other than `except`) that already holds this conversation.
 const otherOpen = (tfs, host, id, except) => {
   for (const tf of tfs.filter((t) => isOpen(t) && t.name !== except)) {
@@ -1828,10 +1836,14 @@ function managerPlace(project, tf) {
 function trackText(m, script) {
   if (!m.branch)
     return ['- 이 대화는 아직 자기 작업 브랜치가 없다. 다음 저장 때 branch에 새 이름을 주어 연다. 그러면 관리자의 명단에 적힌다.'];
-  const at = `- 이 대화의 트랙은 작업 브랜치 '${trackOf(m)}'다. 이 일의 기록은 여기에 저장한다.`;
-  if (m.legacy) return [at];
+  const at = [
+    `- 이 대화의 트랙은 작업 브랜치 '${trackOf(m)}'다. 이 일의 기록은 여기에 저장한다.`,
+    '- 트랙의 일도 나눠 맡긴다. 판단과 기록은 이 대화가 갖고, 자세한 조사·구현·리뷰는 결과가 통째로 돌아오는 조각으로 나눠 에이전트에 맡긴다. 큰 일을 에이전트 하나가 다 안으면 세부로 차서 처음 요구를 놓치기 쉽다.',
+    '- 한 단위의 일이 끝나고 트랙에 일이 남았으면 next를 주어 저장하고 관리자에게 보고한 뒤 턴을 끝낸다. 관리자는 다음 일이 같은 작업의 연속이면 이 대화로 보내고, 다른 작업이면 이 트랙에 새 대화를 붙인다. 새 대화는 기록에서 이어받는다.',
+  ];
+  if (m.legacy) return at;
   return [
-    at,
+    ...at,
     '- 트랙의 일이 끝나면 할 일을 다 한 뒤 마지막에 마감 저장을 한다(next 없이 recap). 저장하면 명단에서 빠지고, 그 턴이 끝난 뒤 이 대화가 닫힌다. 관리자에게 하는 마지막 보고는 같은 턴에 한다. 저장한 뒤 다른 일을 더 하면 닫히지 않는다.',
     `- 답이나 날짜를 기다릴 때는 쉰다: next를 주어 저장 → 다시 볼 날짜가 있는 작업 todo(todo add) → \`${script} wait --for <기다리는 것>\`(다른 명령과 묶지 않는다). 턴이 끝난 뒤 대화가 닫히고 줄은 남으며, 때가 되면 관리자가 새 대화를 붙인다. 백그라운드로 도는 일을 기다리는 것은 쉬는 것이 아니다.`,
   ];

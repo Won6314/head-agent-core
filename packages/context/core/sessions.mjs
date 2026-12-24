@@ -55,7 +55,7 @@ import {
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { markSaved, markSeen, startWiki } from './turn-tail.mjs';
-import { syncTracks } from './tf.mjs';
+import { managesOpen, syncTracks } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
@@ -1164,7 +1164,19 @@ export function sessions(
           }
         }
       return withGraphRead(project, (g) =>
-        recoveryText(g, { project, place, source, host, chain, calls, trail: trail(g, starts[0]?.id) }),
+        recoveryText(g, {
+          project,
+          place,
+          source,
+          host,
+          chain,
+          calls,
+          trail: trail(g, starts[0]?.id),
+          manager: managesOpen(
+            project,
+            chain.map((item) => ({ host: item.host || host, id: item.id })),
+          ),
+        }),
       );
     },
     // Start hook: give the conversation its place (nothing is opened or closed here).

@@ -1103,6 +1103,9 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   assert.doesNotMatch(hooked, /사용자 결정이 필요하면 관리자를 거친다/);
   const manager = T.hookText(dir, { host: 'claude', id: 'm1', radar: false });
   assert.ok(manager.length <= HOOK_BUDGET, String(manager.length));
+  // The instructions lead to the skill, which alone has how to divide work and the commands.
+  assert.match(manager, /Load the tf-manager skill first: before the first work after a start, compaction or \/clear/);
+  const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
   for (const said of [
     '## Raising to the User',
     '- Filter: of what members raise, a choice of method for reaching the agreed result is decided by the manager, who answers that member right away. A choice that changes the result or direction, something hard to undo, and something that goes outside',
@@ -1117,8 +1120,7 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
     'The manager does not attach one by itself because something looks important, and does not make up a condition (there is no default).',
     '`board --part due (--key <decision item> | --role <role>) --text <what you saw that made you judge so>`',
   ])
-    assert.ok(manager.includes(said), said);
-  const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
+    assert.ok(skill.includes(said), said);
   assert.match(skill, /When a user decision is needed, do not stop; raise it to the manager and continue\. Write it so that a user who did not follow the work can decide from it/);
   assert.match(skill, /`marks \[--name <TF>\]`/);
   assert.match(skill, /`told --name <TF> \(--key <decision item> \| --role <role>\) \[--via <where it was notified>\]`/);
@@ -1333,12 +1335,30 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
   assert.match(asset, /function modelOf\(row\)/);
 });
 
-test('0.10.5 the manager instructions and the skill: one broad line on choosing a model, no model named', () => {
+test('after a compact or /clear the first steps lead a manager, and only a manager, to the tf-manager skill', () => {
+  const dir = project();
+  connect(dir, 'claude', 'g1');
+  ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfs']));
+  const store = sessions(dir, { host: 'claude' });
+  const first = (id, source, before = []) =>
+    store.recovery({
+      place: store.locate({ conversation_id: id }),
+      source,
+      starts: [id, ...before].map((x) => ({ id: x, host: 'claude' })),
+    });
+  const line = /먼저 할 것\n(?:.*\n){1,2}0\. 이 대화는 관리 TF의 관리자다\. tf-manager 스킬을 먼저 읽는다\./;
+  assert.match(first('m1', 'compact'), line);
+  // Its place in the TF is still under the conversation /clear replaced when the first steps are written.
+  assert.match(first('g1', 'clear', ['m1']), line);
+  assert.doesNotMatch(first('g1', 'compact'), /tf-manager/);
+});
+
+test('0.10.5 the skill: one broad line on choosing a model, no model named there or in the manager instructions', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(body, /`spawn --session <work session> --branch <work branch> \[--role <role>\] .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
+  assert.match(skill, /`spawn --session <work session> --branch <work branch> \[--role <role>\] .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
   assert.match(
-    body,
+    skill,
     /^- Choose the model and reasoning effort to match the weight of the work; if the user named a model, follow it as stated; if you cannot judge, give neither \(it starts with the app's default\)\./m,
   );
   assert.match(skill, /\[--model <model>\] \[--effort <reasoning effort>\]/);

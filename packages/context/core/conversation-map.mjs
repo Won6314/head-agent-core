@@ -116,8 +116,9 @@ export function renderConversationMap(g, all, { session, stem, trail = [] }) {
 
 // What to do first after a compact or /clear: how to restore only. Whether to go on or wait is said by the input
 // that follows (a person's words, or mobile chat's automatic input). records: what this conversation saved; on main,
-// which conversations share, only its own last record says what it does next. wiki: a wiki is open here.
-export function recoveryBlock(g, place, source, { records = [], wiki = false } = {}) {
+// which conversations share, only its own last record says what it does next. wiki: a wiki is open here. manager: it
+// manages an open TF (its instructions say the same; this list is what an automatic input tells it to follow).
+export function recoveryBlock(g, place, source, { records = [], wiki = false, manager = false } = {}) {
   if (!place) return '';
   const main = place.stem === 'main',
     last = main
@@ -129,6 +130,9 @@ export function recoveryBlock(g, place, source, { records = [], wiki = false } =
       ? ['## /clear 뒤 먼저 할 것', '이 대화는 /clear 전 대화의 자리(작업 세션·작업 브랜치)를 이어받았다.']
       : ['## 컴팩트 뒤 먼저 할 것']),
     '아래를 차례로 확인한다. 확인한 뒤 이어서 할지 기다릴지는 지금 받은 입력(사용자의 말이나 자동 입력)을 따른다. 턴 도중에 압축됐으면 하던 턴이 그 입력이다.',
+    ...(manager
+      ? ['0. 이 대화는 관리 TF의 관리자다. tf-manager 스킬을 먼저 읽는다. 일을 나누고 맡기는 법과 명령이 거기에만 있다. 복원만 할 때도 읽는다.']
+      : []),
     `1. 지금 목표와 기준: 위에 들어온 ${wiki ? 'context.md와 위키 루트가' : 'context.md가'} 최신이다. 오래된 기록과 다르면 context.md를 따른다.`,
     main
       ? '2. 최근 경과: 「이 대화가 남긴 기록」과 최근 대화에서 무엇이 정해졌는지 본다. 메인의 다른 기록은 다른 대화 것일 수 있다.'
@@ -139,10 +143,14 @@ export function recoveryBlock(g, place, source, { records = [], wiki = false } =
   ].join('\n');
 }
 
-export function recoveryText(g, { project, place, source, host, chain, calls, trail = [] }) {
+export function recoveryText(g, { project, place, source, host, chain, calls, trail = [], manager = false }) {
   if (!place) return '';
   const records = conversationRecords(g, { host, chain, calls });
-  const block = recoveryBlock(g, place, source, { records, wiki: Boolean(wikiRoot(project, place, { graph: g })) });
+  const block = recoveryBlock(g, place, source, {
+    records,
+    wiki: Boolean(wikiRoot(project, place, { graph: g })),
+    manager,
+  });
   const map = renderConversationMap(g, records, { ...place, trail }).join('\n');
   return [block, map].filter(Boolean).join('\n\n');
 }
