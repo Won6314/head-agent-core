@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { locations, recordFile, records, atomicJSON, noSymlink, readLoose, readTail } from '../../core/storage.mjs';
+import { locations, recordFile, records, atomicJSON, readLoose, readTail } from '../../core/storage.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
 import { instructionLine } from '../../core/instruction.mjs';
 import { processOf } from '../../core/platform.mjs';
-import { takeFrom, inboxName } from '../../core/inbox.mjs';
+import { takeFrom, inboxDir, inboxName } from '../../core/inbox.mjs';
 import { RECENT_DAYS } from '../../core/recovery.mjs';
 
 // The Codex conversations of a project, as the project itself records them: the start hook
@@ -60,13 +60,9 @@ export function presences(project) {
   }
 } // unreadable presence folder: no Codex conversations
 
-const inboxDir = (project, id) => {
-  recordFile(locations(project).state, 'inbox', id, 'codex');
-  return noSymlink(path.join(locations(project).state, 'inbox', `codex-${id}`));
-};
 export function queue(project, id, { from, from_name, text }) {
   const at = new Date().toISOString();
-  const file = inboxName(inboxDir(project, id), at);
+  const file = inboxName(inboxDir(project, 'codex', id), at);
   atomicJSON(file, {
     from,
     ...(from_name ? { from_name } : {}),
@@ -77,7 +73,7 @@ export function queue(project, id, { from, from_name, text }) {
 }
 // Taking lives in core/inbox.mjs; a failed first listing means an empty inbox.
 export function take(project, id, { now } = {}) {
-  const dir = inboxDir(project, id);
+  const dir = inboxDir(project, 'codex', id);
   let names;
   try {
     names = fs.readdirSync(dir);

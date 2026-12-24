@@ -808,14 +808,15 @@ test('0.10.3 the start file tf_slot fills a spawned place in every app (Codex, A
   assert.ok(steps.some((s) => s.startsWith("# 관리 TF 구성원\n이 대화는 관리 TF '시작'의 구성원이고 맡은 일은 '에이'")));
   assert.equal(fs.existsSync(path.join(startDir, 'antigravity-ag-1.json')), false);
   assert.equal(sessions(dir, { host: 'antigravity' }).connection('ag-1').session, 's1');
-  // Claude: placed by HEAD_CONTEXT_SESSION as before; the start file's tf_slot fills its place (read once).
+  // Claude: placed by HEAD_CONTEXT_SESSION as before; the start file's tf_slot fills its place (the file
+  // stays: every start part reads it, in any order, and it goes when a day old).
   write('claude-cl-1.json', T.memberStart('tfs', 'L1', 's1'));
   const cl = runHook(
     { hook_event_name: 'SessionStart', session_id: 'cl-1', source: 'startup', cwd: dir },
     { env: { CLAUDE_PROJECT_DIR: dir, HEAD_CONTEXT_SESSION: 's1', HEAD_CONTEXT_TF_SLOT: '' }, part: 'tf' },
   );
   assert.match(JSON.parse(cl).hookSpecificOutput.additionalContext, /맡은 일은 '클로드'이다/);
-  assert.equal(fs.existsSync(path.join(startDir, 'claude-cl-1.json')), false);
+  assert.equal(fs.existsSync(path.join(startDir, 'claude-cl-1.json')), true);
   const t = read(dir, 'tfs');
   assert.deepEqual(
     T.current(t).map((m) => [m.role, m.host, m.id, 'slot' in m]),

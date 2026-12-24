@@ -46,6 +46,8 @@ import {
   records,
   entry,
   line,
+  parsePreviousRef,
+  formatPreviousRef,
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { markSaved, markSeen, startWiki } from './turn-tail.mjs';
@@ -247,7 +249,9 @@ export function sessions(
     if (name.startsWith('_')) throw new Error('보관 폴더는 작업 세션이 아닙니다.');
     return noSymlink(path.join(topics, name));
   };
-  const connection = (id) => (id ? readState(recordFile(state, 'conversations', id, host), null) : null);
+  // fromHost: another app's conversation, one this one took over from.
+  const connection = (id, fromHost = host) =>
+    id ? readState(recordFile(state, 'conversations', id, fromHost), null) : null;
   // The work branch a conversation is on: the one it is attached to while that one is open, else
   // the nearest open branch above it (main if none).
   const effective = (bound, g) => openAt(bound?.branch || 'main', (stem) => g.header(bound.session, stem));
@@ -765,7 +769,7 @@ export function sessions(
       if (cached?.session && names.includes(cached.session)) place = { session: cached.session, branch: cached.branch };
       else
         for (const link of origins) {
-          const bound = connection(link.conversation_id);
+          const bound = connection(link.conversation_id, link.host || host);
           if (bound?.session && names.includes(bound.session)) {
             place = { session: bound.session, branch: bound.branch, from: link };
             break;
@@ -791,7 +795,7 @@ export function sessions(
       process.env.HEAD_CONTEXT_MEMORY,
       connection(conversation_id)?.memory,
       request?.memory,
-      ...origins.map((o) => connection(o.conversation_id)?.memory),
+      ...origins.map((o) => connection(o.conversation_id, o.host || host)?.memory),
     ]);
   const globalMemory = () => path.join(root, 'memory.md');
   const sessionMemory = (name) => path.join(directory(name), 'memory.md');
@@ -1032,7 +1036,7 @@ export function sessions(
     // Start hook, run at every start (startup, resume, /clear, compact). A conversation
     // the core already knows keeps its place. A new one takes the place of the first
     // ancestor that holds one (`origins`, nearest first: the conversation it continues,
-    // the one /clear replaced, the one it was copied from) — session and branch whole —
+    // the one /clear replaced, the one it was copied from; `host` when another app's) — session and branch whole —
     // or the session named for it, on main. Nothing is opened or closed here.
     // Where a conversation works, without changing anything: a conversation the core
     // already knows keeps its place. A new one takes the place of the first ancestor that
@@ -1041,14 +1045,17 @@ export function sessions(
     // named for it, on main. Several start hooks may ask at once; the answer is the same.
     locate,
     recovery({ place, source, starts = [], read }) {
-      const chain = chainOf(connection, starts);
+      const chain = chainOf(
+        connection,
+        starts.map((s) => ({ ...s, host: s.host || host })),
+      );
       const calls = [];
       if (typeof read === 'function')
         for (const item of chain) {
           try {
-            const found = read(item.id, item.transcript);
+            const found = read(item.id, item.transcript, item.host);
             if (Array.isArray(found))
-              calls.push(...found.map(({ summary, at }) => ({ summary, at, conversation: item.id })));
+              calls.push(...found.map(({ summary, at }) => ({ summary, at, conversation: item.id, host: item.host })));
           } catch {
             /* an unreadable transcript contributes no calls */
           }
@@ -1065,24 +1072,25 @@ export function sessions(
       const m = recordedScope([
         connection(conversation_id)?.memory,
         info.memory,
-        ...origins.map((o) => connection(o.conversation_id)?.memory),
+        ...origins.map((o) => connection(o.conversation_id, o.host || host)?.memory),
       ]);
       if (!place) {
         if (m !== undefined) note(conversation_id, { memory: m });
         return null;
       }
-      const previous = origins
-        .filter((l) => l.kind === 'continued' || l.kind === 'clear')
-        .map((l) => l.conversation_id)
-        .filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id));
+      const ref = (l) => formatPreviousRef(l.host || host, l.conversation_id, host);
+      const replaced = origins.filter(
+        (l) => (l.kind === 'continued' || l.kind === 'clear') && parsePreviousRef({ id: l.conversation_id }),
+      );
+      const previous = [...new Set(replaced.map(ref))];
       // `previous` holds both kinds; the one a /clear replaced is also kept by itself, for its report
       // (core/self-report.mjs startReport).
-      const cleared = origins.find((l) => l.kind === 'clear')?.conversation_id;
+      const cleared = replaced.find((l) => l.kind === 'clear');
       bind(place.session, place.stem, conversation_id, {
         ...info,
         memory: m,
         ...(previous.length ? { previous } : {}),
-        ...(previous.includes(cleared) ? { cleared } : {}),
+        ...(cleared ? { cleared: ref(cleared) } : {}),
       });
       return place;
     },

@@ -123,7 +123,7 @@ Row = {conversation_id,host:'claude'|'codex',title,address,reachable,last_at,ent
 
 ## 훅
 
-`hooks/hooks.json`: SessionStart 아홉 명령(`hook.mjs core 1 2|core 2 2|session|memory|context|recent|recovery|tf|tf-radar`, `memory`는 영구기억을 따로 한 출력으로(위 「동작」, 재개·포크 제외), `tf`는 0.10.0: 관리 TF 관리자에게 관리자 지침, 구성원에게 구성원 안내. `tf-radar`는 관리자에게 레이더 3줄(표시 없음)을 따로 한 출력으로 넣고 본 것으로 남긴다. 둘 다 시작·/clear·압축·재개 때, 포크 제외), UserPromptSubmit 하나(`hook.mjs radar`, 0.10.8: 관리 TF 관리자에게 현황판이 바뀐 턴에만 레이더 3줄, 하위 에이전트 제외, 실패해도 출력 없이 0으로 끝남. 0.10.10부터 턴 시작을 자기 상태 보고에 남긴다), Stop·StopFailure·Interrupt 하나씩(`hook.mjs turn-end`, 0.10.10: 턴이 어떻게 끝났는지와 답 끝 꼬리표를 자기 상태 보고에 남긴다, 출력 없음), PreCompact 하나(요약 지시, 작업 세션에 연결된 대화만), SubagentStart 하나(대화 안 작업에 안내), PreToolUse 하나(`session` 서버 도구, setup 제외), 모드 하나(`hooks/conversations.mjs`: SendMessage의 `codex:`·`antigravity:`·`claude:` 대상). 하위 에이전트의 SessionStart는 건너뛴다. 파일 다시 붙이기 막기·스킬 목록 되살리기는 넣지 않았다(지금 버전에서 시험 뒤 정함).
+`hooks/hooks.json`: SessionStart 아홉 명령(`hook.mjs core 1 2|core 2 2|session|memory|context|recent|recovery|tf|tf-radar`, `memory`는 영구기억을 따로 한 출력으로(위 「동작」, 재개·포크 제외), `tf`는 0.10.0: 관리 TF 관리자에게 관리자 지침, 구성원에게 구성원 안내. `tf-radar`는 관리자에게 레이더 3줄(표시 없음)을 따로 한 출력으로 넣고 본 것으로 남긴다. 둘 다 시작·/clear·압축·재개 때, 포크 제외. 새 시작과 /clear의 칸들은 시작 파일을 읽기만 하고 지우지 않는다), UserPromptSubmit 둘(`hook.mjs inbox`: 이 대화가 대신한 앞 대화들(다른 앱 포함)의 편지함에 남은 메시지를 9,000자 안에서 넣고 넘친 것은 다음 턴에 넣는다. 자기 편지함은 읽지 않는다. `hook.mjs radar`, 0.10.8: 관리 TF 관리자에게 현황판이 바뀐 턴에만 레이더 3줄, 하위 에이전트 제외, 실패해도 출력 없이 0으로 끝남. 0.10.10부터 턴 시작을 자기 상태 보고에 남긴다), Stop·StopFailure·Interrupt 하나씩(`hook.mjs turn-end`, 0.10.10: 턴이 어떻게 끝났는지와 답 끝 꼬리표를 자기 상태 보고에 남긴다, 출력 없음), PreCompact 하나(요약 지시, 작업 세션에 연결된 대화만), SubagentStart 하나(대화 안 작업에 안내), PreToolUse 하나(`session` 서버 도구, setup 제외), 모드 하나(`hooks/conversations.mjs`: SendMessage의 `codex:`·`antigravity:`·`claude:` 대상, 그리고 관리 TF 자리가 옮겨 간 `uds:` 대상). 하위 에이전트의 SessionStart는 건너뛴다. 파일 다시 붙이기 막기·스킬 목록 되살리기는 넣지 않았다(지금 버전에서 시험 뒤 정함).
 
 ## 파일·색인
 
@@ -200,16 +200,17 @@ agy plugin install https://github.com/Won6314/head-agent-core/tree/main/packages
 `<project>/.head/state/start/antigravity-<ACP sessionId>.json`:
 
 ```json
-{"session": "agy-시험-0911", "branch": "이어갈-작업", "previous": "<이 대화가 대신하는 대화 ID>"}
+{"session": "agy-시험-0911", "branch": "이어갈-작업", "previous": "<이 대화가 대신하는 대화 ID>", "previous_host": "claude"}
 ```
 
-- `session`은 이미 있는 작업 세션 이름, `branch`는 이미 있는 작업 브랜치 이름(`session`과 함께, 생략하면 기존 시작 연결 규칙), `previous`는 이 대화가 대신하는 앞 대화의 ID(호스트 접두사 없이, 0.9.25)다. `session`과 `previous` 가운데 하나는 있어야 한다. branch는 기존 `load`와 같게 처리한다: 닫힌 브랜치는 다시 열고, 중단한 브랜치는 거절한다.
+- `session`은 이미 있는 작업 세션 이름, `branch`는 이미 있는 작업 브랜치 이름(`session`과 함께, 생략하면 기존 시작 연결 규칙), `previous`는 이 대화가 대신하는 앞 대화의 ID(호스트 접두사 없이, 0.9.25)다. `previous_host`(`claude`·`codex`·`antigravity`)는 앞 대화가 돌던 앱이며 `previous`와 함께만 주고, 생략하면 이 대화와 같은 앱이다. `session`과 `previous` 가운데 하나는 있어야 한다. branch는 기존 `load`와 같게 처리한다: 닫힌 브랜치는 다시 열고, 중단한 브랜치는 거절한다.
 - `previous`(클라이언트의 /clear, 0.9.25): Claude Code /clear와 같다. 새 대화가 앞 대화의 작업 세션·작업 브랜치를 이어받고(앞 대화에 자리가 있으면 `session`·`branch`보다 앞선다), 연결 기록에 `previous`를 남기고, 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화의 최근 주고받기 5번 원문을 넣는다. 이 파일이 있으면 agy 입력 기록(`history.jsonl`)의 `/clear` 줄은 보지 않는다.
+- 다른 앱으로 넘기기(`previous_host`): 세 앱 사이 어느 방향이든 /clear와 같게 이어받는다(작업 세션·작업 브랜치·기억 범위·복원 블록·앞 대화가 남긴 기록·최근 주고받기 5번 원문·자기 상태 보고·관리 TF 자리·받지 못한 메시지). 연결 기록의 `previous`·`cleared`에는 앞 대화가 다른 앱이면 `"<앱>:<ID>"`, 같은 앱이면 `"<ID>"`로 남아, 여러 번 넘겨도 사슬이 이어진다. 앞 대화 원문은 `hosts/recent-any.mjs`가 그 앱의 기록 파일에서 읽는다.
 - `<project>`는 훅 stdin의 `cwd`를 기존 `locations()` 규칙으로 해석한 프로젝트 경계다. `sessions_dir` 설정은 이 state 경로를 옮기지 않는다.
-- 첫 `SessionStart`에서 `HEAD_CONTEXT_SESSION` 환경변수가 우선이고, 없으면 이 파일을 쓴다. 둘 다 없으면 기존처럼 연결되지 않은 상태다. 작업 세션·작업 맥락과 연결 기록을 모델의 `load` 호출 없이 같은 훅에서 만든다.
+- 첫 `SessionStart`에서 작업 세션 이름은 `HEAD_CONTEXT_SESSION` 환경변수가 우선이고, 없으면 이 파일을 쓴다. 변수가 있어도 파일의 올바른 `branch`(파일의 `session`이 변수와 다르면 제외)·`previous`·`previous_host`·`tf_slot`·`memory`는 함께 쓰고, 잘못된 칸은 조용히 버린다. 둘 다 없으면 기존처럼 연결되지 않은 상태다. 작업 세션·작업 맥락과 연결 기록을 모델의 `load` 호출 없이 같은 훅에서 만든다.
 - 읽은 파일은 즉시 지운다(환경변수가 우선한 파일도 버린다). 잘못된 JSON/필드, 없는 작업 세션·브랜치는 기존 훅 오류 경계에서 `head-context: 작업 맥락을 넣지 못했습니다: …` 한 줄로 알린다. 실패한 요청도 남기지 않는다.
 - 사람이 연 대화의 매 `SessionStart`에서 같은 start 폴더의 `antigravity-*.json` 중 수정 시각이 1일 넘은 미소비 파일을 지운다. `PreInvocation`과 재개에는 시작 파일을 소비하지 않는다. 서브에이전트는 시작 파일을 읽거나 지우지 않는다.
-- Codex도 같은 모양의 `<project>/.head/state/start/codex-<thread ID>.json`을 읽는다(0.9.25, 아래 Codex 포장).
+- Codex도 같은 모양의 `<project>/.head/state/start/codex-<thread ID>.json`을 읽는다(0.9.25, 아래 Codex 포장). Claude Code도 `claude-<대화 ID>.json`을 읽는다: 시작 훅 칸들이 순서 없이 나란히 돌므로 어느 칸도 지우지 않고(1일 지난 것만 지운다), 잘못된 파일은 `session` 칸이 한 줄로 한 번 알린다.
 
 ### 클라이언트가 대화를 놓을 때
 
@@ -255,7 +256,7 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
 - 읽기·옮기기·지우기는 이 플러그인의 PreInvocation 훅만 한다. 쓰는 쪽은 자기가 쓴 파일도 옮기거나 지우지 않는다. 기다리는 메시지 = 폴더 바로 아래 `*.json`(점으로 시작하는 폴더 제외).
 - 가져가기: 매 PreInvocation(압축 호출 제외)에서 오래된 것부터 시스템 메시지(`<cross-session-message from=… from-name=…>`)로 넣는다(턴 도중 들어온 깨우기도 다음 invocation에서 처리). 원문은 이 inbox 경로로만 전달한다. `.taking-<pid>-<UUID>/`로 rename하여 가져갈 권리를 잡고 출력 뒤 지운다. 가져간 프로세스가 죽거나 10분 지난 것은 다음 가져가기가 제자리로 되돌린다(출력 직후 지우기 전에 죽으면 한 번 더 갈 수 있다). 깨진 JSON은 `.broken/`에 두고 대화에 알린다.
 - 압축 호출(`/compact` 입력의 압축 단계: 입력이 `/compact`이고 대화 기록의 마지막 사용자 입력 뒤에 CHECKPOINT가 아직 없음, 0.10.11)에서는 가져가지 않는다. 메시지는 압축 뒤 다음 호출에 들어간다.
-- `/clear`로 대신한 대화(시작 파일 `previous` 또는 같은 agy 프로세스의 `/clear` 줄, 0.10.11): 새 대화의 SessionStart가 플러그인 등록 파일(`PLUGIN_DATA/conversations/<ID>.json`)에 `replaces`로 남기고, 새 대화가 가져갈 때 대신한 대화들의 폴더도 사슬을 따라 함께 가져가 도착 시각 순으로 넣는다. client는 옛 폴더를 옮기지 않는다. 시작 파일 없이 `session/new`로 연 대화는 앞 대화를 알 길이 없어 잇지 않는다.
+- `/clear`로 대신한 대화(시작 파일 `previous` 또는 같은 agy 프로세스의 `/clear` 줄, 0.10.11): 새 대화의 SessionStart가 플러그인 등록 파일(`PLUGIN_DATA/conversations/<ID>.json`)에 `replaces`(같은 앱이면 `"<ID>"`, 다른 앱이면 `"<앱>:<ID>"`)로 남기고, 새 대화가 가져갈 때 대신한 대화들의 폴더도 사슬을 따라(다른 앱의 연결 기록 `previous`까지) 함께 가져가 도착 시각 순으로 넣는다. client는 옛 폴더를 옮기지 않는다. 시작 파일 없이 `session/new`로 연 대화는 앞 대화를 알 길이 없어 잇지 않는다.
 - 사람 말이 아닌 입력(0.10.11): client가 쉬는 대화를 깨우려고 여는 알림 턴의 입력은 고정 문구 `다른 대화에서 메시지가 도착했습니다.` 한 줄이고(메시지 본문은 훅이 넣는다), agent-task 결과를 입력으로 넣을 때 첫 줄은 `[quick task 결과]`·`[포크 결과]`·`[작업 알림]` 가운데 하나다. 이 플러그인은 그런 입력을 사람 지시로 세지 않는다(presence `said`를 덮지 않고, 최근 대화 복원에는 `다른 대화 메시지 알림`·`agent-task 결과` 머리로 넣는다). 자기 상태 보고에서 알림 턴은 일반 턴이다(그 턴에서 한 일이 마지막 보고가 된다). 문구는 `core/protocol.mjs` `PEER_WAKE_TEXT`·`AGENT_TASK_HEADS`와 이 절이 정본이며, client는 글자 그대로 맞추고 바꿀 때는 두 쪽을 함께 바꾼다.
 
 ## Codex 포장
@@ -264,8 +265,8 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
 - SessionStart 한 명령(`codex-hook.mjs start`, 출력 상한 끔, 0.9.26): 한 프로세스가 아홉 칸을 이 순서로 이어 붙여 하나로 넣는다 — `person`(0.12.0, `.head/config.json`의 `person_instructions` 파일. 시작·/clear·압축에만), `core`(코어 지침 전체), `instructions`(서버 안내문. Codex는 서버 안내문을 시작 때 모델에 주지 않는다), `session`(대화 등록, 작업 세션 + 첫 실행 안내), `pins`(0.12.0, 고정 문서), `memory`(영구기억), `context`(작업 맥락), `recovery`(압축 뒤·이어받은 /clear 뒤 복원 블록), `tf`(0.10.0, 관리 TF 관리자 지침과 레이더 또는 구성원 안내. 재개에도 넣고 포크에는 넣지 않는다). 한 칸이 실패하면 그 자리에 한 줄(`head-context: 이 훅(<칸>)이 작업 맥락을 넣지 못했습니다: …`)로 알리고 다른 칸은 그대로 들어간다. `source`가 fork면 아무것도 넣지 않고, resume이면 재개 블록(0.12.0)과 `tf` 칸만 넣는다. 칸 이름을 인자로 주면 그 칸만 돈다(시험·그래프 실행용, 훅 설정은 `start`만 가리킨다). 0.9.25까지는 다섯 명령이 따로 돌았다.
 - 대화 ID: 도구 서버가 도구 호출마다 오는 `_meta.threadId`·`_meta.sessionId`를 읽는다(훅으로 인자를 바꾸지 않는다). 연결 파일은 `.head/state/conversations/codex-<대화ID>.json`.
 - 프로젝트: Codex는 도구 서버를 플러그인 폴더에서 띄우고 프로젝트를 알려 주지 않는다. 시작 훅이 대화 ID와 작업 폴더(cwd)를 플러그인 데이터 폴더의 `threads/<대화ID>.json`에 남기고, 도구 서버가 그것으로 프로젝트를 찾는다. 데이터 폴더는 두 쪽 모두 설치 경로(`<home>/plugins/cache/<마켓>/<플러그인>/<판>` → `<home>/plugins/data/<플러그인>-<마켓>`)에서 구한다.
-- /clear: Codex는 /clear 전 대화를 확정할 단서를 남기지 않아, Codex 안에서 친 /clear는 이어받지 않는다(연결 안 됨 한 줄). 새 대화를 직접 여는 클라이언트(모바일챗)는 `thread/start`가 돌려준 ID로 **첫 `turn/start` 전에** `<project>/.head/state/start/codex-<thread ID>.json`을 쓴다(Antigravity 시작 파일과 같은 모양 `{session?, branch?, previous?}`, 0.9.25). Codex SessionStart는 첫 턴에서 돈다. `source`가 startup·clear인 시작에서 `start`가 이 파일을 한 번 읽고, 지우지 않는다(칸 하나만 따로 돌려도 같은 파일을 읽는다)(1일 지난 `codex-*.json`만 시작 때 지운다). `previous`가 있으면 `recovery` 칸이 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화 기록 파일(연결 기록이나 등록 파일의 `transcript_path`)의 최근 주고받기 5번 원문(UserMessage와 AgentMessage 글, 마지막 압축 뒤 구간)을 넣는다. 잘못된 파일은 `session` 칸이 한 줄로 알리고 대화는 파일 없이 시작한다. 압축 뒤: Codex가 사용자 말 원문을 남기므로 최근 대화를 넣지 않고, 요약 지시(PreCompact)도 쓰지 않는다(Codex 서버 압축은 그 출력을 쓰지 않음).
-- UserPromptSubmit 한 명령(`codex-hook.mjs inbox`): 바로 깨우지 못한 동안 쌓인 메시지를 입력과 함께 넣는다. 관리 TF 관리자에게는 메시지 뒤에 레이더(현황판이 바뀐 턴에만, 0.10.8)를 붙인다. 레이더가 실패해도 메시지는 들어간다. 0.10.10부터 턴 시작을 자기 상태 보고에 남긴다.
+- /clear: Codex는 /clear 전 대화를 확정할 단서를 남기지 않아, Codex 안에서 친 /clear는 이어받지 않는다(연결 안 됨 한 줄). 새 대화를 직접 여는 클라이언트(모바일챗)는 `thread/start`가 돌려준 ID로 **첫 `turn/start` 전에** `<project>/.head/state/start/codex-<thread ID>.json`을 쓴다(Antigravity 시작 파일과 같은 모양 `{session?, branch?, previous?, previous_host?}`, 0.9.25). Codex SessionStart는 첫 턴에서 돈다. `source`가 startup·clear인 시작에서 `start`가 이 파일을 한 번 읽고, 지우지 않는다(칸 하나만 따로 돌려도 같은 파일을 읽는다)(1일 지난 `codex-*.json`만 시작 때 지운다). `previous`가 있으면 `recovery` 칸이 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화 기록 파일(연결 기록이나 등록 파일의 `transcript_path`)의 최근 주고받기 5번 원문(UserMessage와 AgentMessage 글, 마지막 압축 뒤 구간. `previous_host`가 다른 앱이면 그 앱의 기록)을 넣는다. 잘못된 파일은 `session` 칸이 한 줄로 알리고 대화는 파일 없이 시작한다. 압축 뒤: Codex가 사용자 말 원문을 남기므로 최근 대화를 넣지 않고, 요약 지시(PreCompact)도 쓰지 않는다(Codex 서버 압축은 그 출력을 쓰지 않음).
+- UserPromptSubmit 한 명령(`codex-hook.mjs inbox`): 바로 깨우지 못한 동안 쌓인 메시지와 이 대화가 대신한 앞 대화들(다른 앱 포함)의 편지함에 남은 메시지를 입력과 함께 넣는다. 관리 TF 관리자에게는 메시지 뒤에 레이더(현황판이 바뀐 턴에만, 0.10.8)를 붙인다. 레이더가 실패해도 메시지는 들어간다. 0.10.10부터 턴 시작을 자기 상태 보고에 남긴다.
 - Stop 한 명령(`codex-hook.mjs stop`, 0.10.10): 턴 끝의 답과 꼬리표를 자기 상태 보고에 남긴다. 출력은 없다.
 - 도구 서버는 Codex가 띄우는 동안만 돌고, 플러그인이 따로 띄우는 상주 프로그램은 없다. Codex 설정 파일은 쓰지 않는다.
 - 하위 에이전트(spawn_agent, 포크든 새 컨텍스트든): Codex는 도구 호출마다 부른 스레드(`_meta.threadId`)와 그 트리의 뿌리(`_meta.sessionId`, 뿌리 스레드 자신의 ID)를 준다. 둘이 다르면 대화 안 작업이다. 대화는 뿌리, 작업은 그 스레드(agent)이고 기록은 읽기만 된다. SubagentStart 한 명령(`codex-hook.mjs subagent`)이 Claude와 같은 안내를 넣는다. Codex는 하위 에이전트에서 SessionStart를 돌리지 않으므로 등록·목록에 따로 오르지 않는다(Claude의 대화 안 작업과 같다). 그 안의 입력 훅은 부른 대화의 편지함을 비우지 않는다.
@@ -284,7 +285,7 @@ ACP 클라이언트는 `session/close`로 대화를 놓을 때 그 대화의 `<p
     | 때                   | 훅               | 하는 일                                                                                                                           |
     | -------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
     | 세션 시작            | 훅 1 `start`     | HEAD 코어 지침(초기설정한 프로젝트만), 플러그인 안내, 대화 등록(도구 서버가 이 대화의 프로젝트를 찾는 근거)·연결 상태·첫 실행 안내, 작업 맥락, 압축·/clear 뒤 복원 블록 |
-    | 사용자 프롬프트 제출 | 훅 1 `inbox`     | 바로 깨우지 못한 동안 다른 대화가 보낸 메시지, 관리 TF 관리자에게 현황판이 바뀐 턴의 레이더(0.10.8)                               |
+    | 사용자 프롬프트 제출 | 훅 1 `inbox`     | 바로 깨우지 못한 동안 다른 대화가 보낸 메시지(대신한 앞 대화의 것 포함), 관리 TF 관리자에게 현황판이 바뀐 턴의 레이더(0.10.8)                               |
     | 하위 에이전트 시작   | 훅 1 `subagent`  | 하위 에이전트에게 "기록은 읽기만" 안내                                                                                            |
     | 중지                 | 훅 1 `stop`      | 턴 끝 자기 상태 보고(턴이 어떻게 끝났는지와 답 끝 꼬리표, 0.10.10). 모델에 넣는 글은 없다                                       |
 
@@ -303,6 +304,8 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 | Codex       | 이 플러그인의 send(threadId, prompt) | Claude (`claude:<ID>`) | Claude의 받은 편지함 소켓(등록 파일 `messagingSocketPath`)에 Claude끼리 보내는 모양으로 넣는다(`hosts/claude/deliver.mjs`). 받는 대화가 써 둔 인증 키(`sessions/<pid>.<경로 해시>.key`)로 인증 줄을 먼저 보낸다(Windows는 필수). 받았다는 확인은 오지 않아 결과는 `sent`다 |
 | Codex       | 이 플러그인의 send                   | Codex (`codex:<ID>`)   | 아래 받기                                                                                                                                                                                                                                                                  |
 
+- 옮겨 간 주소: 관리 TF 관리자·구성원의 자리를 다른 대화가 이어받은 뒤(다른 앱으로 넘기기, /clear) 옛 주소로 보내면 새 주소로 바꿔 전한다(열린 TF만, `core/tf.mjs resolveMovedAddress`). Codex·Antigravity의 `send`와 `scripts/relay.mjs`의 답에 `redirected_from`(준 주소)과 `note`(옮겨 간 새 주소)가 붙는다. 바뀐 주소가 보낸 대화 자신이면 거절한다. Claude의 `uds:<소켓>` 주소는 relay가 옮겨 갔는지만 확인하고, 옮겨 가지 않았으면 `{"passthrough": true}`로 답해 Claude Code가 원래대로 보낸다. 옮겨 간 것이 확인되면 새 주소 전달이 실패해도 옛 대화로 되돌려 보내지 않는다. Claude Code는 모드의 보내기 답으로 보냄 여부만 받으므로 Claude 모델에게 `note`는 보이지 않는다.
+- 대신한 대화의 편지함: 새 대화의 첫 입력 때 앞 대화들의 `.head/state/inbox/<앱>-<ID>/`에 남은 메시지를 도착 순으로 한 번 넣는다(`core/inbox.mjs takeChain`). Claude는 한 출력이 9,000자까지라 넘친 메시지는 편지함에 두었다가 다음 입력 때 넣고, 혼자 9,000자를 넘는 메시지는 전문을 `.head/state/inbox/.overflow/`에 두고 앞부분과 그 경로를 넣는다.
 - Codex에서 받기(`hosts/codex/deliver.mjs`): 받는 대화가 공용 엔진(`codex app-server --listen unix://`, 터미널 Codex가 스스로 띄우고 붙는다)에서 돌면 그 엔진에 `turn/start`를 보내 바로 깨운다. Codex 원래 send_message_to_thread와 같은 위임 모양이라 화면에 "Sent by Codex from task <보낸 곳>"이 뜬다. 데스크톱 앱 대화는 Codex 대기열로 넣는다(0.9.4 절). 창 안에서 엔진이 도는 창은 바깥에서 깨울 문이 없어 편지함(`.head/state/inbox/codex-<ID>/`)에 두고, 다음 입력 때 넣는다. 편지함은 이름 바꾸기로 가져갈 권리를 잡아 한 메시지를 한 번만 준다(가져간 쪽이 넣은 직후 지우기 전에 죽거나 10분 넘게 멈추면 한 번 더 들어갈 수 있다).
 - Codex의 원래 send_message_to_thread는 Codex 대화로만 가고, 플러그인이 끌 수 없다(끄려면 사용자 설정 파일을 고쳐야 한다). 그래서 남겨 두고, Codex 안내문에서 대화 간 메시지는 send를 쓰라고 안내한다.
 - 대화 목록의 Codex 대화: 시작 훅이 `.head/state/presence/codex-<ID>.json`에 어느 엔진에서 도는지 남기고, 입력 훅이 갱신한다. 살아 있음은 목록을 그릴 때 본다: 공용 엔진은 엔진이 들고 있는 대화(창을 닫아도 엔진이 30분쯤 들고 있다), 창 안 엔진은 그 프로세스, 데스크톱은 기록이 7일 안에 바뀐 것.
@@ -369,7 +372,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 기록: `.head/tf/<이름>/tf.json`(지우지 않는다. 풀린 구성원은 `removed_at`을 단 채 남는다), 현황판 `board.html`(`assets/tf-board.html` 사본)과 `board.js`(`tfBoard(<JSON>);`). `board.html`은 그 틀을 마지막으로 바꾼 판을 `<meta name="head-tf-board" content="<판>">`으로 지니고, 코어는 자기보다 높은 판의 틀은 덮지 않는다(표시 없는 틀은 가장 낮은 판, 0.10.3). 모든 쓰기는 `.head/tf/.all.lock` 안에서 `core/tf.mjs`만 한다. 현황판은 `board.js`를 2초마다 스크립트로 다시 읽어 `file://`로 열어도 보이고, "도는 중"(그 대화의 명령줄 턴 잠금 주인이 살아 있음)을 보인다.
 - 현황판 화면(0.10.1): 한눈에 보는 곳이다. 머리는 제목·목표 한 줄·상대 시각("8분 전 갱신")만 보인다. 정할 것은 한 줄에 번호·짧은 제목·추천 배지이고 눌러야 물음·근거·기다리는 일이 펼쳐진다. 구성원은 한 줄에 이름·상태 배지·짧은 다음이고, 앱·작업 세션·상세는 툴팁과 펼침에 있다. 최근 끝난 일은 접혀 있고 펼치면 최근 5개다. 데이터가 바뀔 때만 다시 그려 펼친 것을 그대로 둔다.
 - 들어가기(0.10.1): 구성원 줄 전체가 들어가기다. 감싼 화면(iframe) 안이면 부모에게 `postMessage({type:'head-tf-open', host, id}, '*')`를 보내고, 부모가 0.5초 안에 `{type:'head-tf-open-ack', id}`를 돌려주면 끝이다(부모가 그 대화를 연다). 답이 없거나 감싼 화면 밖이면 그 줄을 펼쳐 터미널에서 그 대화를 이어 쓰는 명령을 보이고 복사하게 한다: `cd "<프로젝트>" && claude --resume <ID>` / `codex resume <ID>` / `agy --conversation <ID>`(세 앱 실측. 다른 폴더에서 열면 Claude는 그 폴더에서 이어 쓰고, Codex는 폴더를 묻고, Antigravity는 그 폴더 신뢰를 묻는다).
-- 시작 훅 `tf` 칸(세 앱): 시작·/clear·압축·재개 때 관리자에게 관리자 지침 전문과 레이더 3줄(표시 없음, 본 것으로 남겨 첫 턴에는 레이더가 오지 않음)을 넣고, 구성원에게 구성원 안내(그때의 관리자 주소 포함)를 넣는다. 현황 본문은 넣지 않는다(`status`, `status --key/--role`로 연다). 지침과 레이더는 한 예산을 나눠 쓰지 않는다: Claude는 두 출력(`tf`·`tf-radar`), Antigravity는 두 단계, Codex는 한 칸(출력 상한 꺼짐)에 이어 붙인다. 레이더 행은 줄이지 않는다. 포크·하위 에이전트에는 넣지 않는다. /clear·이어짐으로 바뀐 대화는 명단의 자기 자리를 이어받는다(옛 ID는 `previous`).
+- 시작 훅 `tf` 칸(세 앱): 시작·/clear·압축·재개 때 관리자에게 관리자 지침 전문과 레이더 3줄(표시 없음, 본 것으로 남겨 첫 턴에는 레이더가 오지 않음)을 넣고, 구성원에게 구성원 안내(그때의 관리자 주소 포함)를 넣는다. 현황 본문은 넣지 않는다(`status`, `status --key/--role`로 연다). 지침과 레이더는 한 예산을 나눠 쓰지 않는다: Claude는 두 출력(`tf`·`tf-radar`), Antigravity는 두 단계, Codex는 한 칸(출력 상한 꺼짐)에 이어 붙인다. 레이더 행은 줄이지 않는다. 포크·하위 에이전트에는 넣지 않는다. /clear·이어짐·다른 앱으로 넘기기(시작 파일 `previous`·`previous_host`)로 바뀐 대화는 명단의 자기 자리를 이어받는다(옛 ID는 `previous`, 다른 앱의 것은 `<앱>:<ID>`. 앱이 바뀐 구성원의 모델·추론 표시는 지운다).
 - 관리자·구성원 사이 보내기는 대화 간 메시지 그대로다. 받는 쪽이 끝난 터미널 대화면 받기 갈래가 한 턴 이어 돌린다.
 - Codex 앱 안에서 직접 친 /clear 뒤에는 그 대화가 관리자·구성원 자리를 잃는다(Codex가 앞 대화를 알려 주지 않음). 모바일챗처럼 시작 파일 `previous`를 쓰는 클라이언트를 거치면 이어진다. 다시 묶어야 한다.
 - project 권한 TF: Claude 구성원 턴에는 `--allowedTools "Bash(node <플러그인>/scripts/tf.mjs:*)"`를 더한다.
@@ -604,7 +607,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
 - 모바일챗처럼 새 대화를 직접 여는 클라이언트가 /clear할 때 앞 대화를 알려 주면, Antigravity·Codex 새 대화도 Claude Code /clear처럼 이어진다. 시작 파일(`.head/state/start/<host>-<ID>.json`)에 `previous`(앞 대화 ID)를 적으면, 새 대화가 앞 대화의 작업 세션·작업 브랜치를 이어받고, 연결 기록에 `previous`를 남기고, 「/clear 뒤 먼저 할 것」·「이 대화가 남긴 기록」과 앞 대화의 최근 주고받기 5번 원문을 넣는다.
 - Codex도 시작 파일을 읽는다(`codex-<thread ID>.json`, 첫 `turn/start` 전에 씀). 모델이 `load`를 부르지 않아도 첫 턴에 작업 세션·작업 브랜치에 붙는다.
 - 시작 파일은 `session` 없이 `previous`만 있어도 된다. `branch`는 `session`과 함께 준다.
-- 시작 파일 `tf_slot`(`"<관리 TF 이름>/<자리>"`, 0.10.3): 관리 TF가 띄운 구성원의 자리. 세 앱 시작 훅의 tf 부분이 `HEAD_CONTEXT_TF_SLOT`과 같게 그 자리를 채운다. `HEAD_CONTEXT_SESSION`이 있는 대화(모바일챗 Claude)는 작업 세션을 그 변수로 정하고 시작 파일에서는 `tf_slot`만 읽는다(Claude는 첫 시작의 tf 부분이 한 번 읽고 지운다).
+- 시작 파일 `tf_slot`(`"<관리 TF 이름>/<자리>"`, 0.10.3): 관리 TF가 띄운 구성원의 자리. 세 앱 시작 훅의 tf 부분이 `HEAD_CONTEXT_TF_SLOT`과 같게 그 자리를 채운다. `HEAD_CONTEXT_SESSION`이 있는 대화(모바일챗 Claude)는 작업 세션을 그 변수로 정하고 시작 파일의 나머지 칸은 함께 쓴다(Claude는 시작 훅 칸들이 읽고 지우지 않는다).
 - 압축·/clear 뒤 복원 블록에 「최근 경과」 단계를 더했다. 작업 브랜치면 첫 기록(`read entry`) 다음에 `read recent`로 최근 기록 본문을 읽고, 메인이면 「이 대화가 남긴 기록」의 맨 위 기록부터 `read entry`로 읽는다. 그다음이 「지금 할 일」이다(세 앱 같음).
 
 ## 0.9.24에서 바뀐 것

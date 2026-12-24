@@ -164,9 +164,32 @@ export function locations(project) {
     person: person ? { file: path.resolve(actual, person.file), hosts: person.hosts } : null,
   };
 }
+export const HOST_RE = /^[a-z][a-z0-9]*$/;
+export const ID_RE = /^[A-Za-z0-9_-]+$/;
+// How one record names a conversation another one replaced: "<id>" (the same app) or "<host>:<id>" (another app's).
+// Read as {host, id}, from either string or an {host, id} object; a bare id is of defaultHost (no host key without
+// one). Anything else is null.
+export function parsePreviousRef(entry, defaultHost = null) {
+  let host, id;
+  if (typeof entry === 'string') {
+    const at = entry.indexOf(':');
+    [host, id] = at < 0 ? [undefined, entry] : [entry.slice(0, at), entry.slice(at + 1)];
+  } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) ({ host, id } = entry);
+  host ??= defaultHost;
+  if (typeof id !== 'string' || !ID_RE.test(id)) return null;
+  if (host === null || host === undefined) return { id };
+  return typeof host === 'string' && HOST_RE.test(host) ? { host, id } : null;
+}
+// The same as it is written in a record of ownHost's conversation.
+export function formatPreviousRef(refHost, id, ownHost) {
+  if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('대화 ID가 유효하지 않습니다.');
+  if (refHost && (typeof refHost !== 'string' || !HOST_RE.test(refHost)))
+    throw new Error('호스트 이름이 유효하지 않습니다.');
+  return refHost && ownHost && refHost !== ownHost ? `${refHost}:${id}` : id;
+}
 export function recordFile(state, kind, id, host) {
-  if (typeof host !== 'string' || !/^[a-z][a-z0-9]*$/.test(host)) throw new Error('호스트 이름이 유효하지 않습니다.');
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('대화 ID가 유효하지 않습니다.');
+  if (typeof host !== 'string' || !HOST_RE.test(host)) throw new Error('호스트 이름이 유효하지 않습니다.');
+  if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('대화 ID가 유효하지 않습니다.');
   return noSymlink(path.join(state, kind, `${host}-${id}.json`));
 }
 // The folder is checked whole once; each file in it only for itself.

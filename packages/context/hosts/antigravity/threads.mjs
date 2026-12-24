@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicJSON, locations, recordFile, readLoose, records, noSymlink } from '../../core/storage.mjs';
-import { takeFrom, inboxName } from '../../core/inbox.mjs';
+import { atomicJSON, locations, recordFile, readLoose, records } from '../../core/storage.mjs';
+import { takeFrom, inboxDir, inboxName } from '../../core/inbox.mjs';
 import { instructionLine } from '../../core/instruction.mjs';
 import { agyOwner, antigravityAlive, runOf } from './process.mjs';
 import { processOf, processBirth } from '../../core/platform.mjs';
@@ -60,13 +60,9 @@ export function antigravityLive(project, known = new Map()) {
     }))
     .sort((a, b) => b.last_at - a.last_at);
 }
-const inboxDir = (project, id) => {
-  recordFile(locations(project).state, 'inbox', id, 'antigravity');
-  return noSymlink(path.join(locations(project).state, 'inbox', `antigravity-${id}`));
-};
 export function queue(project, id, { from, from_name, text }) {
   const at = new Date().toISOString();
-  const file = inboxName(inboxDir(project, id), at);
+  const file = inboxName(inboxDir(project, 'antigravity', id), at);
   atomicJSON(file, {
     from,
     ...(from_name ? { from_name } : {}),
@@ -76,19 +72,9 @@ export function queue(project, id, { from, from_name, text }) {
   return file;
 }
 // Take via core/inbox.mjs as Codex does; only a missing inbox is empty, other first-listing failures become a hook error line.
-function takeOne(project, id) {
-  const dir = inboxDir(project, id);
+// The conversation's own inbox alone (core/app-turn.mjs); the PreInvocation hook takes those of the ones it replaced too (takeChain).
+export function take(project, id) {
+  const dir = inboxDir(project, 'antigravity', id);
   if (!fs.existsSync(dir)) return { messages: [], broken: [], done() {} };
   return takeFrom(dir, fs.readdirSync(dir));
-}
-// The conversation's own inbox and those of the conversations it replaced (`replaced`: the ids a /clear
-// left, newest first), as one take: messages in arrival order, done() for every folder taken from.
-export function take(project, id, replaced = []) {
-  if (!replaced.length) return takeOne(project, id);
-  const takes = [id, ...replaced].map((cid) => takeOne(project, cid));
-  return {
-    messages: takes.flatMap((t) => t.messages).sort((a, b) => String(a.at).localeCompare(String(b.at))),
-    broken: takes.flatMap((t) => t.broken),
-    done: () => takes.forEach((t) => t.done()),
-  };
 }

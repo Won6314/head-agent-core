@@ -59,9 +59,10 @@ function exchanges(rows) {
   }
   return spans.findLast((s) => s.length)?.slice(-EXCHANGES) || [];
 }
-// Restore the stretch before the latest checkpoint, not the new prompt already
-// written after it when PreInvocation runs. Rendering lives in core/recent.mjs (as for Claude).
-export function recentPart(rows, file, options) {
-  const at = rows.findLastIndex((r) => r.type === 'CHECKPOINT');
+// beforeCheckpoint (after a compaction): the stretch before the latest checkpoint, not the new prompt already
+// written after it when PreInvocation runs. false (a conversation that was replaced): the newest stretch that has
+// any exchange, whatever checkpoints came before it. Rendering lives in core/recent.mjs (as for Claude).
+export function recentPart(rows, file, { beforeCheckpoint = true, ...options } = {}) {
+  const at = beforeCheckpoint ? rows.findLastIndex((r) => r.type === 'CHECKPOINT') : -1;
   return renderRecent(exchanges(at >= 0 ? rows.slice(0, at) : rows), file, options);
 }

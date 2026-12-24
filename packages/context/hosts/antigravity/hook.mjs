@@ -6,20 +6,21 @@ import { activeWiki } from '../../core/wiki.mjs';
 import { coreParts, guide, personPart, refreshCore } from '../../core/project.mjs';
 import { instructionsFor, SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { UNCONNECTED, HOOK_BUDGET, resumePart } from '../../core/recovery.mjs';
-import { locations, takeNotices } from '../../core/storage.mjs';
+import { formatPreviousRef, locations, takeNotices } from '../../core/storage.mjs';
 import { runtimeProblem, processOf } from '../../core/platform.mjs';
 import { compactInstruction } from '../claude/compact.mjs';
 import { register, registered, replacedChain } from './register.mjs';
-import { writePresence, dropPresence, readPresence, take } from './threads.mjs';
+import { writePresence, dropPresence, readPresence } from './threads.mjs';
 import { parentOf, rootOf } from './subagent.mjs';
-import { asMessage } from '../../core/inbox.mjs';
+import { inboxDir, migrateInbox, previousInboxChain, takeChain } from '../../core/inbox.mjs';
 import { steps, checkpointOf, recentPart, agySaves } from './transcript.mjs';
+import { recentFromHost } from '../recent-any.mjs';
 import { takeStart } from './start.mjs';
 import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
-import { hookParts, radarTurn, boardTurn } from '../../core/tf.mjs';
+import { activeTfSeats, hookParts, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen, readFixedState } from '../../core/turn-tail.mjs';
 
@@ -140,8 +141,10 @@ export async function runHook() {
   let presence;
   // What the conversation has seen once the output is out (core/turn-tail.mjs markSeen).
   let seen = null;
-  // The conversation a /clear left (SessionStart only); kept in this conversation's record as `replaces`.
-  let cleared = null;
+  // The conversation a /clear left or a client handed over, and its app (SessionStart only); kept in this
+  // conversation's record as `replaces`.
+  let cleared = null,
+    clearedHost = 'antigravity';
   try {
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     const { conversationId: id, cwd: project, transcriptPath: transcript, hookEventName: event } = input;
@@ -220,6 +223,7 @@ export async function runHook() {
           // outright. Otherwise history.jsonl, shared by every agy on this machine: the /clear
           // line counts only when the conversation it left ran in this same agy process.
           cleared = request?.previous || null;
+          clearedHost = request?.previous_host || 'antigravity';
           if (!request)
             try {
               const left = start && !request ? clearedFrom(id) : null,
@@ -232,15 +236,26 @@ export async function runHook() {
             if (!store.names().includes(request.session)) throw new Error(`작업 세션 '${request.session}'이 없습니다.`);
             // The place of the conversation it replaces comes first (as for a Claude /clear);
             // the branch places a conversation that has none to take over.
-            const inherited = cleared && store.connection(cleared)?.session;
+            const inherited = cleared && store.connection(cleared, clearedHost)?.session;
             if (request.branch !== undefined && !(inherited && store.names().includes(inherited)))
               store.load({ name: request.session, branch: request.branch, conversation_id: id });
           }
           const where = {
             conversation_id: id,
             session_name: process.env.HEAD_CONTEXT_SESSION || request?.session,
-            origins: cleared ? [{ conversation_id: cleared, kind: 'clear' }] : [],
+            session_branch: request?.branch,
+            origins: cleared ? [{ conversation_id: cleared, host: clearedHost, kind: 'clear' }] : [],
           };
+          if (start && cleared)
+            told(() =>
+              migrateInbox(
+                project,
+                { host: 'antigravity', id },
+                [{ host: clearedHost, id: cleared }],
+                inboxDir(project, 'antigravity', id),
+                activeTfSeats(project),
+              ),
+            );
           place = start
             ? store.start({
                 ...where,
@@ -261,7 +276,10 @@ export async function runHook() {
             console.error(`head-context: ${error.message}`);
             memory = `head-context: 기억을 넣지 못했습니다: ${error.message}`;
           }
-          const starts = [{ id, transcript }, ...(cleared ? [{ id: cleared }] : [])];
+          const starts = [
+            { id, host: 'antigravity', transcript },
+            ...(cleared ? [{ id: cleared, host: clearedHost }] : []),
+          ];
           if (place) {
             const content = store.parts(place, { budget: HOOK_BUDGET, conversation_id: id });
             const check = wikiCheck(project, id, place);
@@ -279,15 +297,24 @@ export async function runHook() {
           } else parts.push(UNCONNECTED, memory);
           const defaultTranscript = (cid) =>
             path.join(appData(), 'brain', cid, '.system_generated', 'logs', 'transcript_full.jsonl');
-          const read = (cid, file) => agySaves(cid === id ? rows : steps(file || defaultTranscript(cid)));
+          const read = (cid, file, host) =>
+            host === 'antigravity' ? agySaves(cid === id ? rows : steps(file || defaultTranscript(cid))) : [];
           // The recovery block and map fail on their own: the rest of this output still goes in.
           try {
-            if (restore) recovery = store.recovery({ place, source: 'compact', starts: [{ id, transcript }], read });
+            if (restore)
+              recovery = store.recovery({
+                place,
+                source: 'compact',
+                starts: [{ id, host: 'antigravity', transcript }],
+                read,
+              });
             else if (cleared && place) recovery = store.recovery({ place, source: 'clear', starts, read });
-            if (cleared && place) {
-              const prevFile = store.connection(cleared)?.transcript_path || defaultTranscript(cleared);
-              clearedRecent = recentPart(steps(prevFile), prevFile, { timeZone: locations(project).timezone });
-            }
+            if (cleared && place)
+              clearedRecent = recentFromHost(
+                project,
+                { host: clearedHost, id: cleared },
+                { timeZone: locations(project).timezone },
+              );
           } catch (error) {
             console.error(`head-context: ${error.message}`);
             recovery = `head-context: 복원 블록과 이 대화가 남긴 기록 지도를 넣지 못했습니다: ${error.message}`;
@@ -304,7 +331,7 @@ export async function runHook() {
             ...hookParts(project, {
               host: 'antigravity',
               id,
-              previous: cleared ? [cleared] : [],
+              previous: cleared ? [{ host: clearedHost, id: cleared }] : [],
               slot: process.env.HEAD_CONTEXT_TF_SLOT || request?.tf_slot,
               pluginRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
             }),
@@ -315,7 +342,7 @@ export async function runHook() {
         }
         // The exchanges come back to a conversation that works in a work session (an older Node cannot tell).
         if (restore && (problem || place))
-          parts.push(recentPart(rows, transcript, { timeZone: locations(project).timezone }));
+          parts.push(recentPart(rows, transcript, { timeZone: locations(project).timezone, beforeCheckpoint: true }));
       }
     }
     if (event === 'PreInvocation') {
@@ -362,8 +389,12 @@ export async function runHook() {
       // Claim/ack makes each inbox message appear only once across invocations. The compacting invocation takes
       // nothing: the messages wait for the next one. The inboxes of the conversations this one replaced go too.
       if (!compacting(input.lastUserInput, rows)) {
-        waiting = take(project, id, replacedChain(id));
-        parts.push(...waiting.messages.map(asMessage));
+        const targets = previousInboxChain(project, { host: 'antigravity', id }, replacedChain(id), {
+          includeSelf: true,
+          exclude: activeTfSeats(project),
+        });
+        waiting = takeChain(project, targets, { strict: true });
+        parts.push(...waiting.texts);
         if (waiting.broken.length)
           parts.push(`head-context: 읽을 수 없는 메시지를 따로 두었습니다: ${waiting.broken.join(', ')}`);
       }
@@ -395,13 +426,14 @@ export async function runHook() {
     // Output is delivered before ack/checkpoint advancement. If the process dies
     // between them recovery may repeat once, but does not silently drop the data.
     waiting?.done();
+    const replaces = cleared ? formatPreviousRef(clearedHost, cleared, 'antigravity') : previous?.replaces;
     register(id, {
       cwd: project,
       checkpoint: start || restore ? checkpoint : (previous?.checkpoint ?? null),
       parent: parent ?? null,
       ...(start ? { begun: true } : {}),
       ...(person ? { person } : {}),
-      ...((cleared ?? previous?.replaces) ? { replaces: cleared ?? previous.replaces } : {}),
+      ...(replaces ? { replaces } : {}),
     });
     if (seen && !parent) told(() => markSeen(project, { host: 'antigravity', id }, seen, { pendingFixed: false }));
   } catch (error) {

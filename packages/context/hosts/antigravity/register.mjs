@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { atomicJSON, readLoose } from '../../core/storage.mjs';
+import { atomicJSON, parsePreviousRef, readLoose } from '../../core/storage.mjs';
 
 const ID = /^[A-Za-z0-9_-]+$/;
 // agy gives both the hook and the MCP server PLUGIN_DATA. The MCP process cwd is
@@ -11,16 +11,19 @@ const fileOf = (id, dir = process.env.PLUGIN_DATA) => {
   return path.join(dir, 'conversations', `${id}.json`);
 };
 export const registered = (id, dir) => (id ? readLoose(fileOf(id, dir)) : null);
-// The conversations this one replaced, newest first: its record's `replaces` (the conversation a /clear
-// left, written at its SessionStart), that one's, and so on, until a record without one or not readable.
+// The conversations this one replaced ([{host, id}]), newest first: its record's `replaces` (the conversation a
+// /clear left, or "<host>:<id>" of the other app's one it was handed over from, written at its SessionStart), that
+// one's, and so on, until a record without one or not readable, or another app's conversation (no record here).
 export function replacedChain(id) {
-  const seen = new Set([id]);
-  let next = registered(id)?.replaces;
-  while (typeof next === 'string' && ID.test(next) && !seen.has(next)) {
-    seen.add(next);
-    next = registered(next)?.replaces;
+  const chain = [],
+    seen = new Set([`antigravity:${id}`]);
+  const replacedBy = (cid) => parsePreviousRef(registered(cid)?.replaces, 'antigravity');
+  for (let ref = replacedBy(id); ref && !seen.has(`${ref.host}:${ref.id}`); ref = replacedBy(ref.id)) {
+    seen.add(`${ref.host}:${ref.id}`);
+    chain.push(ref);
+    if (ref.host !== 'antigravity') break;
   }
-  return [...seen].slice(1);
+  return chain;
 }
 // The record is written whole. person (the project's instructions for a person's conversation went in, hook.mjs) stays
 // once set: a turn that did not put them in again must not lose it, or they would go in every turn.

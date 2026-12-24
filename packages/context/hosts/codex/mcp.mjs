@@ -3,6 +3,9 @@ import { registered, callerOf } from './register.mjs';
 import { remembered } from './trust.mjs';
 import { codexLive, readPresence } from './threads.mjs';
 import { deliverToCodex } from './deliver.mjs';
+import { sessionIdForSocket } from '../claude/process.mjs';
+import { resolveMovedAddress, movedNote } from '../../core/tf.mjs';
+import { ID_RE } from '../../core/storage.mjs';
 // Codex names the conversation on every tool call (_meta.threadId); its folder is what the
 // start hook registered for it. With no register the call stops with why (trust.mjs): a project
 // from the environment is not evidence of this conversation's project.
@@ -13,7 +16,15 @@ const projectOf = (request) => registered(callerOf(request).conversation)?.cwd |
 // turned off from a plugin; this one reaches the other apps' conversations too (a peer that
 // accepts the address). Its arguments are shaped like Codex's own (threadId, prompt). The
 // answer comes back as a message to this conversation (codex:<its id>), as a Claude
-// conversation's does.
+// conversation's does. An address whose TF place another conversation took over is sent to at the new one, and the
+// answer says so (core/tf.mjs resolveMovedAddress).
+const lookupOf = (target) => {
+  if (target.startsWith('uds:')) {
+    const id = sessionIdForSocket(target.slice(4));
+    return id ? `claude:${id}` : target;
+  }
+  return ID_RE.test(target) ? `codex:${target}` : target;
+};
 const sendTool = (peers) => ({
   definition: {
     name: 'send',
@@ -37,19 +48,24 @@ const sendTool = (peers) => ({
     if (!conversation_id) throw new Error('어느 대화가 보내는지 알 수 없습니다. Codex 창을 새로 열어 주세요.');
     const from = `codex:${conversation_id}`,
       fromName = readPresence(project, conversation_id)?.title;
-    const target = threadId.trim();
+    const rawTarget = threadId.trim();
+    const moved = resolveMovedAddress(project, lookupOf(rawTarget));
+    const target = moved.redirected ? moved.to : rawTarget;
+    const told = moved.redirected ? { redirected_from: rawTarget, note: movedNote(target) } : {};
+    if (target === from) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
     const peer = peers.find((p) => p.accepts?.(target));
     if (peer)
       return JSON.stringify({
         threadId: target,
         delivery: await peer.send(target, prompt, { project, from, fromName }),
+        ...told,
       });
     const id = target.startsWith('codex:') ? target.slice(6) : target;
-    if (!/^[A-Za-z0-9_-]+$/.test(id))
+    if (!ID_RE.test(id))
       throw new Error(`보낼 곳을 알 수 없습니다: ${target}. 대화 목록(conversations)의 보낼 곳을 그대로 주세요.`);
     if (id === conversation_id) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
     const how = await deliverToCodex(project, id, prompt, { from, fromName });
-    return JSON.stringify({ threadId: `codex:${id}`, delivery: how });
+    return JSON.stringify({ threadId: `codex:${id}`, delivery: how, ...told });
   },
 });
 // The Codex tool server. peers: the other apps whose conversations the list holds beside this

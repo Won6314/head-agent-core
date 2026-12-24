@@ -2,6 +2,8 @@ import { serve } from '../../core/mcp.mjs';
 import { registered, callerOf } from './register.mjs';
 import { antigravityLive } from './threads.mjs';
 import { antigravityPeer } from './peer.mjs';
+import { sessionIdForSocket } from '../claude/process.mjs';
+import { resolveMovedAddress, movedNote } from '../../core/tf.mjs';
 
 export function serveAntigravity({ peers = [] } = {}) {
   return serve({
@@ -30,13 +32,19 @@ export function serveAntigravity({ peers = [] } = {}) {
           const { threadId, prompt } = args;
           if (typeof threadId !== 'string' || typeof prompt !== 'string' || !prompt.trim())
             throw new Error('threadId와 비어 있지 않은 prompt가 필요합니다.');
-          const target = threadId.trim();
-          if (target === `antigravity:${conversation_id}`) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
+          const rawTarget = threadId.trim(),
+            from = `antigravity:${conversation_id}`;
+          // An address whose TF place another conversation took over is sent to at the new one.
+          const claudeId = rawTarget.startsWith('uds:') ? sessionIdForSocket(rawTarget.slice(4)) : null;
+          const moved = resolveMovedAddress(project, claudeId ? `claude:${claudeId}` : rawTarget);
+          const target = moved.redirected ? moved.to : rawTarget;
+          if (target === from) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
           const peer = [antigravityPeer, ...peers].find((p) => p.accepts?.(target));
           if (!peer) throw new Error(`보낼 곳을 알 수 없습니다: ${target}`);
           return JSON.stringify({
             threadId: target,
-            delivery: await peer.send(target, prompt, { project, from: `antigravity:${conversation_id}` }),
+            delivery: await peer.send(target, prompt, { project, from }),
+            ...(moved.redirected ? { redirected_from: rawTarget, note: movedNote(target) } : {}),
           });
         },
       },

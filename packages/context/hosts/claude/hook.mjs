@@ -4,17 +4,19 @@ import { fileURLToPath } from 'node:url';
 import { sessions } from '../../core/sessions.mjs';
 import { HOOK_BUDGET, UNCONNECTED, resumePart } from '../../core/recovery.mjs';
 import { locations, takeNotices } from '../../core/storage.mjs';
+import { brokenNotice, handoffInboxDir, migrateInbox, previousInboxChain, takeChain } from '../../core/inbox.mjs';
 import { ancestry, copiedFrom } from './recovery.mjs';
 import { isCopy } from '../../core/instruction.mjs';
 import { hostInfo, ownerOf } from './process.mjs';
 import { recentPart } from './recent.mjs';
+import { recentFromHost } from '../recent-any.mjs';
 import { claudeSaves } from './saves.mjs';
 import { compactInstruction } from './compact.mjs';
 import { SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
-import { hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
+import { activeTfSeats, hookText, radarTurn, boardTurn } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
 import { startReport, endReport, pruneReports, autoCompactOff } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
@@ -39,8 +41,9 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 //     and for an unconnected conversation run by a program (claude -p).
 //   context — open work branches, to-dos, the record map, this branch's newest saves;
 //     over the cap it is cut down (fewer saves, shorter bodies, a shorter map).
-//   recent  — after a compact or /clear of a conversation that works in a work session only: the last
-//     exchanges as they were said.
+//   recent  — after a compact or /clear, or at the start of a conversation that goes on from another (its start
+//     file's previous), when it works in a work session only: the last exchanges as they were said, whichever app
+//     the replaced conversation ran in (hosts/recent-any.mjs).
 //   core    — the core instructions, run as `core <i> <n>`: part i of n (one output holds
 //     about 10,000 characters). Not on resume or fork: the conversation already holds it.
 //     A project set up by 0.7 imported the core from CLAUDE.md; the core parts take that
@@ -49,12 +52,17 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 //     it is now: such a conversation (its records carry no core from this hook) gets it once.
 //   tf      — on start, /clear, compact and resume: a managed TF's manager gets its instructions, a
 //     member its short notice (core/tf.mjs hookParts). A conversation that replaced one in the TF
-//     (continued, /clear) takes over its place; a spawned one fills its slot (HEAD_CONTEXT_TF_SLOT,
-//     or the tf_slot of its start file).
+//     (continued, /clear, its start file's previous) takes over its place; a spawned one fills its slot
+//     (HEAD_CONTEXT_TF_SLOT, or the tf_slot of its start file).
 //   tf-radar — at the same starts, a manager's radar (unmarked; it marks it seen, so the first turn gets
 //     none): an output of its own, so the instructions never share a cap with it. It takes over a
-//     replaced manager's place too (whichever of the two runs first), but reads no start file (a
-//     slot is a member's).
+//     replaced manager's place too (whichever of the two runs first), but fills no slot (a slot is a
+//     member's).
+// The start file (core/start.mjs) is read by every part that needs it at a startup or /clear and left where it is
+// (the parts run in no fixed order); a bad one is told once, by the session part.
+// UserPromptSubmit (`inbox`) gives the messages still waiting for the conversations this one replaced, of any app
+// (core/inbox.mjs takeChain), within an output of its own: what does not fit waits for the next prompt. This
+// conversation's own inbox is not read here (core/app-turn.mjs gives it).
 // UserPromptSubmit (`radar`) runs on every prompt of every conversation: a managed TF's manager gets the TF's
 // radar when it changed since it last saw it (core/tf.mjs radarTurn); anything else gets nothing. A failure is
 // one line on stderr and the prompt goes on (exit code 0, no output). Before the radar it marks the turn started in
@@ -102,18 +110,74 @@ try {
   const source = input.source || 'startup';
   const self = { host: 'claude', id: input.session_id };
   let store = null;
+  // The start file as this start's parts share it: {request, problem}, read once and only at a startup or /clear.
+  let started = null;
+  const loadStart = () => {
+    if (started) return started;
+    started = { request: null, problem: '' };
+    if (event === 'SessionStart' && (source === 'startup' || source === 'clear'))
+      try {
+        started.request = readStart(project, input.session_id, 'claude');
+      } catch (error) {
+        started.problem = `head-context: 시작 파일을 쓰지 못했습니다: ${error.message}`;
+      }
+    return started;
+  };
+  // The conversation a start file names as replaced, as {host, id}, or null.
+  const replacedOf = (request) =>
+    request?.previous ? { host: request.previous_host || 'claude', id: request.previous } : null;
+  // The same at a prompt, when the start hook may have recorded nothing (a conversation without a place).
+  const replacedAtPrompt = () => {
+    try {
+      return replacedOf(readStart(project, input.session_id, 'claude'));
+    } catch {
+      return null; // a bad start file is told by the session part
+    }
+  };
+  // The conversations this one goes on from, nearest first: the one its start file names, then the host's records.
+  const allOrigins = () => {
+    const replaced = replacedOf(loadStart().request);
+    return [
+      ...(replaced ? [{ conversation_id: replaced.id, host: replaced.host, kind: 'clear' }] : []),
+      ...ancestry(project, input),
+    ];
+  };
   const where = () => ({
     conversation_id: input.session_id,
-    session_name: process.env.HEAD_CONTEXT_SESSION,
-    origins: store.connection(input.session_id) ? [] : ancestry(project, input),
+    session_name: process.env.HEAD_CONTEXT_SESSION || loadStart().request?.session,
+    session_branch: loadStart().request?.branch,
+    origins: store.connection(input.session_id) ? [] : allOrigins(),
   });
   // This conversation and the ones it goes on from, for what they saved.
   const startsOf = ({ origins }) => [
-    { id: input.session_id, transcript: input.transcript_path },
-    ...origins.filter((l) => l.kind === 'continued' || l.kind === 'clear').map((l) => ({ id: l.conversation_id })),
+    { id: input.session_id, host: 'claude', transcript: input.transcript_path },
+    ...origins
+      .filter((l) => l.kind === 'continued' || l.kind === 'clear')
+      .map((l) => ({ id: l.conversation_id, host: l.host || 'claude' })),
   ];
   if (event === 'UserPromptSubmit') {
-    if (part === 'radar' && !input.agent_id) {
+    if (part === 'inbox' && !input.agent_id) {
+      told(() => {
+        const replaced = replacedAtPrompt();
+        const ownHandoff = {
+          host: 'claude',
+          id: input.session_id,
+          dir: handoffInboxDir(project, 'claude', input.session_id),
+        };
+        const targets = [
+          ownHandoff,
+          ...previousInboxChain(project, self, replaced ? [replaced] : [], {
+            includeSelf: false,
+            exclude: activeTfSeats(project),
+          }),
+        ];
+        const waiting = takeChain(project, targets, { strict: false, budget: HOOK_BUDGET });
+        const given = [...waiting.texts, brokenNotice(waiting.broken), ...takeNotices()].filter(Boolean).join('\n\n');
+        // Given first, then removed from the inboxes.
+        if (given) fs.writeSync(1, `${hookOutput('UserPromptSubmit', { additionalContext: given })}\n`);
+        waiting.done();
+      });
+    } else if (part === 'radar' && !input.agent_id) {
       told(() => {
         const row = ownerOf(input.session_id);
         startReport(project, {
@@ -122,8 +186,9 @@ try {
           text: input.prompt,
           owner: row ? { pid: row.pid, start: row.procStart } : {},
           autoCompactOff: autoCompactOff(),
-          // The conversation /clear replaced, as its start hook recorded it.
-          previous: sessions(project, { host: 'claude' }).connection(input.session_id)?.cleared,
+          // The conversation this one replaced, as its start hook recorded it, or as its start file says.
+          previous:
+            sessions(project, { host: 'claude' }).connection(input.session_id)?.cleared ?? replacedAtPrompt(),
         });
       });
       let grown = '',
@@ -191,10 +256,14 @@ try {
   } else if (event === 'SessionStart' && !input.agent_id) {
     store = sessions(project, { host: 'claude', hostInfo });
     const quiet = source === 'resume' || source === 'fork'; // the conversation already holds its context
+    // A new conversation that goes on from another (a client's /clear or a handoff): restored as after a /clear.
+    const handedOver = () => source === 'startup' && Boolean(loadStart().request?.previous);
     if (part === 'session') {
       if (source === 'startup' || source === 'clear') told(() => pruneReports(project));
+      const { request, problem: startProblem } = loadStart();
       const info = {
         transcript_path: input.transcript_path,
+        memory: request?.memory,
         ...(input.session_title ? { title: input.session_title } : {}),
       };
       // A conversation run by a program (claude -p): who started it, so a list shows it under
@@ -213,7 +282,23 @@ try {
           (input.transcript_path ? copiedFrom(input.transcript_path, input.session_id) : null);
         if (parent && parent !== input.session_id) info.parent = parent;
       }
-      const place = store.start({ ...where(), info });
+      const w = where();
+      if (source === 'startup' || source === 'clear') {
+        const clearRefs = w.origins
+          .filter((l) => l.kind === 'clear' || l.kind === 'continued')
+          .map((l) => ({ host: l.host || 'claude', id: l.conversation_id }));
+        if (clearRefs.length)
+          told(() =>
+            migrateInbox(
+              project,
+              self,
+              clearRefs,
+              handoffInboxDir(project, 'claude', input.session_id),
+              activeTfSeats(project),
+            ),
+          );
+      }
+      const place = store.start({ ...w, info });
       if (!place && (person || client))
         store.note(input.session_id, { ...(person && { person: true }), entrypoint, ...(client && { client }) });
       // First run: refresh the project copy of the core (applies next start, since CLAUDE.md
@@ -236,7 +321,7 @@ try {
       else if (!quiet) {
         const { head: text, contextFile } = store.parts(place);
         const tail = `\n…(context.md 뒷부분 생략 — 전문: ${contextFile})`,
-          room = HOOK_BUDGET - first.length - check.length - 4;
+          room = HOOK_BUDGET - first.length - check.length - 4 - (startProblem ? startProblem.length + 2 : 0);
         head = fit(
           text,
           room,
@@ -244,7 +329,7 @@ try {
         );
         seen = { context: store.contextSeen(place.session) };
       } else if (source === 'resume') ({ text: head, seen } = resumePart(project, place, { ...self, check }));
-      out('SessionStart', [head, quiet ? '' : check, first].filter(Boolean).join('\n\n'));
+      out('SessionStart', [startProblem, head, quiet ? '' : check, first].filter(Boolean).join('\n\n'));
       if (seen && !copy) told(() => markSeen(project, self, seen));
     } else if (part === 'pins' && !quiet) {
       const place = store.locate(where());
@@ -263,7 +348,8 @@ try {
           store.memoryPart({
             conversation_id: input.session_id,
             session: place?.session,
-            origins: ancestry(project, input),
+            request: loadStart().request,
+            origins: allOrigins(),
           }),
         );
     } else if (part === 'context' && !quiet) {
@@ -285,30 +371,25 @@ try {
         if (error.code !== 'ENOENT') console.error(`head-context: ${error.message}`);
       }
       if (!claudeImports(project)) out('SessionStart', coreParts(project, count, HOOK_BUDGET)[index - 1] || '');
-    } else if (part === 'recovery' && (source === 'compact' || source === 'clear')) {
+    } else if (part === 'recovery' && (source === 'compact' || source === 'clear' || handedOver())) {
       if (!copy) {
         const w = where();
         const place = store.locate(w);
         const starts = startsOf(w);
         const dir = input.transcript_path ? path.dirname(input.transcript_path) : null;
-        const read = (id, transcript) => claudeSaves(transcript || (dir ? path.join(dir, `${id}.jsonl`) : null), id);
-        out('SessionStart', store.recovery({ place, source, starts, read }));
+        const read = (id, transcript, host) =>
+          host === 'claude' ? claudeSaves(transcript || (dir ? path.join(dir, `${id}.jsonl`) : null), id) : [];
+        out('SessionStart', store.recovery({ place, source: source === 'compact' ? source : 'clear', starts, read }));
       }
     } else if ((part === 'tf' || part === 'tf-radar') && ['startup', 'clear', 'compact', 'resume'].includes(source)) {
       const previous = () =>
-        ancestry(project, input)
+        allOrigins()
           .filter((l) => l.kind === 'continued' || l.kind === 'clear')
-          .map((l) => l.conversation_id);
+          .map((l) => ({ host: l.host || 'claude', id: l.conversation_id }));
       const radar = part === 'tf-radar';
-      // A spawned member's place: its variable, or the start file its starter wrote (only the tf part reads
-      // a Claude start file, once, at the first start; the radar is a manager's, whose place is no slot).
-      let slot = radar ? null : process.env.HEAD_CONTEXT_TF_SLOT;
-      if (!radar && !slot && source === 'startup')
-        try {
-          slot = readStart(project, input.session_id, 'claude', { consume: true })?.tf_slot;
-        } catch (error) {
-          console.error(`head-context: ${error.message}`);
-        }
+      // A spawned member's place: its variable, or the start file its starter wrote (the radar is a manager's,
+      // whose place is no slot).
+      const slot = radar ? null : process.env.HEAD_CONTEXT_TF_SLOT || loadStart().request?.tf_slot;
       const text = hookText(project, {
         host: 'claude',
         id: input.session_id,
@@ -319,7 +400,7 @@ try {
         radar,
       });
       if (text) out('SessionStart', text);
-    } else if (part === 'recent' && (source === 'compact' || source === 'clear')) {
+    } else if (part === 'recent' && (source === 'compact' || source === 'clear' || handedOver())) {
       // Only a conversation that works in a work session gets its exchanges back. An older Node
       // cannot tell, and a failure to tell puts them in: the summary may already be the pointer line.
       let placed = true;
@@ -329,17 +410,29 @@ try {
         } catch (error) {
           console.error(`head-context: ${error.message}`);
         }
-      // After /clear the exchanges are in the conversation /clear replaced.
-      let transcript = input.transcript_path;
-      if (placed && source === 'clear') {
-        const before = ancestry(project, input).find((link) => link.kind === 'clear')?.conversation_id;
-        const known = before && store.connection(before);
-        transcript =
-          known?.transcript_path ||
-          (before && input.transcript_path ? path.join(path.dirname(input.transcript_path), `${before}.jsonl`) : null);
+      if (placed) {
+        const options = { timeZone: locations(project).timezone, budget: HOOK_BUDGET };
+        let text = '';
+        if (source === 'compact') {
+          if (input.transcript_path) text = recentPart(input.transcript_path, options);
+        } else {
+          // The exchanges are in the conversation this one replaced: the start file's, else the one /clear left.
+          const id = ancestry(project, input).find((link) => link.kind === 'clear')?.conversation_id;
+          const before = replacedOf(loadStart().request) || (id ? { host: 'claude', id } : null);
+          if (before)
+            text = recentFromHost(
+              project,
+              {
+                ...before,
+                fallbackTranscript: input.transcript_path
+                  ? path.join(path.dirname(input.transcript_path), `${before.id}.jsonl`)
+                  : null,
+              },
+              options,
+            );
+        }
+        out('SessionStart', text);
       }
-      if (placed && transcript)
-        out('SessionStart', recentPart(transcript, { timeZone: locations(project).timezone, budget: HOOK_BUDGET }));
     }
   }
 } catch (error) {
