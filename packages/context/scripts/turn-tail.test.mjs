@@ -153,7 +153,7 @@ test('Codex CommandExecution distinguishes restoration reads from shell work', (
     'echo FIN > file.txt', 'cat a >> b', 'cat a | tee b', 'cat a; touch b', 'pwd && mv a b',
     'cat $(touch x)', 'sed -i s/a/b/ a', "sed -n '1w out' a", 'find . -delete', 'find . -exec touch {} +',
     'git add a', 'git diff --output=x', 'node script.mjs',
-  ]) assert.deepEqual(shell(cmd), { at: T0, acted: true }, cmd);
+  ]) assert.deepEqual(shell(cmd), { at: T0, acted: true, worked: true, began: T0 }, cmd);
 });
 
 test('+99,999 is quiet and +100,000 is told once, counted on from there; /compact and restore-only inputs wait a turn', () => {

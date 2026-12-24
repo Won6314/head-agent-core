@@ -4,9 +4,9 @@ import { locations, recordFile, atomicJSON, readLoose } from './storage.mjs';
 import { locked, hold } from './lock.mjs';
 import { maintenanceInput } from './instruction.mjs';
 import { checkWiki, noticeOf } from './wiki.mjs';
-import { usageOf as claudeUsage, USAGE_LINE as CLAUDE_LINE } from '../hosts/claude/turn.mjs';
-import { usageOf as codexUsage, USAGE_LINE as CODEX_LINE } from '../hosts/codex/turn.mjs';
-import { usageOf as agyUsage, USAGE_LINE as AGY_LINE } from '../hosts/antigravity/turn.mjs';
+import { usageOf as claudeUsage, USAGE_LINE as CLAUDE_LINE, recordOf as claudeRecord } from '../hosts/claude/turn.mjs';
+import { usageOf as codexUsage, USAGE_LINE as CODEX_LINE, recordOf as codexRecord } from '../hosts/codex/turn.mjs';
+import { usageOf as agyUsage, USAGE_LINE as AGY_LINE, recordOf as agyRecord } from '../hosts/antigravity/turn.mjs';
 
 // How far a conversation's context has grown since its last save or notice, read from the app's own record of it
 // and kept in .head/state/turn-tail/<host>-<id>.json:
@@ -32,9 +32,9 @@ const BACKFILL_MAX = 16 * 1024 * 1024;
 const CHUNK = 4 * 1024 * 1024;
 // Asked when used, not at load: these modules and this one may be loaded in either order.
 const HOSTS = {
-  claude: () => ({ usageOf: claudeUsage, line: CLAUDE_LINE }),
-  codex: () => ({ usageOf: codexUsage, line: CODEX_LINE }),
-  antigravity: () => ({ usageOf: agyUsage, line: AGY_LINE }),
+  claude: () => ({ usageOf: claudeUsage, line: CLAUDE_LINE, recordOf: claudeRecord }),
+  codex: () => ({ usageOf: codexUsage, line: CODEX_LINE, recordOf: codexRecord }),
+  antigravity: () => ({ usageOf: agyUsage, line: AGY_LINE, recordOf: agyRecord }),
 };
 
 const kept = (project) =>
@@ -177,6 +177,33 @@ function catchUp(state, transcript) {
     if (state.transcript !== transcript || size < state.offset) return begin(state, fd, size, transcript);
     const { lines, offset } = linesFrom(fd, state.offset, size);
     return { ...fold(state, parsed(state.host, state.id, lines)), offset };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// Whether the conversation did something a save would keep after `since` (epoch ms): true, false, or null when its
+// record is not there or does not reach back to `since` in its last BACKFILL_MAX bytes. Read from the record itself,
+// never from the state above: an older hook moves that state's offset without knowing of worked.
+export function workedAfter(project, { host, id, since }) {
+  let fd;
+  try {
+    fd = fs.openSync(HOSTS[host]().recordOf(project, id), 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const size = fs.fstatSync(fd).size,
+      from = atGrain(host, since);
+    for (let bytes = BACKFILL_MIN; ; bytes *= 4) {
+      const start = Math.max(0, size - Math.min(bytes, BACKFILL_MAX));
+      const { lines } = linesFrom(fd, start, size);
+      if (start > 0) lines.shift(); // cut
+      const rows = parsed(host, id, lines);
+      if (rows.some((r) => r.worked && (r.began ?? r.at) > from)) return true;
+      if (start === 0 || rows.some((r) => r.at <= from)) return false;
+      if (bytes >= BACKFILL_MAX) return null;
+    }
   } finally {
     fs.closeSync(fd);
   }

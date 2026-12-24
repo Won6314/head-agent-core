@@ -18,7 +18,7 @@ import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
 import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, slotPlace } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
-import { startReport, endReport, pruneReports, autoCompactOff } from '../../core/self-report.mjs';
+import { startReport, endReport, pruneReports, autoCompactOff, backgroundTasks } from '../../core/self-report.mjs';
 import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
@@ -232,6 +232,7 @@ try {
           ...end,
           outcome: TURN_END[event],
           autoCompactOff: autoCompactOff(),
+          background: backgroundTasks(input.background_tasks),
           ...(event === 'Stop' ? { text: input.last_assistant_message } : {}),
         }),
       );

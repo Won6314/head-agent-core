@@ -77,6 +77,22 @@ export function readTail(file, bytes) {
     return null; // not there or not readable: the caller decides what that means
   }
 }
+// The whole lines of a file from its start, one at a time (an app's record may be hundreds of MB).
+export function* recordLines(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const chunk = Buffer.alloc(4 * 1024 * 1024);
+    let rest = Buffer.alloc(0);
+    for (let n; (n = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0; ) {
+      const data = Buffer.concat([rest, chunk.subarray(0, n)]),
+        end = data.lastIndexOf(10);
+      if (end >= 0) yield* data.toString('utf8', 0, end).split('\n');
+      rest = data.subarray(end + 1);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 export function readLoose(file) {
   try {
     const value = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -192,6 +208,9 @@ export function recordFile(state, kind, id, host) {
   if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('대화 ID가 유효하지 않습니다.');
   return noSymlink(path.join(state, kind, `${host}-${id}.json`));
 }
+// The record file of an app a conversation's connection names; null when none.
+export const connectedTranscript = (project, host, id) =>
+  readLoose(recordFile(locations(project).state, 'conversations', id, host))?.transcript_path || null;
 // The folder is checked whole once; each file in it only for itself.
 const ownFile = (file) => {
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())

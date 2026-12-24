@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import { socketThere } from '../../core/platform.mjs';
+import { isLinux, socketThere } from '../../core/platform.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
-import { readTail } from '../../core/storage.mjs';
-import { restoreRead } from '../../core/instruction.mjs';
+import { connectedTranscript, readTail, recordLines } from '../../core/storage.mjs';
+import { quietCommand, restoreRead, shellRead } from '../../core/instruction.mjs';
 import { rolloutAt } from './recent.mjs';
 import { isCodexProcess, readPresence } from './threads.mjs';
 
@@ -62,49 +62,12 @@ export function turnClosed(project, id, active) {
     return firstEnd(fs.readFileSync(file, 'utf8').split('\n'), active.startedAt).closed;
   return found.closed;
 }
-// One row of the rollout for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?}, or null. A save is found by
+// One row of the rollout for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?, worked?, began?}, or null.
+// worked: something a save would keep was done; began: when, for a command that ended at `at`. A save is found by
 // the first token_count after it (Codex writes a call's usage once the call is over), so no saveCall is told.
 export const USAGE_LINE =
-  /"token_count"|"task_complete"|"type":\s*"(?:compacted|error)"|"FileChange"|"McpToolCall"|"CommandExecution"/;
+  /"token_count"|"task_complete"|"type":\s*"(?:compacted|error)"|"FileChange"|"McpToolCall"|"CommandExecution"|"SubAgentActivity"|"CollabAgentToolCall"/;
 const ownTool = (item) => /^head-context(@|$)/.test(item.pluginId || '') || /head-context/.test(item.server || '');
-// Only simple reads and pipelines of reads count as restoring. Treat unknown syntax as work.
-function readCommand([program, ...args]) {
-  const name = program?.split('/').at(-1);
-  if (name === 'git') {
-    while (args[0] === '-C' && args.length > 1) args.splice(0, 2);
-    return /^(status|log|diff|show)$/.test(args[0]) && !args.some((a) => /^--(output|ext-diff|exec)(=|$)/.test(a));
-  }
-  if (name === 'find') return !args.some((a) => /^-(delete|exec(dir)?|ok(dir)?|fprint(f|0)?|fls)$/.test(a));
-  if (name === 'sed') {
-    if (args.shift() !== '-n') return false;
-    if (args[0] === '-e') args.shift();
-    const print = /^(?:\d+|\$|\/[^/]+\/)?(?:,(?:\d+|\$|\/[^/]+\/))?p$/;
-    return (
-      args[0]?.split(';').every((part) => print.test(part.trim())) &&
-      !args.slice(1).some((a) => a.startsWith('-') && a !== '-')
-    );
-  }
-  if (name === 'rg') return !args.some((a) => /^--pre(=|$)/.test(a));
-  return /^(cat|head|tail|ls|grep|wc|stat|pwd)$/.test(name);
-}
-function shellRead(command) {
-  if (!Array.isArray(command) || !command.every((s) => typeof s === 'string')) return false;
-  if (!/^(?:.*\/)?(?:ba|da|z)?sh$/.test(command[0])) return readCommand(command);
-  if (!/^-(?:l?c|cl)$/.test(command[1]) || !command[2]) return false;
-  // Keep quoted search patterns (including '|') together. Substitutions, redirects and lists are not simple reads.
-  const words = /(?:'([^']*)'|"([^"$\\\x60]*)"|([^\s|'"\\;&$<>()\x60]+))(?=[ \t|]|$)|(\|)|([ \t]+)/y;
-  const line = command[2].trim();
-  let args = [];
-  while (words.lastIndex < line.length) {
-    const m = words.exec(line);
-    if (!m) return false;
-    if (m[4]) {
-      if (!readCommand(args)) return false;
-      args = [];
-    } else if (!m[5]) args.push(m[1] ?? m[2] ?? m[3]);
-  }
-  return readCommand(args);
-}
 export function usageOf(row) {
   if (!row || typeof row !== 'object') return null;
   const at = Date.parse(row.timestamp);
@@ -120,11 +83,61 @@ export function usageOf(row) {
   }
   if (p?.type !== 'item_completed') return null;
   const item = p.item;
-  if (item?.type === 'FileChange') return { at, acted: true };
-  if (item?.type === 'CommandExecution') return shellRead(item.command) ? null : { at, acted: true };
-  if (item?.type === 'McpToolCall')
-    return ownTool(item) && restoreRead(item.tool, item.arguments?.action) ? null : { at, acted: true };
+  if (item?.type === 'FileChange') return { at, acted: true, worked: true };
+  if (item?.type === 'CommandExecution') {
+    if (shellRead(item.command)) return null;
+    const { secs = 0, nanos = 0 } = item.duration || {};
+    return { at, acted: true, ...(quietCommand(item.command) ? {} : { worked: true, began: at - secs * 1000 - nanos / 1e6 }) };
+  }
+  if (item?.type === 'McpToolCall') {
+    if (!ownTool(item)) return { at, acted: true, worked: true };
+    return restoreRead(item.tool, item.arguments?.action) ? null : { at, acted: true };
+  }
+  if (item?.type === 'CollabAgentToolCall') return item.tool === 'wait' ? null : { at, worked: true };
+  if (item?.type === 'SubAgentActivity') return item.kind === 'completed' ? null : { at, worked: true };
   return null;
+}
+// The file the conversation's records are in; null when none is known.
+export const recordOf = (project, id) =>
+  rolloutAt(readPresence(project, id)?.transcript_path || connectedTranscript(project, 'codex', id)) || null;
+// What the conversation still runs while its turn rests, by name; null when that cannot be told. A subagent: the last
+// word of it is that it started or was given more (one never started here is another conversation's). A command: a
+// process Codex gave this conversation's id (CODEX_THREAD_ID); its records tell of a command only once it ended.
+export function background(project, id) {
+  const file = recordOf(project, id);
+  if (!isLinux || !file) return null;
+  const agents = new Map();
+  try {
+    for (const text of recordLines(file)) {
+      if (!text.includes('"SubAgentActivity"')) continue;
+      let item;
+      try {
+        item = JSON.parse(text).payload?.item;
+      } catch {
+        continue;
+      }
+      if (item?.type !== 'SubAgentActivity') continue;
+      const known = agents.get(item.agent_thread_id);
+      if (known || item.kind === 'started')
+        agents.set(item.agent_thread_id, { name: item.agent_path || known?.name, runs: item.kind !== 'completed' });
+    }
+    const running = [...agents].filter(([, a]) => a.runs).map(([agent, a]) => a.name || agent);
+    return [...running, ...commandsOf(id)];
+  } catch {
+    return null;
+  }
+}
+function commandsOf(id) {
+  const mark = `CODEX_THREAD_ID=${id}`;
+  return fs.readdirSync('/proc').flatMap((pid) => {
+    if (!/^\d+$/.test(pid)) return [];
+    try {
+      if (!fs.readFileSync(`/proc/${pid}/environ`, 'latin1').split('\0').includes(mark)) return [];
+      return [fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').join(' ').trim() || `pid ${pid}`];
+    } catch {
+      return []; // gone meanwhile, or another user's
+    }
+  });
 }
 // The last turn_context of the conversation's records: 'full' when its sandbox was full access.
 export function lastPermission(transcript) {

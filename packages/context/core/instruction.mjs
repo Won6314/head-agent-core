@@ -14,6 +14,55 @@ export const restoreRead = (tool, action) =>
   ['read', 'load', 'conversations'].includes(tool) ||
   (tool === 'wiki' && (action === 'read' || action === 'pack')) ||
   (tool === 'todo' && action === 'list');
+// Only simple reads and pipelines of reads count as restoring. Treat unknown syntax as work.
+function readCommand([program, ...args]) {
+  const name = program?.split('/').at(-1);
+  if (name === 'git') {
+    while (args[0] === '-C' && args.length > 1) args.splice(0, 2);
+    return /^(status|log|diff|show)$/.test(args[0]) && !args.some((a) => /^--(output|ext-diff|exec)(=|$)/.test(a));
+  }
+  if (name === 'find') return !args.some((a) => /^-(delete|exec(dir)?|ok(dir)?|fprint(f|0)?|fls)$/.test(a));
+  if (name === 'sed') {
+    if (args.shift() !== '-n') return false;
+    if (args[0] === '-e') args.shift();
+    const print = /^(?:\d+|\$|\/[^/]+\/)?(?:,(?:\d+|\$|\/[^/]+\/))?p$/;
+    return (
+      args[0]?.split(';').every((part) => print.test(part.trim())) &&
+      !args.slice(1).some((a) => a.startsWith('-') && a !== '-')
+    );
+  }
+  if (name === 'rg') return !args.some((a) => /^--pre(=|$)/.test(a));
+  return /^(cat|head|tail|ls|grep|wc|stat|pwd)$/.test(name);
+}
+// A line of a shell that is one simple command or a pipeline of them, each accepted by `accepts` (given its words).
+// Quoted words are kept together ('|' in a search pattern too). Substitutions, redirects and lists are no such line.
+function pipeline(text, accepts) {
+  const words = /(?:'([^']*)'|"([^"$\\\x60]*)"|([^\s|'"\\;&$<>()\x60]+))(?=[ \t|]|$)|(\|)|([ \t]+)/y;
+  const line = text.trim();
+  let args = [];
+  while (words.lastIndex < line.length) {
+    const m = words.exec(line);
+    if (!m) return false;
+    if (m[4]) {
+      if (!accepts(args)) return false;
+      args = [];
+    } else if (!m[5]) args.push(m[1] ?? m[2] ?? m[3]);
+  }
+  return accepts(args);
+}
+// command: a shell's line, or the words of a program run (a shell's -c line among them).
+function commandOf(command, accepts) {
+  if (typeof command === 'string') return pipeline(command, accepts);
+  if (!Array.isArray(command) || !command.every((s) => typeof s === 'string')) return false;
+  if (!/^(?:.*\/)?(?:ba|da|z)?sh$/.test(command[0])) return accepts(command);
+  if (!/^-(?:l?c|cl)$/.test(command[1]) || !command[2]) return false;
+  return pipeline(command[2], accepts);
+}
+export const shellRead = (command) => Boolean(commandOf(command, readCommand));
+// Whether a command leaves nothing to save: simple reads, and the managed TF script (scripts/tf.mjs), alone or piped.
+const tfScript = ([program, script]) =>
+  program?.split('/').at(-1) === 'node' && /(?:^|\/)scripts\/tf\.mjs$/.test(script || '');
+export const quietCommand = (command) => Boolean(commandOf(command, (words) => tfScript(words) || readCommand(words)));
 // An input an Antigravity ACP client put in by itself (core/protocol.mjs): 'peer' for its wake line,
 // 'agent-task' for an agent-task result's first line; null for anything else.
 export function clientInput(text) {

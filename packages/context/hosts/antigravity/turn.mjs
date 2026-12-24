@@ -1,7 +1,7 @@
-import { readTail } from '../../core/storage.mjs';
+import { connectedTranscript, readTail, recordLines } from '../../core/storage.mjs';
 import { antigravityAlive } from './process.mjs';
 import { readPresence } from './threads.mjs';
-import { restoreRead } from '../../core/instruction.mjs';
+import { quietCommand, restoreRead } from '../../core/instruction.mjs';
 
 // Antigravity for the command-line turn (core/app-turn.mjs). A conversation run from a terminal is
 // one its presence says ran in a terminal agy or `agy -p` (presence run, process.mjs runOf); ACP,
@@ -48,9 +48,11 @@ export function headCall(call) {
   }
   return { tool: unquote(args.ToolName), input: input && typeof input === 'object' ? input : null };
 }
-// One row of the transcript for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?, saveCall?}, or null.
+// One row of the transcript for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?, worked?, saveCall?}
+// (worked: something a save would keep was done), or null.
 export const USAGE_LINE = /"PLANNER_RESPONSE"|"CHECKPOINT"|"ERROR_MESSAGE"/;
 const READ_TOOLS = ['read_file', 'view_file', 'grep_search'];
+const QUIET_TOOLS = [...READ_TOOLS, 'search_web', 'update_steps', 'finish'];
 export function usageOf(row) {
   if (!row || typeof row !== 'object') return null;
   const at = Date.parse(row.created_at);
@@ -61,12 +63,75 @@ export function usageOf(row) {
   const own = calls.map(headCall);
   const onlyReads = (c, i) =>
     READ_TOOLS.includes(c?.name) || Boolean(own[i] && restoreRead(own[i].tool, own[i].input?.action));
+  const quiet = (c, i) =>
+    QUIET_TOOLS.includes(c?.name) ||
+    Boolean(own[i]) ||
+    (c?.name === 'run_command' && quietCommand(unquote(c.args?.CommandLine)));
   return {
     at,
     tokens: (row.input_tokens || 0) + (row.cache_read_tokens || 0),
     ...(calls.some((c, i) => !onlyReads(c, i)) ? { acted: true } : {}),
+    ...(calls.some((c, i) => !quiet(c, i)) ? { worked: true } : {}),
     ...(own.some((c) => c?.tool === 'save') ? { saveCall: true } : {}),
   };
+}
+export const recordOf = (project, id) =>
+  readPresence(project, id)?.transcript_path || connectedTranscript(project, 'antigravity', id);
+// What the conversation still runs while its turn rests, by name; null when its records cannot be read. A command sent
+// to the background and a subagent are told as they start; their end, a cancel and a restart of the app's server are
+// told too. A schedule only wakes the conversation later: it is not counted.
+const STARTED = /Tool is running as a background task with task id: (\S+)/;
+const SUBAGENT = /Created the following subagent:\s*\{[\s\S]*?"conversationId":\s*"([^"]+)"/;
+const FINISHED = /Task id "([^"]+)" (?:finished|was canceled) with result/;
+const CANCELLED = /Task "([^"]+)" cancelled\./;
+const SENDER = /\bsender=(\S+)/;
+const RESTARTED = 'All your subagents and background tasks have been stopped due to server restart';
+const BACKGROUND_LINE = /"tool_calls"|"GENERIC"|"SYSTEM_MESSAGE"/;
+export function background(project, id) {
+  const file = recordOf(project, id);
+  if (!file) return null;
+  const calls = new Map(),
+    running = new Map();
+  const dropSubagents = () => [...running].forEach(([key, t]) => t.subagent && running.delete(key));
+  try {
+    for (const text of recordLines(file)) {
+      if (!BACKGROUND_LINE.test(text)) continue;
+      let row;
+      try {
+        row = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      const content = typeof row.content === 'string' ? row.content : '';
+      if (row.type === 'PLANNER_RESPONSE' && Array.isArray(row.tool_calls))
+        // The result of the nth call is the nth step after this one.
+        row.tool_calls.forEach((call, i) => {
+          calls.set(row.step_index + 1 + i, call);
+          if (call?.name !== 'manage_subagents') return;
+          if (call.args?.Action === 'kill') for (const key of call.args.ConversationIds || []) running.delete(key);
+          if (call.args?.Action === 'kill_all') dropSubagents();
+        });
+      else if (row.type === 'GENERIC') {
+        const call = calls.get(row.step_index),
+          started = row.status === 'RUNNING' && STARTED.exec(content),
+          subagent = (!call || call.name === 'invoke_subagent') && SUBAGENT.exec(content);
+        if (started) {
+          if (call?.name !== 'schedule' && !/Task Description: Cron:/.test(content))
+            running.set(started[1], { name: call?.args?.toolSummary || call?.args?.CommandLine || call?.name || started[1] });
+        } else if (subagent)
+          running.set(subagent[1], { name: call?.args?.Role || call?.args?.TypeName || subagent[1], subagent: true });
+        else running.delete(CANCELLED.exec(content)?.[1]);
+      } else if (row.type === 'SYSTEM_MESSAGE') {
+        const sender = SENDER.exec(content)?.[1];
+        if (sender === 'system' && content.includes(RESTARTED)) running.clear();
+        running.delete(FINISHED.exec(content)?.[1]);
+        if (running.get(sender)?.subagent) running.delete(sender);
+      }
+    }
+  } catch {
+    return null;
+  }
+  return [...running.values()].map((t) => t.name);
 }
 const skip = (full) => (full ? ['--dangerously-skip-permissions'] : []);
 // model, effort (0.10.5): a TF member's chosen model and reasoning effort, on its first turn and every resumed one.
