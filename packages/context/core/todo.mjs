@@ -5,6 +5,7 @@ import { locked } from './lock.mjs';
 // To-dos belong to the work session, not to a branch or a conversation: a branch closes,
 // the to-do stays. One line each in the session's todo.md, the format earlier tools wrote with tags after it:
 //   - [ ] 2026-09-18 기한 2026-09-23(수) "사용자 원문" · [needs_decision]
+//   - [ ] ... "..." · [브랜치 X] · [needs_decision]   (work left on the work branch X)
 //   - [ ] ... · [auto_readonly] · [미룸 2회 · 첫 기한 2026-09-10 · 경과 9일 · 사유: ...]
 //   - [x] ...                                   (done)
 //   - [-] ... · [버림 2026-09-24 · 사유: ...]   (given up)
@@ -13,7 +14,7 @@ import { locked } from './lock.mjs';
 const WEEKDAY = '일월화수목금토',
   DATE = /^\d{4}-\d{2}-\d{2}$/;
 const LINE = /^\s*-\s*\[( |x|X|-)\]\s*(\d{4}-\d{2}-\d{2})?(?:\s+기한\s+(\d{4}-\d{2}-\d{2})(?:\([^)]*\))?)?\s*(.*)$/;
-const TAG = /\s+·\s+\[(auto_readonly|needs_decision|미룸 [^[\]]*|버림 [^[\]]*)\]$/;
+const TAG = /\s+·\s+\[(auto_readonly|needs_decision|브랜치 [A-Za-z0-9가-힣._-]+|미룸 [^[\]]*|버림 [^[\]]*)\]$/;
 const DEFER = /^미룸 (\d+)회 · 첫 기한 (\d{4}-\d{2}-\d{2}) · 경과 (\d+)일/;
 export const TODO_KINDS = { auto_readonly: '읽기 전용 확인', needs_decision: '결정 필요' };
 export const TODO_LIMIT = 12;
@@ -40,10 +41,12 @@ const flat = (text) =>
     .trim();
 const reasonText = (text) => flat(text).replace(/\[/g, '(').replace(/\]/g, ')').replace(/"/g, "'");
 const dueText = (due) => (due ? ` 기한 ${due}(${weekday(due)})` : '');
+const branchTag = (branch) => (branch ? ` · [브랜치 ${branch}]` : '');
 function parseLine(line, index) {
   const m = LINE.exec(line);
   if (!m) return null;
   let raw = m[4].trim(),
+    branch = null,
     kind = null,
     defer = null,
     drop = null;
@@ -56,6 +59,9 @@ function parseLine(line, index) {
     } else if (text.startsWith('버림 ')) {
       if (drop !== null) break;
       drop = text;
+    } else if (text.startsWith('브랜치 ')) {
+      if (branch !== null) break;
+      branch = text.slice('브랜치 '.length);
     } else {
       if (kind !== null) break;
       kind = text;
@@ -69,6 +75,7 @@ function parseLine(line, index) {
     due: m[3] || '',
     text: raw.replace(/^"(.*)"$/s, '$1'),
     raw,
+    branch,
     marked: kind,
     kind: kind || 'needs_decision',
     defers: defer?.count || 0,
@@ -227,7 +234,7 @@ export function deferTodo(dir, { match, due, reason, timeZone, now = Date.now() 
       tag = t.due
         ? ` · [미룸 ${t.defers + 1}회 · 첫 기한 ${t.first || t.due} · 경과 ${elapsedDays(t, day)}일${why ? ` · 사유: ${why}` : ''}]`
         : '';
-    return `- [ ]${t.created ? ` ${t.created}` : ''}${dueText(due)} ${t.raw}${t.marked ? ` · [${t.marked}]` : ''}${tag}`;
+    return `- [ ]${t.created ? ` ${t.created}` : ''}${dueText(due)} ${t.raw}${branchTag(t.branch)}${t.marked ? ` · [${t.marked}]` : ''}${tag}`;
   });
 }
 export function dropTodo(dir, { match, reason, timeZone, now = Date.now() }) {
