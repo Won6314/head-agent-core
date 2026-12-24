@@ -324,6 +324,8 @@ test('work not saved refuses a rest, in each app, and to the manager too; a note
     assert.throws(t.letGo, (e) => e.code === 'E56', host);
     assert.equal(JSON.stringify(t.row()), before, host);
     t.save(null, {});
+    assert.throws(t.letGo, (e) => e.code === 'E56', `${host}: on main after a note there`);
+    assert.equal(JSON.stringify(t.row()), before, host);
     t.load('job');
     assert.throws(t.rest, (e) => e.code === 'E56', `${host}: a note on main`);
   }

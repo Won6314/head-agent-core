@@ -25,7 +25,7 @@
 - Work to-dos of a track: settle overdue ones first. `todo` `done`, `defer` and `drop` take `name` (the session) and `branch`; those of a track with no conversation are yours alone. When a backlog item starts as a track, take it out of the backlog with `done`.
 - Send to a member's recipient from the conversation list (`uds:…` or `claude:<id>`); if unlisted, to `address <role>`. A message to the old address of a track with no conversation comes to you.
 - Attach an existing conversation that is on its own work branch with `add --conversation <recipient> [--role <role>]` and send it the printed member notice. A member of another TF only when the user says so.
-- Take out a track that has not ended: `remove --close <role>` closes its conversation too, `remove --keep <role>` leaves it on its own (send the printed release notice), `remove --role <role>` when none is on it; `[--reason <reason>]`. The branch stays open. A conversation under `close:` is settled with `remove --close|--keep <session>/<branch>`; `--close` there does not look at unsaved or background work.
+- Take out an unfinished track: `remove --close <role>` closes its conversation too, `remove --keep <role>` leaves it on its own (send the printed release notice), `remove --role <role>` when none is on it; `[--reason <reason>]`. The branch stays open. For one under `close:`, `remove --close|--keep <session>/<branch>`. Any `--close` looks only for a running turn, not unsaved or background work: to check, `wait --role` first.
 - Undelivered member messages return here with the reason. Before the user enters a member shown as "도는 중" (Claude, Antigravity), warn them that concurrent records can overlap. A direct `/clear` in Codex loses the TF place and requires re-attaching.
 
 ## Closing

@@ -218,6 +218,8 @@ function restMember(who, o) {
   if (member.slot) T.E.E18(role);
   if (!member.branch) T.E.E53(role);
   if (T.running(who.project, member)) T.E.E61(role);
+  const place = placeOf(who.project, member.host, member.id);
+  if (place && place.session !== member.session) T.E.E64(role, `${place.session}/${place.branch || '메인'}`);
   const what = given(o.for) ? line(String(o.for), 'for') : undefined;
   const d = T.closeDecision(who.project, T.resting(member, what));
   if (d.act === 'hold') {
@@ -233,9 +235,9 @@ function restMember(who, o) {
   if (!r.done)
     T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.');
   if (r.act === 'release') return `'${role}'의 브랜치가 닫혀 있어 줄을 명단에서 뺐습니다. 그 대화는 다른 곳에서 일해 그대로 두었습니다.`;
-  if (trackFacts(who.project, member).recap)
-    return `'${role}'의 브랜치가 닫혀 있어 대화를 닫고 줄도 명단에서 뺐습니다.`;
   if (r.act === 'finish') return `'${role}'의 대화는 다른 관리 TF의 관리자라 그대로 두고 줄에서만 뗐습니다.`;
+  const stays = T.allTfs(who.project).some((t) => t.name === tf.name && T.seated(t).some((m) => m.role === role));
+  if (!stays) return `'${role}'의 브랜치가 닫혀 있어 대화를 닫고 줄도 명단에서 뺐습니다.`;
   return `'${role}'의 대화를 닫았습니다${r.how ? `(${r.how})` : ''}. 이어 가려면 spawn --role ${role} --prompt <첫 지시>입니다.`;
 }
 

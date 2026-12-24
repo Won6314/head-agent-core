@@ -255,6 +255,11 @@ export const E = {
       'E63',
       `'${role}'에 백그라운드 일이 도는지 알 수 없어 닫지 않았습니다(${why}). 그 대화에 말을 보내 한 턴을 돌린 뒤 다시 하세요. 그 대화를 직접 확인했으면 remove --close ${role}로 닫고 spawn --session --branch로 이어 갈 수 있습니다.`,
     ),
+  E64: (role, place) =>
+    fail(
+      'E64',
+      `'${role}'의 대화는 지금 '${place}'에 있습니다. 그 일을 트랙으로 옮기려면 add, 명단에서 빼려면 remove입니다.`,
+    ),
   E60: (role) =>
     fail(
       'E60',
@@ -620,10 +625,18 @@ export function addMember(ctx, tf, { role, host, id, session, branch, how }) {
   return member;
 }
 // ②-4 remove: the line goes, one line of it stays in recent. left: 'closed' | 'kept' (0.10.4), what became of its
-// conversation; none when it had none.
+// conversation; none when it had none. One kept goes on by itself: no other line of the TF takes its messages.
 const LEFT_TEXT = { closed: '대화 닫음', kept: '대화 남김' };
 export function removeMember(ctx, tf, member, reason, left) {
   tf.members = tf.members.filter((m) => m !== member);
+  if (left === 'kept' && member.id)
+    for (const m of tf.members) {
+      const others = (m.previous || []).filter((entry) => {
+        const was = parsePreviousRef(entry, m.host);
+        return !(was?.host === member.host && was.id === member.id);
+      });
+      if (others.length < (m.previous || []).length) m.previous = others;
+    }
   // A closed track has its line in recent already.
   if (member.closing?.kind !== 'end') {
     const what = [member.branch ? `${member.role} (${trackOf(member)})` : member.role, LEFT_TEXT[left], reason];
@@ -943,12 +956,13 @@ export function quietly(fn) {
     return undefined;
   }
 }
-// When a conversation last saved its work on a line's track (epoch ms), null when never. On the track (or a branch
-// under it) only what it left there counts: a note on main does not hide work on the track not saved.
+// When a conversation last saved its work on a line's track (epoch ms), null when never. On the track, a branch under
+// it or the main of its session, only what it left on the track or under it counts: a note on main does not hide work
+// on the track not saved.
 function savedAt(facts, m, place, closing) {
   const me = `${m.host}:${m.id}`;
   let own = ownRecords(facts, me);
-  if (onTrack(facts.headers, place, m))
+  if (onTrack(facts.headers, place, m) || (place?.session === m.session && place.at === 'main'))
     own = own.filter((e) => onTrack(facts.headers, { session: m.session, branch: e.stem }, m));
   const times = own.map((e) => Date.parse(e.timestamp));
   if (closing?.by === me) times.push(Date.parse(closing.since));
