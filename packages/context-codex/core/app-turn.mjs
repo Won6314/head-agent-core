@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { atomicJSON, atomicText, readLoose } from './storage.mjs';
+import { tfCloseCommand } from './project.mjs';
 import { hold, heldBy } from './lock.mjs';
 import { isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
@@ -12,12 +14,20 @@ import {
   roleOf,
   withTf,
   fill,
-  current,
+  spawnFailed,
+  seated,
+  running,
+  syncTracks,
+  closeDecision,
+  settleClose,
+  writeCloseRequest,
+  closeBase,
   turnBase,
   requestFile,
   memberEnv,
   modelLine,
   resolveMovedAddress,
+  movedText,
   PLUGIN_ROOT,
 } from './tf.mjs';
 import * as claudeTurn from '../hosts/claude/turn.mjs';
@@ -181,13 +191,14 @@ function runnerCommand(args, what) {
   return [command[0], command.slice(1)];
 }
 // Run this module's entry on its own, not waited for. false when it could not be started.
-function detach(args, project, run = spawn) {
+function detach(args, project, run = spawn, what = `turn ${args[1]}:${args[2]}`, env = process.env) {
   try {
-    const [bin, rest] = runnerCommand(args, `turn ${args[1]}:${args[2]}`);
+    const [bin, rest] = runnerCommand(args, what);
     const child = run(bin, rest, {
       detached: true,
       stdio: 'ignore',
       cwd: project,
+      env,
       windowsHide: true,
     });
     child.on?.('error', () => {
@@ -271,6 +282,106 @@ export function closeWith(project, command, file, run = spawnSync) {
   return { error: new Error(`닫기 명령의 답을 읽지 못했습니다: ${last || '(빈 답)'}`) };
 }
 
+// Close a member's conversation the way the one holding it can (0.10.4). Never forced: a turn running, or an app or
+// terminal holding it that the project's closer does not close, is told and nothing is closed.
+//   1. a command-line turn of ours runs on it (its turn lock, or the spawn's while it starts): not closed.
+//   2. the project names a closer for its app (.head/config.json tf_close.<host>, e.g. mobile chat): it closes
+//      the conversation it holds (it refuses one running a turn), or says it does not hold it.
+//   3. another process holds it (a terminal, a desktop app): not closed — nothing here stops them.
+//   4. nothing holds it (a command-line conversation between turns): no process to close.
+// {closed:true, how} | {closed:false, why}. by: what a test puts in place of closeWith and heldNow.
+export function closeConversation(project, name, member, by = {}) {
+  if (running(project, member)) return { closed: false, why: '명령줄 턴을 돌고 있습니다(그 턴이 끝난 뒤 다시 하세요)' };
+  if (!member.id) return { closed: true, how: '아직 대화가 뜨지 않아 닫을 것이 없음' };
+  const command = tfCloseCommand(project, member.host);
+  if (command) {
+    const file = writeCloseRequest(project, randomUUID(), {
+      op: 'close',
+      project,
+      tf: name,
+      role: member.role,
+      host: member.host,
+      id: member.id,
+    });
+    let r;
+    try {
+      r = (by.closeWith || closeWith)(project, command, file);
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+    if (r.error) return { closed: false, why: r.error.message };
+    if (r.answer.closed) return { closed: true, how: '이 프로젝트의 닫기 명령으로 닫음' };
+  }
+  if ((by.heldNow || heldNow)(project, member.host, member.id))
+    return {
+      closed: false,
+      why: '다른 곳(터미널·앱)이 이 대화를 쥐고 있어 이 스크립트가 닫지 못합니다(그 앱에서 닫은 뒤 다시 하세요)',
+    };
+  return { closed: true, how: '도는 프로세스가 없음' };
+}
+// One try at a line being closed (core/tf.mjs closing.key), decided anew. {done: true, act, how?} when it is over with;
+// {done: false, why, held?}: held, waiting a moment does not help (the reason is on the line already).
+function tryClose(project, name, key, by) {
+  syncTracks(project, { tf: name });
+  const row = allTfs(project)
+    .filter((tf) => tf.name === name && tf.status === 'open')
+    .flatMap(seated)
+    .find((m) => m.closing?.key === key);
+  if (!row) return { done: true, act: null };
+  if (row.id && running(project, row)) return { done: false, why: '턴을 돌고 있음' };
+  const decision = closeDecision(project, row);
+  const closed = decision.act === 'close' ? closeConversation(project, name, row, by) : null;
+  if (closed && !closed.closed) return { done: false, why: closed.why };
+  settle(project, name, row, decision);
+  return decision.act === 'hold'
+    ? { done: false, held: true, ...decision }
+    : { done: true, act: decision.act, how: closed?.how };
+}
+const settle = (project, name, row, decision) =>
+  withTf(project, (ctx) => {
+    const tf = ctx.get(name);
+    if (tf) settleClose(ctx, tf, row, decision);
+  });
+const CLOSE_AFTER = [500, 1000, 2000, 4000, 8000, 15000, 30000];
+// Close the conversation of a line being closed, now (after: [0]) or once its turn is over; one runner a line. What
+// tryClose last said; a reason it could not be done is left on the line.
+export function closeLine(project, name, key, { by } = {}) {
+  const held = hold(closeBase(project, key));
+  if (!held) return { done: false, why: '이미 닫는 중' };
+  try {
+    const r = tryClose(project, name, key, by);
+    if (!r.done && !r.held) settle(project, name, { closing: { key } }, { act: 'hold', why: r.why });
+    return r;
+  } finally {
+    held.release();
+  }
+}
+export async function runClose(project, name, key, { after = CLOSE_AFTER } = {}) {
+  const held = hold(closeBase(project, key));
+  if (!held) return;
+  let why = '';
+  try {
+    for (const ms of after) {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      try {
+        const r = tryClose(project, name, key);
+        if (r.done || r.held) return;
+        why = r.why;
+      } catch (error) {
+        why = error.message;
+      }
+    }
+    settle(project, name, { closing: { key } }, { act: 'hold', why });
+  } finally {
+    held.release();
+  }
+}
+// Runners for lines being closed (core/tf.mjs pendingClosers), not waited for. They carry nothing of the conversation
+// that started them: what a conversation still runs is told by its id in a process's environment (hosts/codex/turn.mjs).
+export function startClosers(project, lines, run = spawn) {
+  for (const { tf, key } of lines) detach(['--close', project, tf, key], project, run, `TF close ${key}`, childEnv());
+}
+
 // The receive branch (B-②-2): the message into the conversation's inbox and its turn runner
 // started. 'resumed'; null when the runner could not be started (the message is taken back and
 // the caller goes on as before).
@@ -315,10 +426,13 @@ function appendLine(file, row) {
 
 const ADDRESS = /^(claude|codex|antigravity):[A-Za-z0-9_-]+$/;
 // Send with the plugin's own send of the receiving app (the receive branch included, unless off). A conversation whose
-// TF place another took over is sent to at the new address (core/tf.mjs resolveMovedAddress).
+// TF place another took over is sent to at the new address, one whose track has none now to the manager
+// (core/tf.mjs resolveMovedAddress).
 export async function sendTo(project, address, text, { from = 'head-context', fromName, resume = true } = {}) {
-  const { redirected, to } = resolveMovedAddress(project, address);
+  const moved = resolveMovedAddress(project, address, { from }),
+    { redirected, to } = moved;
   if (redirected && to === from) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
+  text = movedText(moved, text);
   const host = to.split(':')[0];
   if (host === 'claude') {
     const { claudePeer } = await import('../hosts/claude/peer.mjs');
@@ -393,7 +507,7 @@ function runChild(bin, args, { cwd, env }, started) {
 }
 // The model and effort a TF member was started on (0.10.5), for its resumed turns: {} for any other conversation.
 function chosenOf(tf, host, id) {
-  const m = tf ? current(tf).find((x) => x.host === host && x.id === id) : null;
+  const m = tf ? seated(tf).find((x) => x.host === host && x.id === id) : null;
   return { ...(m?.model ? { model: m.model } : {}), ...(m?.effort ? { effort: m.effort } : {}) };
 }
 // The arguments of one resumed turn, keeping what the conversation ran with (결정 C6).
@@ -560,7 +674,7 @@ export async function runNew(project, slot) {
     }
     id = r.id && /^[A-Za-z0-9_-]+$/.test(r.id) ? r.id : null;
     // 0.10.5: a member started on a chosen model whose first turn failed did not start: an app that does not know the
-    // name (Claude, Codex) still opens the conversation and fails its first turn. Its place goes as a failed spawn's.
+    // name (Claude, Codex) still opens the conversation and fails its first turn. Its line stays as a failed spawn's.
     const refused = Boolean(id && (model || effort) && !r.ok);
     const cause = !id ? noIdCause(r, done) : refused ? { reason: `${modelLine({ model, effort })}로 첫 턴이 실패함: ${r.error}` } : null;
     let manager = null;
@@ -570,15 +684,7 @@ export async function runNew(project, slot) {
       manager = tf.manager;
       if (id && !refused) fill(ctx, tf, { slot, host, id });
       else {
-        // Its start hook may have filled the place already (a refused first turn still ran it).
-        const member =
-          current(tf).find((m) => m.slot === slot) ||
-          (refused ? current(tf).find((m) => m.host === host && m.id === id) : null);
-        if (member) {
-          member.removed_at = nowIso();
-          member.removed_reason = `띄우기 실패: ${cause.reason}`;
-          ctx.save(tf);
-        } else ctx.render(tf);
+        if (!spawnFailed(ctx, tf, { slot, role, why: cause.reason })) ctx.render(tf);
       }
     });
     if (id && !refused)

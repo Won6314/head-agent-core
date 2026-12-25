@@ -5,19 +5,22 @@ import { pidAlive } from './liveness.mjs';
 import { processStart, processBirth } from './platform.mjs';
 import { maintenanceInput } from './instruction.mjs';
 import { atGrain } from './turn-tail.mjs';
-import { turnClosed as claudeClosed } from '../hosts/claude/turn.mjs';
-import { turnClosed as codexClosed } from '../hosts/codex/turn.mjs';
-import { turnClosed as agyClosed } from '../hosts/antigravity/turn.mjs';
+import { turnClosed as claudeClosed, background as claudeBackground } from '../hosts/claude/turn.mjs';
+import { turnClosed as codexClosed, background as codexBackground } from '../hosts/codex/turn.mjs';
+import { turnClosed as agyClosed, background as agyBackground } from '../hosts/antigravity/turn.mjs';
 
 // A conversation's own report of where its last turn left it: the last line of its answer,
 // `[[status: ask|wait|report|done | <one line>]]`, read by the app's turn-end hook and kept in
-// .head/state/report/<host>-<id>.json as {host, id, active, last, owner?, tokens?, autoCompactOff?}:
+// .head/state/report/<host>-<id>.json as {host, id, active, last, owner?, tokens?, autoCompactOff?,
+// background?}:
 //   active — the turn running now (its start hook wrote it): {startedAt, ownerPid, ownerStart, maintenance}, or null.
 //   last   — how the last turn ended: {at, outcome: ok|error|interrupted, kind, line, error?: what the app said, one
 //            line}, or null.
 //   owner  — {pid, start}: the app process that ran the last turn, kept after it ended.
 //   tokens — the context size when the last turn ended (core/turn-tail.mjs), null when not known.
 //   autoCompactOff — Claude only: whether its automatic compaction is turned off (DISABLE_AUTO_COMPACT).
+//   background — Claude only: what the last turn's end left running in the background, [{id, name}]; null when the app
+//            did not say (a turn that failed or was interrupted), absent when an older hook wrote the report.
 // startReport and endReport are the only writers. reportOf reads it for every consumer (the managed TF's
 // radar, status and board here; mobile chat and the session map elsewhere) and puts the physical state over
 // it: the owner process gone, the app's own record of a turn that ended without the end hook.
@@ -164,7 +167,7 @@ export const reportOwner = (project, { host, id }) =>
 // written again all the same (its mtime says a hook saw the turn).
 export function endReport(
   project,
-  { host, id, outcome, text, maintenanceHint, tokens = null, error = null, acted = false, autoCompactOff } = {},
+  { host, id, outcome, text, maintenanceHint, tokens = null, error = null, acted = false, autoCompactOff, background } = {},
 ) {
   if (!kept(project) || !id) return;
   if (!OUTCOMES.includes(outcome)) throw new Error(`턴 결과가 유효하지 않습니다: ${outcome}`);
@@ -182,7 +185,35 @@ export function endReport(
   const last = restoredOnly
     ? was.last
     : { at: Date.now(), outcome, kind: said.kind, line: said.line, ...(why ? { error: why } : {}) };
-  atomicJSON(file, { host, id, active: null, last, ...facts(was, { tokens, autoCompactOff }) });
+  atomicJSON(file, {
+    host,
+    id,
+    active: null,
+    last,
+    ...facts(was, { tokens, autoCompactOff }),
+    ...(background === undefined ? {} : { background }),
+  });
+}
+// Claude's background_tasks of a turn's end as the report keeps them; null when the app gave none.
+export const backgroundTasks = (given) =>
+  Array.isArray(given)
+    ? given.map((t) => ({ id: String(t?.id), name: oneLine(t?.description || t?.command || t?.id) }))
+    : null;
+// What a conversation still runs in the background while its turn rests, by name: [] for nothing, null when that
+// cannot be told. Nothing outlives the app process that ran its last turn.
+export function backgroundOf(project, { host, id }) {
+  if (reportOf(project, { host, id })?.alive === false) return [];
+  if (host === 'codex') return codexBackground(project, id);
+  if (host === 'antigravity') return agyBackground(project, id);
+  const read = readReport(reportFile(project, host, id), host, id);
+  if (!read || read.value.active || !Array.isArray(read.value.background)) return null;
+  return claudeBackground(project, id, { tasks: read.value.background, since: read.mtimeMs });
+}
+// Why backgroundOf could not tell.
+export function backgroundUnknown(project, { host, id }) {
+  if (host !== 'claude') return '대화 기록이나 프로세스를 읽지 못함';
+  const value = readReport(reportFile(project, host, id), host, id)?.value;
+  return !value || (!value.active && value.background === undefined) ? '옛 훅' : '턴이 오류나 중단으로 끝남';
 }
 
 // The owner process recorded at the start is gone: its pid does not answer, or the pid is another process now

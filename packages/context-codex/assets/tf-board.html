@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="head-tf-board" content="0.12.3">
+<meta name="head-tf-board" content="0.13.0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>관리 TF 현황판</title>
 <style>
@@ -107,6 +107,12 @@
   .mem-role { font-size: 14px; font-weight: 700; line-height: 1.4; }
   .mem-spin { font-size: 11.5px; font-weight: 600; color: var(--wait); display: inline-flex; align-items: center; gap: 4px; flex: none; }
   .mem-spin::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--wait); }
+  .mem-tag { font-size: 11.5px; line-height: 1.4; color: var(--mute); overflow-wrap: anywhere; }
+  .mem-tag.bad { color: var(--stop); font-weight: 600; }
+  .closing { margin-top: 10px; border: 1px solid var(--stop-border); background: var(--stop-bg); border-radius: 9px; padding: 8px 12px; font-size: 12.5px; line-height: 1.45; color: var(--stop); }
+  .closing ul { margin: 4px 0 0; padding: 0; list-style: none; }
+  .closing li { padding: 2px 0; }
+  .r-track { color: var(--mute); margin-right: 5px; }
   .go { color: var(--mute); font-size: 13px; flex: none; }
   .mem-state { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   .mem-state > .badge { font-size: 11px; padding: 1px 6px; line-height: 1.3; }
@@ -156,6 +162,7 @@
   <div id="asks"></div>
   <div class="sec-head"><h2>구성원</h2><span class="count" id="rows-count"></span></div>
   <div id="rows"></div>
+  <div class="closing" id="closing" style="display:none"></div>
   <details class="recent" id="recent"><summary><span>최근 끝난 일</span><span class="count" id="recent-count"></span></summary><ul id="recent-list"></ul></details>
 </main>
 <script>
@@ -227,7 +234,7 @@
   // itself; with no answer (about half a second) or no wrapping page, the row opens with the command.
   function enter(row) {
     var key = row.id || row.role;
-    if (openRows[key]) { delete openRows[key]; draw(true); return; }
+    if (key in openRows) { delete openRows[key]; draw(true); return; }
     if (!row.id || !framed) { openRows[key] = !!row.id; draw(true); return; }
     clearTimeout(waiting[row.id]);
     waiting[row.id] = setTimeout(function () {
@@ -418,6 +425,39 @@
       r.autoCompactOff ? text('div', '경고: 자동 컴팩트가 꺼져 있음(DISABLE_AUTO_COMPACT=1). 한도에 닿으면 멈춥니다', 'phys bad') : null
     ];
   }
+  function md(day) {
+    return Number(day.slice(5, 7)) + '/' + Number(day.slice(8, 10));
+  }
+  // A track with no conversation on it: that it is time to go on, what it waits for, its earliest date; why a start failed.
+  function vacantLine(r) {
+    return [
+      r.failed ? '띄우기 실패: ' + r.failed.why : '',
+      r.resume ? '이어 갈 때' : '',
+      r.waiting ? r.waiting.for : '',
+      r.todo && r.todo.due ? '기한 ' + md(r.todo.due) : ''
+    ].filter(Boolean).join(' · ');
+  }
+  // What a line is about: its work session and branch, its to-dos, and what is off about it. A board.js of an older core
+  // has none of these.
+  function trackTags(r) {
+    var todo = r.todo && r.todo.open ? '작업 todo ' + r.todo.open + (r.todo.overdue ? ' · 기한 지남 ' + r.todo.overdue : '') : '';
+    return [
+      r.place ? [r.place, ''] : null,
+      todo ? [todo, r.todo.overdue ? ' bad' : ''] : null,
+      r.worker === 'none' && r.place ? ['대화 없음', ''] : null,
+      r.worker === 'away' ? ['대화가 다른 브랜치에 있음', ' bad'] : null,
+      r.closed ? ['브랜치가 닫힘', ' bad'] : null,
+      r.unread ? ['세션 기록을 읽지 못함', ' bad'] : null
+    ].filter(Boolean).map(function (t) { return text('span', t[0], 'mem-tag' + t[1]); });
+  }
+  function drawClosing() {
+    var box = el('closing'), left = data.closing || [];
+    box.textContent = '';
+    box.style.display = left.length ? '' : 'none';
+    if (!left.length) return;
+    box.appendChild(text('strong', '닫지 못한 대화 ' + left.length));
+    box.appendChild(group('ul', '', left.map(function (c) { return text('li', c.place + ' — ' + c.why); })));
+  }
   function drawRows() {
     var box = el('rows');
     box.textContent = '';
@@ -426,10 +466,10 @@
     data.rows.forEach(function (r) {
       var key = r.id || r.role, opened = key in openRows;
       var since = r.status === '기다림' && r.status_at ? r.status_at : r.must && r.must.at;
-      var next = r.pending ? '띄우는 중' : r.next;
+      var next = r.pending ? '띄우는 중' : r.worker === 'none' ? vacantLine(r) || r.next : r.failed && r.status === '막힘' ? '띄우기 실패: ' + r.failed.why : r.next;
       var head = group('div', 'mem-head', [
         group('div', 'mem-top', [
-          named(text('span', r.role, 'mem-role'), mustTags(r.must, since).concat(r.running ? text('span', '도는 중', 'mem-spin') : null)),
+          named(text('span', r.role, 'mem-role'), mustTags(r.must, since).concat(r.running ? text('span', '도는 중', 'mem-spin') : null, trackTags(r))),
           text('span', '›', 'go')
         ]),
         group('div', 'mem-state', [
@@ -451,8 +491,12 @@
   function memberMore(r, withCommand, since) {
     var shown = withRefs(r.detail || '', r.refs);
     var chips = [where(r), modelOf(r) && (r.model ? '모델 ' : '') + modelOf(r)].filter(Boolean);
+    var track = trackTags(r), rest = r.pending || r.worker !== 'none' ? '' : vacantLine(r);
     var open = group('div', 'mem-open', [
       r.must ? mustBox(r.must, since) : null,
+      track.length ? group('div', 'mem-meta', track) : null,
+      rest ? text('div', rest, 'note') : null,
+      rest && r.next ? text('div', r.next, 'note') : null,
       chips.length ? group('div', 'mem-meta', chips.map(function (c) { return text('span', c, 'meta-chip'); })) : null,
       shown.text ? prose(shown.text) : null,
       shown.refs.length ? refList(shown.refs) : null,
@@ -480,7 +524,7 @@
     el('recent-count').textContent = data.recent.length;
     el('recent').style.display = data.recent.length ? '' : 'none';
     data.recent.slice(0, RECENT_SHOWN).forEach(function (r) {
-      list.appendChild(group('li', '', [text('span', r.kind, 'r-kind ' + (KIND[r.kind] || 'end')), text('span', r.text)]));
+      list.appendChild(group('li', '', [text('span', r.kind, 'r-kind ' + (KIND[r.kind] || 'end')), group('span', '', [r.track ? text('span', r.track, 'r-track') : null, text('span', r.text)])]));
     });
   }
   // again: draw even when the data is the same (the person opened or closed a row).
@@ -504,6 +548,7 @@
     drawCheckpoint();
     drawAsks();
     drawRows();
+    drawClosing();
     drawRecent();
   }
   window.tfBoard = function (value) {

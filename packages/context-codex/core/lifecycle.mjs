@@ -24,6 +24,25 @@ export function openAt(stem, header) {
   }
   return 'main';
 }
+// Branch names with every branch opened below them. main's own children are not below: main is above everything.
+export function withBelow(branches, stems) {
+  const out = new Set(stems);
+  for (let size = 0; size !== out.size;) {
+    size = out.size;
+    for (const b of branches) if (b.parent !== 'main' && out.has(b.parent)) out.add(b.name);
+  }
+  return out;
+}
+// The line of a branch: main, the branches above it up to main, itself and every branch below it; not the other
+// branches of those above. All of them for main. `branches`: the session's ([{name, parent}]).
+export function lineageOf(branches, stem) {
+  if (stem === 'main') return new Set(['main', ...branches.map((b) => b.name)]);
+  const byName = new Map(branches.map((b) => [b.name, b])),
+    out = withBelow(branches, [stem]);
+  for (let above = byName.get(stem)?.parent; byName.has(above) && !out.has(above); above = byName.get(above).parent)
+    out.add(above);
+  return out.add('main');
+}
 // The entry a closed or dropped branch left on the branch above it: the tool writes the marker
 // lines (상태/브랜치) that the graph turns into a merge edge and the map shows as 합침.
 export const isMerge = (entry) => Boolean(entry.branch && [CLOSED, PAUSED, ABANDONED].includes(entry.status));

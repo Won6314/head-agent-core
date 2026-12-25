@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { locations, recordFile, readLoose, readTail } from '../../core/storage.mjs';
 import { pidAlive } from '../../core/liveness.mjs';
-import { restoreRead } from '../../core/instruction.mjs';
+import { quietCommand, restoreRead } from '../../core/instruction.mjs';
 import { registry, transcriptsOf, entrypointOf, desktopIndex, ownerOf } from './process.mjs';
 
 // Claude Code for the command-line turn (core/app-turn.mjs): which conversations are run from a
@@ -37,14 +37,27 @@ export function turnClosed(project, id, active) {
   const row = ownerOf(id);
   return row && row.status === 'idle' && Number(row.statusUpdatedAt) > active.startedAt ? 'ok' : null;
 }
-// One row of the conversation's record for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?, saveCall?}, or
-// null for a row that says none of these or is not this conversation's own (a sidechain, a copied record).
+// One row of the conversation's record for core/turn-tail.mjs: {at, tokens?, compact?, error?, acted?, worked?, saveCall?}
+// (worked: something a save would keep was done), or null for a row that says none of these or is not this conversation's own (a sidechain, a copied record).
 export const USAGE_LINE = /"type":\s*"assistant"|"compact_boundary"/;
 const SAVE_TOOL = /^mcp__.*head-context.*__save$/;
 const HEAD_TOOL = /^mcp__.*head-context.*__([a-z_]+)$/;
 const READ_TOOLS = ['Read', 'Grep', 'Glob', 'ToolSearch', 'Skill'];
 const onlyReads = ({ name = '', input }) =>
   READ_TOOLS.includes(name) || restoreRead(HEAD_TOOL.exec(name)?.[1], input?.action);
+const QUIET_TOOLS = [
+  ...READ_TOOLS,
+  'WebFetch',
+  'WebSearch',
+  'SendMessage',
+  'TodoWrite',
+  'TaskCreate',
+  'TaskUpdate',
+  'TaskList',
+  'TaskGet',
+];
+const quiet = ({ name = '', input }) =>
+  QUIET_TOOLS.includes(name) || HEAD_TOOL.test(name) || (name === 'Bash' && quietCommand(input?.command));
 export function usageOf(row, id) {
   if (!row || typeof row !== 'object' || row.isSidechain || Object.hasOwn(row, 'forkedFrom')) return null;
   if (id && row.sessionId && row.sessionId !== id) return null;
@@ -66,8 +79,28 @@ export function usageOf(row, id) {
       : {}),
     ...(failed ? { error: said || String(row.apiError?.message || row.apiError || 'API error') } : {}),
     ...(calls.some((c) => !onlyReads(c)) ? { acted: true } : {}),
+    ...(calls.some((c) => !quiet(c)) ? { worked: true } : {}),
     ...(calls.some((c) => SAVE_TOOL.test(c.name || '')) ? { saveCall: true } : {}),
   };
+}
+export const recordOf = transcriptOf;
+// Of the background tasks its last turn end left running ([{id, name}], core/self-report.mjs), those whose end has
+// not come since: the app puts a notice in the conversation's records when one ends.
+export function background(project, id, { tasks, since }) {
+  if (!tasks.length) return [];
+  const text = readTail(transcriptOf(project, id), 16 * 1024 * 1024) || '';
+  const ended = new Set();
+  for (const line of text.split('\n')) {
+    if (!line.includes('"queue-operation"') || !line.includes('<task-id>')) continue;
+    try {
+      const row = JSON.parse(line);
+      if (row.operation === 'enqueue' && Date.parse(row.timestamp) >= since)
+        ended.add(/<task-id>([^<]+)<\/task-id>/.exec(row.content)?.[1]);
+    } catch {
+      /* a cut line */
+    }
+  }
+  return tasks.filter((t) => !ended.has(t.id)).map((t) => t.name);
 }
 // The permission mode of the conversation's last turn, from its records (each user line keeps one).
 export function lastPermission(transcript) {

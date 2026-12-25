@@ -4,7 +4,7 @@ import { remembered } from './trust.mjs';
 import { codexLive, readPresence } from './threads.mjs';
 import { deliverToCodex } from './deliver.mjs';
 import { sessionIdForSocket } from '../claude/process.mjs';
-import { resolveMovedAddress, movedNote } from '../../core/tf.mjs';
+import { resolveMovedAddress, movedText } from '../../core/tf.mjs';
 import { ID_RE } from '../../core/storage.mjs';
 // Codex names the conversation on every tool call (_meta.threadId); its folder is what the
 // start hook registered for it. With no register the call stops with why (trust.mjs): a project
@@ -49,22 +49,23 @@ const sendTool = (peers) => ({
     const from = `codex:${conversation_id}`,
       fromName = readPresence(project, conversation_id)?.title;
     const rawTarget = threadId.trim();
-    const moved = resolveMovedAddress(project, lookupOf(rawTarget));
+    const moved = resolveMovedAddress(project, lookupOf(rawTarget), { from });
     const target = moved.redirected ? moved.to : rawTarget;
-    const told = moved.redirected ? { redirected_from: rawTarget, note: movedNote(target) } : {};
+    const told = moved.redirected ? { redirected_from: rawTarget, note: moved.note } : {};
+    const said = movedText(moved, prompt);
     if (target === from) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
     const peer = peers.find((p) => p.accepts?.(target));
     if (peer)
       return JSON.stringify({
         threadId: target,
-        delivery: await peer.send(target, prompt, { project, from, fromName }),
+        delivery: await peer.send(target, said, { project, from, fromName }),
         ...told,
       });
     const id = target.startsWith('codex:') ? target.slice(6) : target;
     if (!ID_RE.test(id))
       throw new Error(`보낼 곳을 알 수 없습니다: ${target}. 대화 목록(conversations)의 보낼 곳을 그대로 주세요.`);
     if (id === conversation_id) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
-    const how = await deliverToCodex(project, id, prompt, { from, fromName });
+    const how = await deliverToCodex(project, id, said, { from, fromName });
     return JSON.stringify({ threadId: `codex:${id}`, delivery: how, ...told });
   },
 });

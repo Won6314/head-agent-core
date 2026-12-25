@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { mapSummary, contentBody } from './history.mjs';
 import { renderMap, clock, shortStem, branchIndexLines } from './map-view.mjs';
-import { isOpen, isMerge } from './lifecycle.mjs';
+import { isOpen, isMerge, lineageOf } from './lifecycle.mjs';
 import { trailLines, TRAIL_COUNT } from './trail.mjs';
 import {
   todoState,
@@ -107,7 +107,7 @@ function saves(g, name, rows, { bodyChars = null, lineChars = null } = {}) {
     const shown =
       bodyChars === null || body.length <= bodyChars
         ? body
-        : `${bodyChars ? body.slice(0, bodyChars) + ' …' : ''}(전문: read entry ${id})`;
+        : `${bodyChars ? body.slice(0, bodyChars) + ' …' : ''}(전문: read entry ${id}, branch: null)`;
     lines.push(
       '',
       fit(`### ${id} ${time(row.stamp)} ${mapSummary(e).text}`),
@@ -118,13 +118,36 @@ function saves(g, name, rows, { bodyChars = null, lineChars = null } = {}) {
   });
   return lines;
 }
-// The newest saves of a whole session, whatever line they are on, without the index lines
-// earlier versions left on main.
-function sessionSaves(g, name, count) {
+// The newest saves of a whole session (count 0: all of them), whatever branch they are on, or of the branches `only`
+// holds, without the index lines earlier versions left on main.
+export function sessionSaves(g, name, count, only = null) {
   const rows = g.checkpoints(name),
     hidden = branchIndexLines(g, name, rows);
-  return rows.filter((r) => !hidden.has(r.id)).slice(-count);
+  return rows.filter((r) => !hidden.has(r.id) && (!only || only.has(r.stem))).slice(-count);
 }
+// The to-dos a conversation on `stem` is shown: {work: left on an open branch of its line, backlog, mine: both, in the
+// order given, others: how many are left on the other open branches}. On main all of them are, as one list.
+export function todoScope(todos, branches, stem) {
+  if (stem === 'main') return { work: [], backlog: todos, mine: todos, others: 0 };
+  const line = lineageOf(branches, stem),
+    open = new Set(branches.filter((b) => isOpen(b.status)).map((b) => b.name)),
+    mine = todos.filter((t) => !open.has(t.branch) || line.has(t.branch));
+  return {
+    work: mine.filter((t) => open.has(t.branch)),
+    backlog: mine.filter((t) => !open.has(t.branch)),
+    mine,
+    others: todos.length - mine.length,
+  };
+}
+const othersLine = ({ others }) => (others ? [`(다른 브랜치의 작업 todo ${others}건 — todo list)`] : []);
+// The kinds of a scope with their headings; one list on main.
+const todoKinds = ({ work, backlog }, stem) =>
+  stem === 'main'
+    ? [['할 일', backlog]]
+    : [
+        ['작업 todo', work],
+        ['백로그', backlog],
+      ];
 // The open work branches of a session, a line each. stem: the one this conversation is on, always among the shown
 // ones (null: no conversation's); branchCount: at most how many (null: all).
 function branchLines(g, name, { stem, branchCount = null, fit = (text) => text }) {
@@ -148,11 +171,13 @@ function branchLines(g, name, { stem, branchCount = null, fit = (text) => text }
     ...(shown.length < open.length ? [`(외 ${open.length - shown.length}개 — 전부는 load)`] : []),
   ];
 }
-// The flow map of a session (renderMap), with its heading; [] when there is no record.
-function mapLines(g, name, { limit, current, fit = (text) => text }) {
-  const { lines, omitted } = renderMap(g, name, { limit, current });
+// How the map of a place is read again.
+const mapHint = (stem) => `read map, branch: ${stem === 'main' ? 'null' : stem}`;
+// The flow map of a branch's line (all of the session on main), with its heading; [] when there is no record.
+function mapLines(g, name, { stem, limit, current, fit = (text) => text }) {
+  const { lines, omitted } = renderMap(g, name, { stem, limit, current });
   return lines.length
-    ? ['## 흐름 (최신이 위)', ...lines.map(fit), ...(omitted ? [`그 앞 ${omitted}개 — read map`] : [])]
+    ? ['## 흐름 (최신이 위)', ...lines.map(fit), ...(omitted ? [`그 앞 ${omitted}개 — ${mapHint(stem)}`] : [])]
     : [];
 }
 export function contextPart(
@@ -180,32 +205,41 @@ export function contextPart(
   const fit = (text) => (lineChars === null ? text : cut(text, lineChars)),
     lines = branchLines(g, name, { stem: overview ? null : stem, branchCount, fit });
   // The ones left undone again and again stand apart, above the rest, and are not listed twice.
-  const stuckCount = Math.min(STUCK_COUNT, soonCount ?? STUCK_COUNT),
-    apart = stuckLines(todos, today, { count: stuckCount, show: (t) => cut(t, 160) }),
-    above = new Set(todos.filter((t) => stuck(t, today)).slice(0, stuckCount)),
-    others = todos.filter((t) => !above.has(t));
+  const scope = todoScope(todos, stem === 'main' ? [] : g.branches(name), stem),
+    { mine } = scope,
+    stuckCount = Math.min(STUCK_COUNT, soonCount ?? STUCK_COUNT),
+    apart = stuckLines(mine, today, { count: stuckCount, show: (t) => cut(t, 160) }),
+    above = new Set(mine.filter((t) => stuck(t, today)).slice(0, stuckCount));
   if (apart.length) lines.push(...(lines.length ? [''] : []), ...apart);
-  if (others.length) {
+  for (const [heading, items] of todoKinds(scope, stem)) {
+    const others = items.filter((t) => !above.has(t));
+    if (!others.length) continue;
     const due = others.filter((t) => dueSoon(t, today)),
       soon = soonCount === null ? due : due.slice(0, soonCount),
       rest = others.filter((t) => !dueSoon(t, today)).slice(0, Math.max(0, TODO_COUNT - soon.length));
     lines.push(
       ...(lines.length ? [''] : []),
-      `## 할 일 (열린 ${todos.length}개${due.length ? `, 기한 임박 ${due.length}개` : ''})`,
+      `## ${heading} (열린 ${items.length}개${due.length ? `, 기한 임박 ${due.length}개` : ''})`,
       ...[...soon, ...rest].map((t) => cut(todoState(t, today, { kind: t.defers > 0 || overdue(t, today) }), 120)),
     );
     if (others.length > soon.length + rest.length) lines.push('(전체: todo list)');
   }
+  if (scope.others) lines.push(...(lines.length && !mine.length ? [''] : []), ...othersLine(scope));
   const walked = overview ? [] : trailLines(g, trail, { session: name, stem, count: trailCount, lineChars });
   if (walked.length) lines.push(...(lines.length ? [''] : []), ...walked);
   if (withMap) {
-    const map = mapLines(g, name, { limit, current: overview ? undefined : stem, fit });
+    const map = mapLines(g, name, { stem, limit, current: overview ? undefined : stem, fit });
     if (map.length) lines.push(...(lines.length ? [''] : []), ...map);
-  } else lines.push(...(lines.length ? [''] : []), '## 흐름 — 줄여서 뺐습니다(read map)');
+  } else lines.push(...(lines.length ? [''] : []), `## 흐름 — 줄여서 뺐습니다(${mapHint(stem)})`);
   if (overview) {
-    const rows = count === 0 ? [] : sessionSaves(g, name, count);
+    const whole = stem === 'main',
+      rows = count === 0 ? [] : sessionSaves(g, name, count, whole ? null : lineageOf(g.branches(name), stem));
     if (rows.length)
-      lines.push('', `## 최근 기록 (작업 세션 전체, ${rows.length}개)`, ...saves(g, name, rows, { bodyChars }));
+      lines.push(
+        '',
+        `## 최근 기록 (${whole ? '작업 세션 전체' : `작업 브랜치 ${stem} 계통`}, ${rows.length}개)`,
+        ...saves(g, name, rows, { bodyChars }),
+      );
   } else if (stem !== 'main') {
     const b = g.header(name, stem),
       own = g.own(name, stem),
@@ -258,11 +292,11 @@ export function identity(g, options) {
   return [sessionPart(g, options), contextPart(g, options)].filter(Boolean).join('\n\n');
 }
 // A work session read without connecting: the same work context, newest saves of the
-// whole session, nothing about a conversation.
+// whole session (stem: of that branch's line, as the map and the to-dos), nothing about a conversation.
 export function overview(g, options) {
   return [
     sessionPart(g, { ...options, stem: 'main', conversation: false }),
-    contextPart(g, { ...options, stem: 'main', overview: true }),
+    contextPart(g, { ...options, stem: options.stem || 'main', overview: true }),
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -285,8 +319,14 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
     { root, pins } = fixedDocs(project, { session, stem }),
     context = parseContext(optionalRead(path.join(dir, 'context.md'))).body,
     seen = { context: contextHash(context), ...(root ? { root: root.hash } : {}) },
-    todos = openTodos(dir),
-    late = todos.filter((t) => overdue(t, day) && !stuck(t, day)),
+    open = openTodos(dir),
+    branches = stem === 'main' || !open.length ? [] : withGraphRead(project, (g) => g.branches(session)),
+    scope = todoScope(open, branches, stem),
+    todos = scope.mine,
+    isLate = (t) => overdue(t, day) && !stuck(t, day),
+    late = todoKinds(scope, stem)
+      .map(([heading, items]) => [heading, items.filter(isLate)])
+      .filter(([, items]) => items.length),
     changed = pins.filter((d) => was.pins?.[d.path] !== d.hash);
   const where = (step) =>
     withGraphRead(project, (g) => {
@@ -302,7 +342,7 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
         ...(recent.length ? ['최근 기록:'] : []),
         ...recent.map((r) => fit(`- ${ids.get(r.id)} ${time(r.stamp)} ${mapSummary(g.detail(r)).text}`)),
         ...branchLines(g, session, { stem, branchCount: step.branchCount ?? null, fit }),
-        ...(step.limit ? mapLines(g, session, { limit: step.limit, current: stem, fit }) : []),
+        ...(step.limit ? mapLines(g, session, { stem, limit: step.limit, current: stem, fit }) : []),
       ].join('\n');
     });
   const parts = [
@@ -321,9 +361,11 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
     (todos.some((t) => stuck(t, day)) || late.length) && {
       text: [
         ...stuckLines(todos, day),
-        ...(late.length
-          ? [`## 기한 지난 할 일 (${late.length})`, ...overdueLines(late, day, { count: 5, kind: true })]
-          : []),
+        ...late.flatMap(([heading, items]) => [
+          `## 기한 지난 ${heading} (${items.length})`,
+          ...overdueLines(items, day, { count: 5, kind: true }),
+        ]),
+        ...othersLine(scope),
       ].join('\n'),
       path: path.join(dir, 'todo.md'),
     },

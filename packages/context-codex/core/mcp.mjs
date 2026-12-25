@@ -21,11 +21,11 @@ Save
 - Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. When delegating to a fork or agent, set the result file path by this rule.
 
 Read
-- When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`read(action: find)\` with one or two words from the question, then \`read(action: recent)\` if nothing matches. A living outline that the context links is read first (start-job).
+- When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`find\` with one or two words from the question, then \`recent\` if nothing matches. \`branch\`: this work branch (its line), or null for the whole session. A living outline that the context links is read first (start-job).
 
 Todo
-- What: work for a later date, kept on the work session. What this work does next goes in \`next\`.
-- When: the user defers something or later work arises (\`todo add\` with \`due\` and \`kind\`). One past its date is settled first: \`done\`, \`defer\` or \`drop\`.
+- What: work for a later date, kept on the work session. A work to-do stays on its work branch; the backlog (\`branch: null\`) is work not started. What this work does next goes in \`next\`.
+- When: the user defers something or later work arises (\`todo add\`). One past its date is settled first: \`done\`, \`defer\` or \`drop\`.
 
 Memory
 - When: the user gives a standing correction to how you talk or work: follow the memory tool. Task criteria go in task docs.
@@ -39,14 +39,14 @@ Other Conversations
 // skill describe in the app's terms. Each app gets the shared part and its own part only.
 export const APP_INSTRUCTIONS = {
   antigravity: `Tools in this app (Antigravity)
-- Record tools live on MCP server head-context_session via call_mcp_tool. Core calls (no schema JSON read needed first):
-  - read: {action: "find"|"recent"|"entry"|"map"|"overview"|"files"|"conversation"|"branch", query?, file?, id?, branch?, name?, count?, limit?, all?}
+- Record tools live on MCP server head-context_session via call_mcp_tool. Core calls:
+  - read: {action: "find"|"recent"|"entry"|"map"|"overview"|"files"|"conversation"|"branch", query?, file?, id?, branch: "<name>"|null, name?, count?, limit?, all?}
   - list: {all?}
   - save: {summary, history, branch: "<name>"|null, files: ["~/..."], goal?, next?, recap?}
-  - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?}
+  - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?, branch?}
 - Sending: send(threadId: <recipient>, prompt). Delivery is started (waking ACP client or registered terminal) or queued (unregistered terminal, desktop app, or no waking client).
 - Agent (new context): invoke_subagent (default delegation; returns via send_message).
-- Fork (this whole context): fork_run, where installed, only when the full context is needed; starts after this turn and returns as a new input.`,
+- Fork (this whole context): fork_run, where installed, only when needed; starts after this turn, returns as a new input.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
 - Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps. Fork an execution when doing it here would pull a lot of intermediate output into this conversation: long fix-and-rerun loops where only the final working result matters, many steps you will not judge from, or large raw output a script cannot reduce. Every fork call re-reads this conversation's whole context, so it pays off only when it keeps tens of thousands of tokens out of here; otherwise do the execution directly.
@@ -71,6 +71,10 @@ const string = { type: 'string' };
 // 필수 인자가 빠졌을 때 이유까지 알리는 문구. 없으면 일반 문구를 쓴다.
 const missing = {
   create: { context: CONTEXT_REQUIRED },
+  read: {
+    branch:
+      '필수 인자: branch. 볼 작업 브랜치 이름을 주세요(그 브랜치와 상위·하위의 기록만 봅니다). 작업 세션 전체를 보려면 branch: null입니다.',
+  },
   save: {
     branch:
       '필수 인자: branch. 기록할 작업 브랜치 이름을 주세요(없는 이름이면 새로 열립니다). 작업 브랜치 없이 메인에 남길 기록만 branch: null입니다. 기록하지 않았습니다.',
@@ -113,7 +117,7 @@ export const DEFINITIONS = [
   ],
   [
     'load',
-    'Loads a work session, connects this conversation to it, and returns the working context: context.md, the work branch of this conversation (recent records and next), open work branches, todos, the work branches this conversation went through, and the flow map (git-graph shape, newest on top). If `branch` is given, that work branch is continued (a closed one is reopened). `branch=main` works on main. If omitted, it is the work branch that was in use in this work session (the nearest open one above it when it was closed), or main the first time.',
+    'Loads a work session, connects this conversation to it, and returns the working context: context.md, the work branch of this conversation (recent records and next), open work branches, todos, the work branches this conversation went through, and the flow map (git-graph shape, newest on top). On a work branch, the todos and the map are those of its line (the branches above and below it) and the backlog; the rest is read with `read`. If `branch` is given, that work branch is continued (a closed one is reopened). `branch=main` works on main. If omitted, it is the work branch that was in use in this work session (the nearest open one above it when it was closed), or main the first time.',
     {
       name: string,
       branch: string,
@@ -174,14 +178,17 @@ export const DEFINITIONS = [
   ],
   [
     'read',
-    `Reads records without changing the connection: overview (a look around: the same working context as when loading — the full context.md, open work branches and their next, todos, the flow map, and the recent records of the whole work session — without connecting) / map (the flow map. Whatever \`limit\` is, only up to ${MAP_CHARS.toLocaleString('en-US')} characters are shown; beyond that the older side is cut and noted on the last line) / recent (recent bodies) / entry (the body of the record \`id\`. Give \`id\` as the short ID shown by find or the map, or as work-session/short-ID, as it is; a full ID, a time, and branch@time are also accepted. If only a time is given, it can be narrowed with \`branch\`) / find (\`file\` is the records that point to that file. \`query\` is the records whose body contains all of the words separated by spaces, case-insensitive. Without \`name\`, only the work session of this conversation is searched, and if nothing is there the number of hits in other work sessions is reported. Give the ID at the front of a result line as the \`id\` of entry; the indented lines below it are the matching passages) / files (the files pointed to by the record \`id\`, or by all the records of the work branch \`branch\`, and the files those files point to by link or backtick path, as a tree. \`depth\` 1–3, default 2, up to 50 files) / conversation (what one conversation left over every work session: the order it moved in, its work branches, its records. Without \`id\` or with \`current\` it is this conversation; otherwise \`id\` is a conversation ID or its beginning, with or without the app (\`claude:…\`). \`name\` narrows it to one work session) / branch (who worked where: with \`branch\` (\`main\` for main), the conversations that left records on that work branch and its own records; without it, every work branch and conversation of the work session; with \`all\`: true and neither \`name\` nor \`branch\`, the whole project, also when not connected). \`name\` is another work session; \`branch\` filters \`recent\` to that work branch (including its parents), \`files\` to that work branch's own records, and \`map\` to that work branch's lineage, descendants, and work branches this conversation went through. \`limit\` is the number of map lines or results (the default 30 is usually enough), 0 is all (for map, conversation, and branch, up to the ${MAP_CHARS.toLocaleString('en-US')}-character limit).`,
+    `Reads records without changing the connection. \`branch\` is required: the name of the work branch to look at, normally the one this conversation is on (map, find and overview then hold its line only: main, the branches above it, itself and the branches below it, not the branches beside it), or null for the whole work session. Actions: overview (a look around: the same working context as when loading — the full context.md, open work branches and their next, todos, the flow map, and the recent records — without connecting) / map (the flow map. Whatever \`limit\` is, only up to ${MAP_CHARS.toLocaleString('en-US')} characters are shown; beyond that the older side is cut and noted on the last line) / recent (recent bodies: of the work branch and of those above it up to where it was opened, or with null of the whole work session) / entry (the body of the record \`id\`. Give \`id\` as the short ID shown by find or the map, or as work-session/short-ID, as it is; a full ID, a time, and branch@time are also accepted. A time alone is narrowed by a \`branch\` name; otherwise \`branch\` narrows nothing here) / find (\`file\` is the records that point to that file. \`query\` is the records whose body contains all of the words separated by spaces, case-insensitive. The last line says how many more hits are off the line of \`branch\`. Without \`name\`, only the work session of this conversation is searched, and if nothing is there the number of hits in other work sessions is reported. Give the ID at the front of a result line as the \`id\` of entry; the indented lines below it are the matching passages) / files (the files pointed to by the record \`id\`, or by all the records of the work branch \`branch\`, and the files those files point to by link or backtick path, as a tree. \`depth\` 1–3, default 2, up to 50 files) / conversation (what one conversation left over every work session: the order it moved in, its work branches, its records. Without \`id\` or with \`current\` it is this conversation; otherwise \`id\` is a conversation ID or its beginning, with or without the app (\`claude:…\`). \`name\` narrows it to one work session) / branch (who worked where: with a \`branch\` name (\`main\` for main), the conversations that left records on that work branch and its own records; with null, every work branch and conversation of the work session; with \`all\`: true, \`branch\` null and no \`name\`, the whole project, also when not connected). \`name\` is another work session. \`map\` with a \`branch\` name also keeps the work branches this conversation went through. \`limit\` is the number of map lines or results (the default 30 is usually enough), 0 is all (for map, conversation, and branch, up to the ${MAP_CHARS.toLocaleString('en-US')}-character limit).`,
     {
       action: {
         type: 'string',
         enum: ['overview', 'map', 'recent', 'entry', 'find', 'files', 'conversation', 'branch'],
       },
       name: string,
-      branch: string,
+      branch: {
+        type: ['string', 'null'],
+        description: 'Required. A work branch name (its line only), or null for the whole work session.',
+      },
       all: { type: 'boolean', description: 'Only for branch: the whole project.' },
       limit: { type: 'integer', minimum: 0, default: 30 },
       count: { type: 'integer', minimum: 0, default: 5 },
@@ -190,11 +197,11 @@ export const DEFINITIONS = [
       query: string,
       depth: { type: 'integer', minimum: 1, default: 2 },
     },
-    ['action'],
+    ['action', 'branch'],
   ],
   [
     'todo',
-    'The todos of a work session (todo.md): work for a later date. `add` when the user puts something off or later work arises, `list` when the user asks about todos, `done` when it is finished. `add` needs `text`, `due` and `kind`. Write `text` with the task and its scope stated clearly so there is no misunderstanding later, quoting the original words of the user as evidence. Do not write as settled what the user has not decided. `due` (YYYY-MM-DD) is a real date from today on; convert a relative date. What this work does next goes in `next` of `save`, not here. `kind` is `auto_readonly` (read-only checking and judging that can be finished without asking the user, nothing beyond that) or `needs_decision` (the user decides). `add` is refused while the work session has a todo past its date or 12 open ones, also for another session given as `name`: settle those first. An item past its date is settled with `done`, `defer` (a later `due`, `reason` optional; how often and how long it was put off stays on the line) or `drop` (not to be done, `reason` required; the line stays in the file). While one is past its date, a save that closes a work branch is refused. `done`, `defer` and `drop` act only when `match` fits exactly one open item. `list` shows the ones that keep being put off first. Omitting `name` means the work session of this conversation.',
+    'The todos of a work session (todo.md): work for a later date. Two kinds: a work todo is on a work branch and is what is left of that work (what it waits for, a date to check, a follow-up); the backlog has no branch and is work not started yet. What is left on a branch that closes counts as backlog, and is a work todo again when the branch is reopened. `add` when the user puts something off or later work arises, `list` when the user asks about todos, `done` when it is finished. `add` needs `text`, `due` and `kind`. Write `text` with the task and its scope stated clearly so there is no misunderstanding later, quoting the original words of the user as evidence. Do not write as settled what the user has not decided. `due` (YYYY-MM-DD) is a real date from today on; convert a relative date. What this work does next goes in `next` of `save`, not here. `kind` is `auto_readonly` (read-only checking and judging that can be finished without asking the user, nothing beyond that) or `needs_decision` (the user decides). A work todo is refused while its branch has 5 open ones or one past its date; a backlog item, while the backlog has 12 open ones or one past its date. Neither blocks the other, and it is the same for another session given as `name`: settle those first. An item past its date is settled with `done`, `defer` (a later `due`, `reason` optional; how often and how long it was put off stays on the line) or `drop` (not to be done, `reason` required; the line stays in the file). While a work todo is past its date, a save that closes its branch is refused. `done`, `defer` and `drop` act only when `match` fits exactly one open item. `list` shows the ones that keep being put off first. Omitting `name` means the work session of this conversation.',
     {
       action: { type: 'string', enum: ['add', 'list', 'done', 'defer', 'drop'] },
       text: string,
@@ -203,6 +210,11 @@ export const DEFINITIONS = [
       match: string,
       reason: { type: 'string', description: 'Why it is dropped (required for drop) or deferred.' },
       name: string,
+      branch: {
+        type: ['string', 'null'],
+        description:
+          'A work branch name, or null for the backlog. add: where it goes; omitted, the work branch of this conversation (the backlog on main or for another session). list, done, defer, drop: only those; omitted, all.',
+      },
     },
     ['action'],
   ],

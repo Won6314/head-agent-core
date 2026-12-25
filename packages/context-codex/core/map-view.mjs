@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { mapSummary, isIndexStub } from './history.mjs';
+import { lineageOf, withBelow } from './lifecycle.mjs';
 // The record map drawn the way `git log --graph --date-order` draws commits: one save per
 // line, newest on top, main always in the first column, each branch in its own column
 // from the save it forked at up to its newest save. Only the view is git-shaped; files,
@@ -102,8 +103,7 @@ export function clock(timeZone) {
     return `${p.month}-${p.day} ${p.hour}:${p.minute}`;
   };
 }
-// One session's map. `stem` keeps main, the whole line of that branch (from its topmost
-// ancestor down to every descendant) and the branches of `also` with their descendants;
+// One session's map. `stem` keeps the line of that branch (lineageOf) and the branches of `also` with those below them;
 // `current` marks the place the reader sits on. Returns the drawn lines and how many saves are older
 // than the window.
 export function renderMap(g, session, { stem, limit = 30, current, also = [] } = {}) {
@@ -124,14 +124,8 @@ export function renderMap(g, session, { stem, limit = 30, current, also = [] } =
   let allowed = null;
   if (stem && stem !== 'main') {
     if (!byName.has(stem)) throw new Error(`브랜치가 없습니다: ${stem}`);
-    let top = stem;
-    for (const seen = new Set([stem]); byName.has(byName.get(top).parent) && !seen.has(byName.get(top).parent);)
-      seen.add((top = byName.get(top).parent));
-    allowed = new Set(['main', top, ...also.filter((s) => byName.has(s))]);
-    for (let size = 0; size !== allowed.size;) {
-      size = allowed.size;
-      for (const b of branches) if (b.parent !== 'main' && allowed.has(b.parent)) allowed.add(b.name);
-    }
+    allowed = lineageOf(branches, stem);
+    for (const s of withBelow(branches, also.filter((s) => byName.has(s)))) allowed.add(s);
   }
   const visible = rows.filter((r) => !hidden.has(r.id) && (!allowed || allowed.has(r.stem)));
   const shown = limit === 0 ? visible : visible.slice(-limit),

@@ -8,6 +8,8 @@ import {
   identity,
   overview,
   sessionPart,
+  sessionSaves,
+  todoScope,
   fittedContext,
   topicList,
   openBranches,
@@ -19,7 +21,7 @@ import { withGraph, withGraphRead, resolveRef, idSession, queryWords, checkpoint
 import { conversationKey, chainOf, recoveryText } from './conversation-map.mjs';
 import { clock } from './map-view.mjs';
 import { branchText, branchHeader, withStatus, withRecap, editBlock, legacyBranches } from './branch-format.mjs';
-import { isOpen, isMerge, openAt, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
+import { isOpen, isMerge, openAt, lineageOf, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
 import { trailOf } from './trail.mjs';
 import {
   openTodos,
@@ -28,6 +30,8 @@ import {
   deferTodo,
   dropTodo,
   closeRefusal,
+  branchFilter,
+  kindOf as todoKind,
   listOrder,
   stuckLines,
   todoState,
@@ -51,6 +55,7 @@ import {
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { markSaved, markSeen, startWiki } from './turn-tail.mjs';
+import { managesOpen, syncTracks } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
@@ -136,10 +141,12 @@ function excerpt(e, words) {
 // What find answers: one line per record — the ID entry opens (the short ID, or
 // `session/shortID` when the search ran over every session), time, work branch, summary —
 // and under it the excerpt. Nothing found in a session that has the query words in other
-// sessions names those sessions instead.
-function findText(g, results, { scope, query, file }) {
+// sessions names those sessions instead. branch: the work branch whose line was searched ('' for a whole session);
+// outside: how many records of the session match off that line, told on a last line.
+function findText(g, results, { scope, query, file, branch = '', outside = 0 }) {
   const words = queryWords(query),
     time = clock(g.timezone);
+  const beside = outside ? `계통 밖 ${outside}건 — branch: null로 다시 찾으세요.` : '';
   if (results.length)
     return results
       .map((e) => {
@@ -148,18 +155,21 @@ function findText(g, results, { scope, query, file }) {
           cut = query ? excerpt(e, words) : '';
         return `${scope ? short : `${session}/${short}`} ${time(e.timestamp)} ${e.stem} · ${e.summary}${cut ? `\n    ${cut}` : ''}`;
       })
+      .concat(beside || [])
       .join('\n');
-  if (!scope || !query || file) return '(없음)';
+  const none = branch ? `(없음: 작업 브랜치 ${branch} 계통)` : '(없음)';
+  if (beside) return `${none} ${beside}`;
+  if (!scope || !query || file) return none;
   const elsewhere = new Map();
   for (const e of g.find({ query, limit: 0 })) {
     const session = idSession(e.id);
     if (session !== scope) elsewhere.set(session, (elsewhere.get(session) || 0) + 1);
   }
-  if (!elsewhere.size) return '(없음)';
+  if (!elsewhere.size) return none;
   const counts = [...elsewhere]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([session, n]) => `${session} ${n}건`);
-  return `(없음: 작업 세션 ${scope}) 다른 작업 세션에 있음: ${counts.join(', ')} — read find에 name=<작업 세션>을 주어 다시 찾으세요.`;
+  return `${branch ? none : `(없음: 작업 세션 ${scope})`} 다른 작업 세션에 있음: ${counts.join(', ')} — read find에 name=<작업 세션>과 branch: null을 주어 다시 찾으세요.`;
 }
 // What each conversation is doing, for choosing where a message goes: a copy's task,
 // the work branch's name (its topic), the last thing a person said to it, and on main
@@ -354,7 +364,28 @@ export function sessions(
       started,
     })}`;
   };
+  const requireOpenParent = (doc, above) => {
+    if (above === 'main') return;
+    const header = doc.headers.get(above);
+    if (!header) throw new Error('부모 작업 브랜치가 없습니다.');
+    if (!isOpen(header.status))
+      throw new Error(
+        `부모 작업 브랜치 '${above}'은 닫혀 있습니다(상태: ${header.status}). 그 아래에 열려면 먼저 attach해 다시 열거나 열린 상위 브랜치를 주세요.`,
+      );
+  };
   const todos = (name) => openTodos(directory(name));
+  // Those of them this conversation is shown where it works (todoScope); all when that cannot be read.
+  const shownTodos = (name, conversation_id) => {
+    const open = todos(name);
+    let shown = open;
+    if (open.length)
+      aside(() => {
+        shown = withGraphRead(project, (g) =>
+          todoScope(open, g.branches(name), effective(connection(conversation_id), g)),
+        ).mine;
+      });
+    return shown;
+  };
   const trail = (g, conversation_id) => (conversation_id ? trailOf(g, conversationKey(host, conversation_id)) : []);
   const work = (g, name, stem, { count = RECENT_COUNT, limit = SUMMARY_LIMIT, conversation_id } = {}) =>
     identity(g, {
@@ -401,6 +432,7 @@ export function sessions(
         return status === CLOSED ? { edits: [[placed.stem, (block) => withStatus(block, OPEN)]] } : {};
       });
       bind(placed.session, placed.stem, conversation_id);
+      tracks({ session: placed.session }, conversation_id);
     }
     return withGraphRead(project, (g) =>
       work(g, placed.session, placed.stem, { count: history_count, limit: map_limit, conversation_id }),
@@ -476,7 +508,7 @@ export function sessions(
         own = entry({ summary, history, next, files: refs.files, conversation, stem, timestamp });
       const same = repeated(doc, { stem, header, own, conversation, closes, recap: wrap });
       if (same) return { result: { same, to: closes ? doc.openAt(header.parent) : stem } };
-      const refusal = closes && closeRefusal(directory(session), today(timezone, now()));
+      const refusal = closes && closeRefusal(directory(session), today(timezone, now()), stem);
       if (refusal) throw new Error(refusal);
       const opened = stem !== 'main' && !header,
         parent = opened ? doc.openAt(bound.stem) : header?.parent;
@@ -506,9 +538,10 @@ export function sessions(
     });
     // Repeating a save writes nothing; the place is put right if it was not moved then.
     bind(session, done.to, conversation_id);
+    const leaving = tracks({ session }, conversation_id);
     if (done.same)
       return {
-        text: `같은 기록이 이미 있어(${done.same}) 새로 쓰지 않았습니다. 이 대화의 자리: ${placeName(done.to)}.`,
+        text: `같은 기록이 이미 있어(${done.same}) 새로 쓰지 않았습니다. 이 대화의 자리: ${placeName(done.to)}.${leaving}`,
         written: false,
       };
     const how = done.opened
@@ -524,8 +557,10 @@ export function sessions(
       );
       const above = done.to === 'main' ? '' : withGraphRead(project, (g) => lastOwn(g, session, done.to)?.next || '');
       if (above) lines.push(`${done.to}의 다음: ${above}`);
+      const left = todos(session).filter((t) => t.branch === stem).length;
+      if (left) lines.push(`남은 작업 todo ${left}건은 백로그로 봅니다. 브랜치를 다시 열면 돌아옵니다.`);
     }
-    return { text: lines.join('\n') + referenceNotice(refs), written: true };
+    return { text: lines.join('\n') + leaving + referenceNotice(refs), written: true };
   };
   // A side note about the conversation's own state: a failure never changes what the tool did or answers.
   const aside = (fn) => {
@@ -534,6 +569,17 @@ export function sessions(
     } catch (error) {
       console.error(`head-context: ${error.message}`);
     }
+  };
+  // The managed TFs told of a change of a work session's branches (core/tf.mjs syncTracks); a failure never fails the
+  // change. What this conversation is told when its own track ended with it ('' else).
+  const tracks = (what, conversation_id) => {
+    let own;
+    aside(() => {
+      own = syncTracks(project, what).find((c) => c.host === host && c.id === conversation_id);
+    });
+    return own
+      ? `\n관리 TF '${own.title}' 명단에서 빠졌습니다. 이 턴이 끝나면 이 대화가 닫힙니다. 관리자에게 보낼 마지막 보고는 지금 하세요. 다른 일을 더 하면 닫히지 않습니다.`
+      : '';
   };
   const save = (args) => {
     const { text, written } = saveRecord(args);
@@ -559,26 +605,30 @@ export function sessions(
       name = branch || (bound.stem === 'main' ? null : bound.stem);
     if (!name || MAIN.includes(name)) throw new Error('중단할 작업 브랜치를 주세요. 메인은 중단하지 않습니다.');
     validName(name);
-    const to = write(bound.session, (doc) => {
+    const by = conversationKey(host, conversation_id);
+    const { to, since } = write(bound.session, (doc) => {
       const header = doc.headers.get(name);
       if (!header) throw new Error('작업 브랜치가 없습니다.');
       if (!isOpen(header.status)) throw new Error(`작업 브랜치 '${name}'은 이미 닫혀 있습니다.`);
       const to = doc.openAt(header.parent),
-        last = doc.own(name).findLast((e) => !isMerge(e));
+        last = doc.own(name).findLast((e) => !isMerge(e)),
+        since = doc.stamp();
       const dropped = entry({
         summary: last?.summary || name,
         history: header.recap || '중단했습니다.',
         status: ABANDONED,
         branch: name,
         reason,
-        conversation: conversationKey(host, conversation_id),
+        conversation: by,
         stem: to,
-        timestamp: doc.stamp(),
+        timestamp: since,
       });
-      return { edits: [[name, (block) => withStatus(block, ABANDONED)]], add: [dropped], result: to };
+      return { edits: [[name, (block) => withStatus(block, ABANDONED)]], add: [dropped], result: { to, since } };
     });
     if (bound.stem === name) bind(bound.session, to, conversation_id);
-    return `작업 브랜치 '${name}'을 중단하고 ${placeName(to)}에 중단 기록을 남겼습니다.${bound.stem === name ? ` 이 대화는 이제 ${placeName(to)}에 있습니다.` : ''}`;
+    const end = { since, by, text: `중단: ${reason.trim()}` };
+    const leaving = tracks({ session: bound.session, ended: { session: bound.session, branch: name, end } }, conversation_id);
+    return `작업 브랜치 '${name}'을 중단하고 ${placeName(to)}에 중단 기록을 남겼습니다.${bound.stem === name ? ` 이 대화는 이제 ${placeName(to)}에 있습니다.` : ''}${leaving}`;
   };
   // Alive conversations under their work session and work branch. What "alive" means is
   // the host's: a running process, or where processes come and go on their own (the
@@ -723,23 +773,35 @@ export function sessions(
     if (lines.length === 2) lines.push('', '(살아 있는 대화 없음)');
     return lines.join('\n');
   };
-  const todo = ({ action, text, due, kind, match, reason, name, conversation_id }) => {
-    const own = connection(conversation_id)?.session,
+  // branch: a work branch's to-dos, null the backlog; left out, all of them, or for add the branch this conversation
+  // is on (on main or for another work session, the backlog).
+  const todo = ({ action, text, due, kind, match, reason, name, branch, conversation_id }) => {
+    const bound = connection(conversation_id),
+      own = bound?.session,
       target = name || withGraphRead(project, (g) => resolve(conversation_id, g)).session,
       dir = directory(target),
       time = { timeZone: timezone, now: now() },
       day = today(timezone, time.now);
-    withGraphRead(project, (g) => g.session(target));
+    const { headers, here } = withGraphRead(project, (g) => {
+      g.session(target);
+      return {
+        headers: new Map(g.branches(target).map((b) => [b.name, b])),
+        here: target === own ? effective(bound, g) : 'main',
+      };
+    });
+    const only = branchFilter(branch, headers);
     if (action === 'add') {
-      const { line, same } = addTodo(dir, { text, due, kind, ...time, other: target === own ? null : target });
+      const on = branch !== undefined ? branch : here === 'main' ? null : here,
+        other = target === own ? null : target;
+      const { line, same } = addTodo(dir, { text, due, kind, branch: on, headers, ...time, other });
       return same
         ? `같은 할 일이 이미 있습니다: 기한 ${same.due} · ${TODO_KINDS[same.kind]}(${same.kind})`
         : `작업 세션 '${target}' 할 일에 더했습니다.\n${line}`;
     }
     const CHANGES = {
-      done: () => [doneTodo(dir, match), (r) => `끝냄: ${r.hits[0].text}`],
-      defer: () => [deferTodo(dir, { match, due, reason, ...time }), (r) => `미룸: ${todoState(r.item, day).slice(2)}`],
-      drop: () => [dropTodo(dir, { match, reason, ...time }), (r) => `버림: ${r.hits[0].text}`],
+      done: () => [doneTodo(dir, match, only), (r) => `끝냄: ${r.hits[0].text}`],
+      defer: () => [deferTodo(dir, { match, only, due, reason, ...time }), (r) => `미룸: ${todoState(r.item, day).slice(2)}`],
+      drop: () => [dropTodo(dir, { match, only, reason, ...time }), (r) => `버림: ${r.hits[0].text}`],
     };
     if (Object.hasOwn(CHANGES, action ?? '')) {
       const [r, answer] = CHANGES[action]();
@@ -752,9 +814,12 @@ export function sessions(
         : '맞는 열린 할 일이 없습니다.';
     }
     if (action === 'list') {
-      const open = listOrder(openTodos(dir), day);
+      const open = listOrder(openTodos(dir).filter(only), day),
+        label = (t) => (t.branch && todoKind(t, headers) === 'backlog' ? `백로그(닫힌 브랜치 ${t.branch})` : t.branch);
       return open.length
-        ? [`# 할 일: ${target} (열린 ${open.length}개)`, ...open.map((t) => todoState(t, day))].join('\n')
+        ? [`# 할 일: ${target} (열린 ${open.length}개)`, ...open.map((t) => todoState(t, day, { label: label(t) }))].join(
+            '\n',
+          )
         : `작업 세션 '${target}'에 열린 할 일이 없습니다.`;
     }
     throw new Error('action은 add/list/done/defer/drop입니다.');
@@ -918,6 +983,30 @@ export function sessions(
       const before = connection(conversation_id);
       return withFixed(load({ name, conversation_id }), conversation_id, before);
     },
+    // A work branch made ready for a conversation still to come (a managed TF's track), no conversation moved: opened
+    // when there is none (under parent, main when left out), opened again when it is closed, left as it is when open;
+    // a dropped one is refused. Returns whether it was there already.
+    openTrack({ session, branch, goal, parent }) {
+      if (MAIN.includes(branch)) throw new Error('main/메인은 메인의 예약 이름입니다.');
+      validName(branch);
+      const above = parent === undefined || MAIN.includes(parent) ? 'main' : validName(parent);
+      if (oneLine(goal)) line(goal, 'goal');
+      return write(session, (doc) => {
+        const header = doc.headers.get(branch);
+        if (header?.status === ABANDONED)
+          throw new Error(`'${branch}'은 중단한 작업 브랜치입니다. 이어 갈 일이면 새 이름으로 여세요.`);
+        if (header)
+          return {
+            edits: header.status === OPEN ? [] : [[branch, (block) => withStatus(block, OPEN)]],
+            result: { existed: true },
+          };
+        requireOpenParent(doc, above);
+        return {
+          add: [declaration(doc, { session, name: branch, goal, parent: above, started: doc.stamp() })],
+          result: { existed: false },
+        };
+      });
+    },
     branch({ action, branch, parent, goal, conversation_id, reason }) {
       if (action === 'attach') {
         if (!branch) throw new Error('branch가 필요합니다.');
@@ -942,14 +1031,7 @@ export function sessions(
         if (doc.headers.has(branch))
           throw new Error(`작업 브랜치 '${branch}'이 이미 있습니다. 이어 가려면 attach하세요.`);
         // A parent given by name is that branch or none; left out, it is where this conversation is.
-        if (above !== 'main') {
-          const header = doc.headers.get(above);
-          if (!header) throw new Error('부모 작업 브랜치가 없습니다.');
-          if (!isOpen(header.status))
-            throw new Error(
-              `부모 작업 브랜치 '${above}'은 닫혀 있습니다(상태: ${header.status}). 그 아래에 열려면 먼저 attach해 다시 열거나 열린 상위 브랜치를 주세요.`,
-            );
-        }
+        requireOpenParent(doc, above);
         const from = parent === undefined ? doc.openAt(bound.stem) : above;
         return {
           add: [declaration(doc, { session: bound.session, name: branch, goal, parent: from, started: doc.stamp() })],
@@ -957,6 +1039,8 @@ export function sessions(
       });
       return load({ branch, conversation_id });
     },
+    // branch: a work branch (map, find and overview read its line, lineageOf; the others that branch), null the whole
+    // session; left out, as each action does on its own (callers in code only: the read tool asks for it).
     inspect({
       action = 'map',
       name,
@@ -974,13 +1058,31 @@ export function sessions(
       if (MAIN.includes(branch)) branch = 'main';
       return (action === 'files' ? withGraph : withGraphRead)(project, (g) => {
         const previous = connection(conversation_id),
-          selected = name || previous?.session;
+          selected = name || previous?.session,
+          named = typeof branch === 'string' && branch !== 'main';
         if (action === 'entry') {
           if (!id) throw new Error('id가 필요합니다.');
           return g.entry(id, selected, branch).body;
         }
+        const requireSession = () => {
+          if (!selected) throw new Error('작업 세션 이름이 필요합니다.');
+        };
+        const requireBranch = () => {
+          requireSession();
+          g.session(selected);
+          if (named && !g.header(selected, branch))
+            throw new Error(
+              `작업 브랜치 '${branch}'이 작업 세션 '${selected}'에 없습니다. 세션 전체를 보려면 branch: null입니다.`,
+            );
+        };
         if (action === 'find') {
           if (!file && !query) throw new Error('find에는 file 또는 query가 필요합니다.');
+          if (named) {
+            requireBranch();
+            const line = lineageOf(g.branches(selected), branch),
+              { inside, outside } = g.findWithin(line, { file, query, session: selected, limit });
+            return findText(g, inside, { scope: selected, query, file, branch, outside });
+          }
           const scope =
             name || (!path.isAbsolute(file || '') && !(file || '').startsWith('~/') ? previous?.session : undefined);
           return findText(g, g.find({ file, query, session: scope, limit }), { scope, query, file });
@@ -996,7 +1098,9 @@ export function sessions(
           if (name || branch) throw new Error('branch 조회에서 all: true는 name·branch와 함께 쓸 수 없습니다.');
           return g.activityOverview({ all: true, limit });
         }
-        if (!selected) throw new Error('작업 세션 이름이 필요합니다.');
+        requireSession();
+        if (action === 'files') return g.files(selected, { id, branch, depth });
+        requireBranch();
         if (action === 'branch')
           return branch ? g.branchView(selected, branch, { limit }) : g.activityOverview({ session: selected, limit });
         if (action === 'map') {
@@ -1008,19 +1112,18 @@ export function sessions(
             walked.filter((p) => p.session === selected).map((p) => p.stem),
           );
         }
-        if (action === 'files') return g.files(selected, { id, branch, depth });
-        if (action === 'overview') {
-          g.session(selected);
-          return overview(g, { name: selected, todos: openTodos(directory(selected)), today: today(timezone, now()) });
-        }
+        if (action === 'overview')
+          return overview(g, {
+            name: selected,
+            stem: named ? branch : 'main',
+            todos: openTodos(directory(selected)),
+            today: today(timezone, now()),
+          });
         if (action === 'recent') {
+          const bodies = (list) => list.map((e) => e.body).join('\n\n') || '(기록 없음)';
+          if (branch === null) return bodies(sessionSaves(g, selected, count).map((r) => g.detail(r)));
           const stem = branch || (!name && previous ? effective(previous, g) : 'main');
-          return (
-            g
-              .recent(selected, stem, count)
-              .map((e) => e.body)
-              .join('\n\n') || '(기록 없음)'
-          );
+          return bodies(g.recent(selected, stem, count));
         }
         throw new Error('action은 overview/map/recent/entry/find/files/conversation/branch입니다.');
       });
@@ -1061,7 +1164,19 @@ export function sessions(
           }
         }
       return withGraphRead(project, (g) =>
-        recoveryText(g, { project, place, source, host, chain, calls, trail: trail(g, starts[0]?.id) }),
+        recoveryText(g, {
+          project,
+          place,
+          source,
+          host,
+          chain,
+          calls,
+          trail: trail(g, starts[0]?.id),
+          manager: managesOpen(
+            project,
+            chain.map((item) => ({ host: item.host || host, id: item.id })),
+          ),
+        }),
       );
     },
     // Start hook: give the conversation its place (nothing is opened or closed here).
@@ -1110,7 +1225,7 @@ export function sessions(
       const text = root && Array.from(root.text);
       return [
         `head-context: 마지막 저장이나 알림 뒤로 컨텍스트가 약 ${amount}만 토큰 늘었습니다. 세부로 시야가 좁아지기 전에 지금까지의 판단·결론과 다음 할 일을 save로 정리하세요.`,
-        stuckLines(todos(session), today(timezone, now())).join('\n'),
+        stuckLines(shownTodos(session, conversation_id), today(timezone, now())).join('\n'),
         root &&
           `## 열린 위키의 루트: ${root.path}\n${text.slice(0, ROOT_CHARS).join('')}${text.length > ROOT_CHARS ? `\n…(뒷부분 생략 — 전문: ${path.join(directory(session), root.path)})` : ''}`,
       ]
