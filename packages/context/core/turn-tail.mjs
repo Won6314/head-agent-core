@@ -20,10 +20,13 @@ import { usageOf as agyUsage, USAGE_LINE as AGY_LINE, recordOf as agyRecord } fr
 //   pendingFixed — an Antigravity load or create left the fixed documents for the next invocation;
 //   notice — what was wrong with the open wiki when the last turn ended, waiting for the next one: {session, wiki,
 //     print, text, once} (core/wiki.mjs noticeOf); told — the ones this conversation was given: [{session, wiki, print}];
+//   aim — {session, branch, count}: the turns started and records saved on a branch with a goal since the goal last
+//     went into the conversation; null elsewhere. askedDoc — it was told once that its branch has no document;
 //   wikiSyncPending — the last turn's end could not index the wiki (its lock was held): the next turn does.
 // No other lock is waited for while a state is held.
 // This module is the only writer. A hook takes the file's lock for at most 0.5 seconds and goes without on a miss.
 export const GROWTH = 100_000;
+const REMIND_EVERY = 20; // turns and saves
 const SAVE_WINDOW = 120_000;
 const SAVE_LATE = 5000;
 const TRIES = 5;
@@ -57,6 +60,8 @@ const blank = (host, id) => ({
   notice: null,
   told: [],
   wikiSyncPending: false,
+  aim: null,
+  askedDoc: false,
 });
 const readState = (file, host, id) => ({ ...blank(host, id), ...readLoose(file), host, id });
 
@@ -150,8 +155,9 @@ function linesFrom(fd, offset, size) {
 // A conversation without a state (or whose record is another file now, or a shorter one): what its last calls
 // say, read from the end. Its size now is where the count begins, so one long already does not ring at once.
 function begin(state, fd, size, transcript) {
-  const { host, id, seen, pendingFixed, notice, told, wikiSyncPending, savedAt } = state;
-  const fresh = { ...blank(host, id), seen, pendingFixed, notice, told, wikiSyncPending, savedAt, transcript };
+  const { host, id, seen, pendingFixed, notice, told, wikiSyncPending, aim, askedDoc, savedAt } = state;
+  const carried = { seen, pendingFixed, notice, told, wikiSyncPending, aim, askedDoc, savedAt };
+  const fresh = { ...blank(host, id), ...carried, transcript };
   for (let bytes = BACKFILL_MIN; ; bytes *= 4) {
     const from = Math.max(0, size - Math.min(bytes, BACKFILL_MAX));
     const read = linesFrom(fd, from, size);
@@ -269,17 +275,36 @@ function wikiNotice(project, who, state, openWiki) {
   return text;
 }
 
-// A turn starts: {grown: how many tokens to tell the conversation it grew by, or 0, notice: the wiki notice, or ''}.
+// The count of a turn or a save on the branch with a goal the conversation is on ({session, branch}; null: none,
+// undefined: not known, or not to be counted): {aim: what the state keeps, remind: whether the goal is said again now}.
+// reset: the goal goes in with this turn or save by other means.
+function counted({ aim: was }, { aim, reset = false }) {
+  if (aim === undefined) return { aim: was, remind: false };
+  if (!aim) return { aim: null, remind: false };
+  const { session, branch } = aim,
+    same = was?.session === session && was.branch === branch,
+    count = reset ? 0 : (same ? was.count : 0) + 1,
+    remind = count >= REMIND_EVERY;
+  return { aim: { session, branch, count: remind ? 0 : count }, remind };
+}
+// An input that only compacts or restores: no turn of the work.
+export const quietInput = (text) => (typeof text === 'string' && text.trim() === '/compact') || maintenanceInput(text);
+
+// A turn starts: {grown: how many tokens to tell the conversation it grew by, or 0, notice: the wiki notice, or '',
+// remind: whether to remind it of its goal (aim, reset: counted)}.
 // The count starts again from here before anything is said: a notice that fails to go out is missed once, never
 // repeated on every turn. An input that only compacts or restores is told nothing; the next turn is.
 // openWiki: the wiki open where the conversation is (core/wiki.mjs activeWiki), asked only when something waits.
-export function beginTurn(project, { host, id, transcript, text, openWiki = () => null }) {
-  const quiet = (typeof text === 'string' && text.trim() === '/compact') || maintenanceInput(text);
+export function beginTurn(project, { host, id, transcript, text, openWiki = () => null, aim, reset }) {
+  const quiet = quietInput(text);
   let grown = 0,
+    remind = false,
     notice = '';
   const state = change(project, { host, id }, (state) => {
     const next = { ...catchUp(state, transcript), acted: false };
-    if (quiet || growth(next) < GROWTH) return next;
+    if (quiet) return next;
+    ({ aim: next.aim, remind } = counted(next, { aim, reset }));
+    if (growth(next) < GROWTH) return next;
     grown = growth(next);
     return { ...next, anchor: next.current };
   });
@@ -289,7 +314,7 @@ export function beginTurn(project, { host, id, transcript, text, openWiki = () =
     } catch (error) {
       console.error(`head-context: ${error.message}`); // the growth found above is still told
     }
-  return { grown, notice };
+  return { grown, notice, remind };
 }
 // A turn ended: {tokens, error, acted} for its report (core/self-report.mjs); null when the state was held.
 export function endTurn(project, { host, id, transcript }) {
@@ -325,14 +350,36 @@ export function startWiki(project, { host, id }, wiki, { tool = false } = {}) {
   return text;
 }
 // The conversation wrote a new record (core/sessions.mjs save): the call that did is found at the next read.
-export const markSaved = (project, { host, id, at = Date.now() }) =>
-  change(project, { host, id }, (state) => ({ ...state, savedAt: at }), { tool: true });
-// The fixed documents just put into the conversation: only the ones given change.
+// {remind: whether to remind it of its goal (aim, reset: counted), askDoc: whether to tell it that the branch it saved
+// on has no document (undocumented), once in a conversation}.
+export function markSaved(project, { host, id, at = Date.now() }, { aim, reset, undocumented = false } = {}) {
+  let remind = false,
+    askDoc = false;
+  change(
+    project,
+    { host, id },
+    (state) => {
+      const count = counted(state, { aim, reset });
+      remind = count.remind;
+      askDoc = undocumented && !state.askedDoc;
+      return { ...state, savedAt: at, aim: count.aim, askedDoc: state.askedDoc || askDoc };
+    },
+    { tool: true },
+  );
+  return { remind, askDoc };
+}
+// The fixed documents just put into the conversation: only the ones given change. The goal of its branch is among them,
+// so the count starts again.
 export const markSeen = (project, who, seen, { tool = false, pendingFixed } = {}) =>
   change(
     project,
     who,
-    (state) => ({ ...state, seen: { ...state.seen, ...seen }, pendingFixed: pendingFixed ?? state.pendingFixed }),
+    (state) => ({
+      ...state,
+      seen: { ...state.seen, ...seen },
+      pendingFixed: pendingFixed ?? state.pendingFixed,
+      aim: null,
+    }),
     { tool },
   );
 export function readFixedState(project, { host, id }) {

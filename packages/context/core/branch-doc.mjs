@@ -36,6 +36,11 @@ export function aimLine(name, { kind, label }) {
   if (kind) return `${kind === GOAL ? '목표' : '맡은 일'}: ${label}`;
   return label && label !== name ? `열 때 적은 목표: ${label}` : '';
 }
+// What a conversation that has gone on for long is told of its goal. day: MM-DD of the declaration.
+export const reminder = ({ goal, day }) =>
+  `이 작업 브랜치의 목표(${day} 선언): ${goal}\n이 목표의 일이면 이어 간다. 목표가 이루어졌으면 recap으로 닫는다. 지금 하는 일이 이 목표 밖이면 그 일의 목표로 새 브랜치를 선언한다(branch create).`;
+export const NO_DOCUMENT =
+  '이 브랜치에는 문서가 없습니다. 처음 맡은 일이 아직 진행 중이면 그 목표로 branch create를 불러 문서를 붙입니다. 처음 맡은 일이 끝났으면 recap으로 닫고, 지금 하는 일을 새 브랜치로 선언합니다.';
 const firstLine = (aim) => aim.split(/[\r\n\u2028\u2029]/)[0].trim();
 // Whether the goal or duty given is the one a declaration has.
 export const sameAim = (header, { goal, ongoing }) =>

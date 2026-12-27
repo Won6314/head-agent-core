@@ -4,11 +4,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { sessions } from '../core/sessions.mjs';
 import { branchBlocks } from '../core/history.mjs';
 import { branchHeader, branchText } from '../core/branch-format.mjs';
 import { callTool } from '../core/mcp.mjs';
+import { tailFile } from '../core/turn-tail.mjs';
 import * as T from '../core/tf.mjs';
 import { actions, deps } from './tf.mjs';
 
@@ -266,4 +268,65 @@ test('spawn: a new track is declared with its document; another goal than the de
     deps.startNew = was;
     delete process.env.NO_GOAL;
   }
+});
+
+test('a broken notice and a count that cannot be read never fail a save; a notice two processes come for goes to one', async () => {
+  const { dir, s, history, create, save } = setup();
+  const folder = path.join(dir, '.head/state/branch-notice');
+  const put = (name, value) => {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, name), typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  create('A');
+  put('1.json', '{"session"');
+  put('2.json', { session: 'demo', branch: 'A' });
+  put('3.json', { session: 'demo', branch: 'A', text: 'T', to: 'c' });
+  put('4.json', { session: 'demo', branch: 'A', text: '알림 넷' });
+  const count = tailFile(dir, 'claude', 'c');
+  fs.rmSync(count);
+  fs.mkdirSync(count);
+  const said = [],
+    was = console.error;
+  console.error = (line) => said.push(line);
+  try {
+    assert.match(save('A'), /'A'에 기록했습니다\.[\s\S]*\n\n알림 넷$/);
+  } finally {
+    console.error = was;
+  }
+  assert.equal(said.length, 4);
+  assert.match(fs.readFileSync(history, 'utf8'), /요약: 일\n/);
+  assert.deepEqual(fs.readdirSync(path.join(folder, 'given')).sort(), [
+    '1.json.broken',
+    '2.json.broken',
+    '3.json.broken',
+    '4.json',
+  ]);
+
+  s.branch({ action: 'attach', branch: 'A', conversation_id: 'other' });
+  fs.rmdirSync(count);
+  const names = Array.from({ length: 200 }, (_, i) => `n${String(i).padStart(3, '0')}`);
+  for (const text of names) put(`${text}.json`, { session: 'demo', branch: 'A', text });
+  const code = `
+    import fs from 'node:fs';
+    import { sessions } from ${JSON.stringify(pathToFileURL(path.resolve('core/sessions.mjs')).href)};
+    const s = sessions(process.cwd());
+    fs.writeFileSync('ready-' + process.argv[1], '');
+    while (!fs.existsSync('ready-c') || !fs.existsSync('ready-other'));
+    console.log(JSON.stringify(s.turnStart({ conversation_id: process.argv[1], text: 'hi' }).front));
+  `;
+  const got = await Promise.all(
+    ['c', 'other'].map(
+      (id) =>
+        new Promise((resolve, reject) => {
+          const child = spawn(process.execPath, ['--input-type=module', '-e', code, id], { cwd: dir });
+          let out = '';
+          child.stdout.on('data', (d) => (out += d));
+          child.on('error', reject);
+          child.on('close', () => resolve(JSON.parse(out)));
+        }),
+    ),
+  );
+  assert.deepEqual(got.flat().sort(), names);
+  const given = (name) => JSON.parse(fs.readFileSync(path.join(folder, 'given', `${name}.json`), 'utf8')).given.to;
+  for (const [i, id] of ['c', 'other'].entries()) assert.ok(got[i].every((name) => given(name) === `claude:${id}`));
 });

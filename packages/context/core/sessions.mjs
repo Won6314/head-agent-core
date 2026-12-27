@@ -31,7 +31,8 @@ import {
   editBlock,
   legacyBranches,
 } from './branch-format.mjs';
-import { GOAL, declared, docFile, docText, sameAim } from './branch-doc.mjs';
+import { GOAL, NO_DOCUMENT, declared, docFile, docText, reminder, sameAim } from './branch-doc.mjs';
+import { takeBranchNotices } from './branch-notice.mjs';
 import { checkGoal } from './branch-check.mjs';
 import { isOpen, isMerge, openAt, lineageOf, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
 import { trailOf } from './trail.mjs';
@@ -67,7 +68,7 @@ import {
   tilde,
 } from './storage.mjs';
 import { locked } from './lock.mjs';
-import { markSaved, markSeen, startWiki } from './turn-tail.mjs';
+import { beginTurn, markSaved, markSeen, quietInput, startWiki } from './turn-tail.mjs';
 import { managesOpen, syncTracks } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
@@ -90,6 +91,10 @@ export const RECAP_REQUIRED =
 export const RECAP_REFUSED =
   '다음이 있는 저장에는 recap을 받지 않습니다. 정리는 작업 브랜치를 닫는 저장(다음 없음)에만 씁니다.';
 export const NOT_CONNECTED = '이 대화는 아직 작업 세션에 연결되지 않았습니다. 먼저 작업 세션을 불러오거나 만드세요.';
+// Characters of branch notices (core/branch-notice.mjs) given at once. Antigravity moves a large tool answer to a file
+// the model does not read: the answer to a save there has less.
+const NOTICE_CHARS = 4000;
+const AGY_SAVE_NOTICE_CHARS = 1200;
 const MAIN = ['main', '메인'];
 const MIGRATOR = fileURLToPath(new URL('../scripts/migrate-single-history.mjs', import.meta.url));
 const oneLine = (text) => String(text ?? '').trim();
@@ -609,7 +614,9 @@ export function sessions(
   // One record on the work branch `branch` names (null: main), and with it what the name asks for:
   // it moves this conversation there, and no next closes the branch. A name not declared yet is refused.
   // Everything is checked before the file is locked; the file is written once.
-  // {text: the answer, written: whether a new record was written (not one it repeats)}.
+  // {text: the answer, written: whether a new record was written (not one it repeats), place: the branch saved on
+  // ({session, stem}; null when it closed), moved: whether the conversation is on another branch now, undocumented:
+  // whether the branch, still open, has no document}.
   const saveRecord = ({ summary, history, next, recap, files, branch, conversation_id }) => {
     const stem = saveStem(branch),
       going = oneLine(next),
@@ -646,7 +653,7 @@ export function sessions(
         return {
           edits: header && header.status !== OPEN ? [[stem, (block) => withStatus(block, OPEN)]] : [],
           add: [own],
-          result: { reopened: header?.status === CLOSED, to: stem },
+          result: { reopened: header?.status === CLOSED, to: stem, undocumented: Boolean(header && !header.kind) },
         };
       const to = doc.openAt(header.parent),
         close = (block) => withStatus(withRecap(block, wrap), CLOSED),
@@ -683,7 +690,13 @@ export function sessions(
       const left = todos(session).filter((t) => t.branch === stem).length;
       if (left) lines.push(`남은 작업 todo ${left}건은 백로그로 봅니다. 브랜치를 다시 열면 돌아옵니다.`);
     }
-    return { text: lines.join('\n') + leaving + referenceNotice(refs), written: true };
+    return {
+      text: lines.join('\n') + leaving + referenceNotice(refs),
+      written: true,
+      place: closes ? null : { session, stem },
+      moved: bound.stem !== done.to,
+      undocumented: Boolean(done.undocumented),
+    };
   };
   // A side note about the conversation's own state: a failure never changes what the tool did or answers.
   const aside = (fn) => {
@@ -705,9 +718,31 @@ export function sessions(
       : '';
   };
   const save = (args) => {
-    const { text, written } = saveRecord(args);
-    if (written) aside(() => markSaved(project, { host, id: args.conversation_id }));
-    return text;
+    const { text, written, place, moved, undocumented } = saveRecord(args);
+    if (!written) return text;
+    const id = args.conversation_id,
+      said = [text];
+    let notices = { texts: [], own: false },
+      aim;
+    if (!worker()) {
+      // A closing save gives only what is for this conversation: what waits on the branch it is back on goes in at the
+      // next turn, which a managed TF's member, closed after this, does not have.
+      aside(() => {
+        const limit = host === 'antigravity' ? AGY_SAVE_NOTICE_CHARS : NOTICE_CHARS;
+        notices = branchNotices(id, { where: 'save', place: () => place, limit });
+      });
+      aside(() => {
+        aim = goalAt(id);
+      });
+    }
+    if (moved && aim) said.push(`이 작업 브랜치의 목표: ${aim.goal}`);
+    said.push(...notices.texts);
+    aside(() => {
+      const { remind, askDoc } = markSaved(project, { host, id }, { aim, reset: moved || notices.own, undocumented });
+      if (remind) said.push(goalReminder(aim));
+      if (askDoc) said.push(NO_DOCUMENT);
+    });
+    return said.join('\n\n');
   };
   // The time of the record a save repeats: the last one this conversation left on that branch,
   // equal but for its time, with the branch already as the save would leave it.
@@ -1040,6 +1075,91 @@ export function sessions(
     if (action === 'list') return list();
     throw new Error('action은 add/remove/list입니다.');
   };
+  // What a turn's start tells a conversation whose context grew by `grown` tokens since its last save or notice
+  // (core/turn-tail.mjs beginTurn): to save, with the to-dos that keep being put off and the root of the open
+  // wiki (its first ROOT_CHARS characters); one that works in no work session, to propose one.
+  const growthNotice = ({ conversation_id, grown }) => {
+    const amount = Math.round(grown / 10000),
+      session = connection(conversation_id)?.session;
+    if (!session || !fs.existsSync(path.join(directory(session), 'context.md')))
+      return `head-context: 이 대화의 컨텍스트가 약 ${amount}만 토큰 늘었습니다. 이번 대화로 끝날 일인지 돌아보고, 이어지거나 기준이 쌓일 일이면 작업 세션으로 묶자고 사용자에게 제안하세요.`;
+    let root = null;
+    aside(() => {
+      const place = hasWiki(project, session) && locate({ conversation_id });
+      if (place) root = wikiRoot(project, place);
+    });
+    const text = root && Array.from(root.text);
+    return [
+      `head-context: 마지막 저장이나 알림 뒤로 컨텍스트가 약 ${amount}만 토큰 늘었습니다. 세부로 시야가 좁아지기 전에 지금까지의 판단·결론과 다음 할 일을 save로 정리하세요.`,
+      stuckLines(shownTodos(session, conversation_id), today(timezone, now())).join('\n'),
+      root &&
+        `## 열린 위키의 루트: ${root.path}\n${text.slice(0, ROOT_CHARS).join('')}${text.length > ROOT_CHARS ? `\n…(뒷부분 생략 — 전문: ${path.join(directory(session), root.path)})` : ''}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  };
+  // The branch with a goal a conversation is on: {session, branch, goal, declared}, or null (main, a standing duty, a
+  // branch without a document).
+  const goalAt = (conversation_id) => {
+    const bound = connection(conversation_id);
+    if (!bound?.session || !bound.branch) return null;
+    return withGraphRead(project, (g) => {
+      const branch = effective(bound, g),
+        header = branch === 'main' ? null : g.header(bound.session, branch);
+      return header?.kind === GOAL
+        ? { session: bound.session, branch, goal: header.label, declared: header.declared || header.started }
+        : null;
+    });
+  };
+  const goalReminder = ({ goal, declared }) => reminder({ goal, day: clock(timezone)(declared).split(' ')[0] });
+  // A worker is given no branch notice and its turns and saves are not counted.
+  const worker = () => process.env.AGENT_TASK_WORKER === '1';
+  const branchNotices = (id, { where, place, limit = NOTICE_CHARS }) =>
+    takeBranchNotices(project, {
+      host,
+      id,
+      where,
+      place,
+      limit,
+      headerOf: (session, branch) =>
+        withGraphRead(project, (g) => {
+          if (g.errors.some((e) => e.name === session))
+            throw new Error(`작업 세션 '${session}'의 기록을 읽지 못해 남겨 둡니다.`);
+          return g.header(session, branch);
+        }),
+      clearedOf: (fromHost, cid) => parsePreviousRef(connection(cid, fromHost)?.cleared, fromHost),
+    });
+  // What a conversation is told as a turn starts: front — the notices for its branch; rest — its goal again, that its
+  // context grew, what is wrong with the open wiki. Each fails on its own. restarted: its start text goes in with this
+  // same turn.
+  const turnStart = ({ conversation_id, transcript, text, restarted = false }) => {
+    const rest = [];
+    let notices = { texts: [], own: false },
+      aim;
+    if (!quietInput(text) && !worker()) {
+      aside(() => {
+        notices = branchNotices(conversation_id, { where: 'turn', place: () => locate({ conversation_id }) });
+      });
+      aside(() => {
+        aim = goalAt(conversation_id);
+      });
+    }
+    aside(() => {
+      const { grown, notice, remind } = beginTurn(project, {
+        host,
+        id: conversation_id,
+        transcript,
+        text,
+        openWiki: () => openWiki(conversation_id),
+        aim,
+        reset: notices.own || restarted,
+      });
+      if (remind) rest.push(goalReminder(aim));
+      if (grown) aside(() => rest.push(growthNotice({ conversation_id, grown })));
+      if (notice) rest.push(notice);
+    });
+    return { front: notices.texts, rest };
+  };
   return {
     connection,
     memoryScope,
@@ -1349,29 +1469,8 @@ export function sessions(
       });
       return place;
     },
-    // What a turn's start tells a conversation whose context grew by `grown` tokens since its last save or notice
-    // (core/turn-tail.mjs beginTurn): to save, with the to-dos that keep being put off and the root of the open
-    // wiki (its first ROOT_CHARS characters); one that works in no work session, to propose one.
-    growthNotice({ conversation_id, grown }) {
-      const amount = Math.round(grown / 10000),
-        session = connection(conversation_id)?.session;
-      if (!session || !fs.existsSync(path.join(directory(session), 'context.md')))
-        return `head-context: 이 대화의 컨텍스트가 약 ${amount}만 토큰 늘었습니다. 이번 대화로 끝날 일인지 돌아보고, 이어지거나 기준이 쌓일 일이면 작업 세션으로 묶자고 사용자에게 제안하세요.`;
-      let root = null;
-      aside(() => {
-        const place = hasWiki(project, session) && locate({ conversation_id });
-        if (place) root = wikiRoot(project, place);
-      });
-      const text = root && Array.from(root.text);
-      return [
-        `head-context: 마지막 저장이나 알림 뒤로 컨텍스트가 약 ${amount}만 토큰 늘었습니다. 세부로 시야가 좁아지기 전에 지금까지의 판단·결론과 다음 할 일을 save로 정리하세요.`,
-        stuckLines(shownTodos(session, conversation_id), today(timezone, now())).join('\n'),
-        root &&
-          `## 열린 위키의 루트: ${root.path}\n${text.slice(0, ROOT_CHARS).join('')}${text.length > ROOT_CHARS ? `\n…(뒷부분 생략 — 전문: ${path.join(directory(session), root.path)})` : ''}`,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-    },
+    growthNotice,
+    turnStart,
     // The fixed documents of a place (core/context-file.mjs), and what a conversation has seen once they went in.
     fixed: (place) => fixedBundle(project, place),
     placeSeen,

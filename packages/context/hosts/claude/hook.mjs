@@ -19,7 +19,7 @@ import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK 
 import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
 import { startReport, endReport, pruneReports, autoCompactOff, backgroundTasks } from '../../core/self-report.mjs';
-import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
+import { endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
 // PreToolUse fills the host fields of the head-context tools: the conversation, and
 // for a task running inside it (fork, subagent) its agent id (writes are refused there).
@@ -68,8 +68,9 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 // radar when it changed since it last saw it (core/tf.mjs radarTurn); anything else gets nothing. A failure is
 // one line on stderr and the prompt goes on (exit code 0, no output). Before the radar it marks the turn started in
 // the conversation's report (core/self-report.mjs startReport; its owner: the registry row's process).
-// After the radar it says so when the context grew much since the last save or notice, and what was wrong with the open
-// wiki when the last turn ended (core/turn-tail.mjs beginTurn).
+// Before the radar it gives the notices for the conversation's work branch; after it, its goal again (every 20 turns and
+// saves), that the context grew much since the last save or notice, and what was wrong with the open wiki when the last
+// turn ended (core/sessions.mjs turnStart).
 // Stop, StopFailure and Interrupt (`turn-end`) bring that count up to date (endTurn), then write how the turn ended
 // to the report (endReport: ok with the answer's status line, error, interrupted), then draw a member's board again
 // (boardTurn), then index the open wiki (endWiki), then, for a managed TF's member whose track ended or rests, start
@@ -200,25 +201,20 @@ try {
             sessions(project, { host: 'claude' }).connection(input.session_id)?.cleared ?? replacedAtPrompt(),
         });
       });
-      let grown = '',
-        wiki = '';
+      let turn = { front: [], rest: [] };
       if (!copy)
         told(() => {
-          const turn = beginTurn(project, {
-            ...self,
+          turn = sessions(project, { host: 'claude' }).turnStart({
+            conversation_id: self.id,
             transcript: input.transcript_path,
             text: input.prompt,
-            openWiki: () => sessions(project, { host: 'claude' }).openWiki(self.id),
           });
-          wiki = turn.notice;
-          if (turn.grown)
-            grown = sessions(project, { host: 'claude' }).growthNotice({ conversation_id: self.id, grown: turn.grown });
         });
       let radar = '';
       told(() => {
         radar = radarTurn(project, self);
       });
-      out('UserPromptSubmit', [radar, grown, wiki].filter(Boolean).join('\n\n'));
+      out('UserPromptSubmit', [...turn.front, radar, ...turn.rest].filter(Boolean).join('\n\n'));
       await retryClosers(project, self);
     }
   } else if (Object.hasOwn(TURN_END, event ?? '')) {

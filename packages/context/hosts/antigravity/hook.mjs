@@ -22,7 +22,7 @@ import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
 import { activeTfSeats, attachVacant, hookParts, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
-import { beginTurn, endTurn, endWiki, startWiki, markSeen, readFixedState } from '../../core/turn-tail.mjs';
+import { endTurn, endWiki, startWiki, markSeen, readFixedState } from '../../core/turn-tail.mjs';
 
 const hookOutput = (parts) => ({
   injectSteps: parts.filter(Boolean).map((text) => ({ systemMessage: { systemMessage: text } })),
@@ -412,6 +412,19 @@ export async function runHook() {
         if (waiting.broken.length)
           parts.push(`head-context: 읽을 수 없는 메시지를 따로 두었습니다: ${waiting.broken.join(', ')}`);
       }
+      // The notices for the conversation's work branch, and after the radar its goal again, that the context grew much
+      // since the last save or notice and what was wrong with the open wiki (core/sessions.mjs turnStart).
+      let turn = { front: [], rest: [] };
+      if (!parent && input.invocationNum === 0)
+        told(() => {
+          turn = sessions(project, { host: 'antigravity' }).turnStart({
+            conversation_id: id,
+            transcript,
+            text: input.lastUserInput,
+            restarted: seen !== null,
+          });
+        });
+      parts.push(...turn.front);
       // A managed TF's manager: the radar when the TF changed since it last saw it (core/tf.mjs radarTurn). Not on
       // an invocation that put its start text back (restore: that text holds the TF and marks it seen), nor /compact.
       if (!parent && !start && !restore && input.lastUserInput?.trim() !== '/compact')
@@ -420,20 +433,7 @@ export async function runHook() {
         } catch (error) {
           console.error(`head-context: ${error.message}`);
         }
-      // The context grew much since the last save or notice; what was wrong with the open wiki (core/turn-tail.mjs).
-      if (!parent && input.invocationNum === 0)
-        told(() => {
-          const store = () => sessions(project, { host: 'antigravity' });
-          const { grown, notice } = beginTurn(project, {
-            host: 'antigravity',
-            id,
-            transcript,
-            text: input.lastUserInput,
-            openWiki: () => store().openWiki(id),
-          });
-          if (grown) parts.push(store().growthNotice({ conversation_id: id, grown }));
-          parts.push(notice);
-        });
+      parts.push(...turn.rest);
     }
     parts.push(...takeNotices());
     if (parts.some(Boolean)) fs.writeSync(1, `${JSON.stringify(hookOutput(parts))}\n`);

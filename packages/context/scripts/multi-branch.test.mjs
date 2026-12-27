@@ -62,7 +62,7 @@ test('a save moves and closes, a name not declared is refused: a chain of branch
   assert.equal(at(), 'C');
   assert.equal(
     save('C', 'C끝', { recap: 'C 결론' }),
-    "작업 세션 'demo': 작업 브랜치 'C'에 기록했습니다.\n요약: C끝\n다음이 없어 작업 브랜치를 닫아 작업 브랜치 'B'에 합쳤습니다. 이 대화는 이제 작업 브랜치 'B'에 있습니다.\nB의 다음: B1 다음",
+    "작업 세션 'demo': 작업 브랜치 'C'에 기록했습니다.\n요약: C끝\n다음이 없어 작업 브랜치를 닫아 작업 브랜치 'B'에 합쳤습니다. 이 대화는 이제 작업 브랜치 'B'에 있습니다.\nB의 다음: B1 다음\n\n이 작업 브랜치의 목표: B",
   );
   assert.equal(at(), 'B');
   // A closes while its child B is open: A goes into main, B stays open and later skips over A.
