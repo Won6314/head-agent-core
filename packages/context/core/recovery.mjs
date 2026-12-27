@@ -346,7 +346,7 @@ const RESUME_STEPS = [
 // What a resumed conversation gets: it still holds what it was given, so only what changed since then, what is late,
 // and where its work stands. {text, seen}: seen is what went in whole (core/turn-tail.mjs markSeen, once it is out).
 //   check — a line about the open wiki's state, given at every resume ('' for none).
-// Over the budget the last parts go first, each to a line with its path.
+// Over the budget the last parts go first, each to a line with its path; the branch and its goal always stay.
 export function resumePart(project, { session, stem }, { host, id, now = Date.now(), check = '' } = {}) {
   const { topics, timezone } = locations(project),
     dir = path.join(topics, session),
@@ -368,6 +368,14 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
       .map(([heading, items]) => [heading, items.filter(isLate)])
       .filter(([, items]) => items.length),
     changed = pins.filter((d) => was.pins?.[d.path] !== d.hash);
+  const here = withGraphRead(project, (g) => {
+    const header = stem === 'main' ? null : g.header(session, stem),
+      aim = header && aimLine(stem, header);
+    return [
+      `이 대화의 작업 브랜치: ${header ? branchTitle({ name: stem, ...header }) : '없음(메인)'}`,
+      ...(aim ? [aim] : []),
+    ].join('\n');
+  });
   const where = (step) =>
     withGraphRead(project, (g) => {
       const fit = (text) => (step.lineChars ? cut(text, step.lineChars) : text),
@@ -375,11 +383,8 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
         ids = g.shortIds(session),
         next = lastOwn(g, session, stem)?.next,
         recent = g.own(session, stem).slice(-RECENT_COUNT);
-      const header = stem === 'main' ? null : g.header(session, stem),
-        aim = header && aimLine(stem, header);
       return [
-        `이 대화의 작업 브랜치: ${header ? branchTitle({ name: stem, ...header }) : '없음(메인)'}`,
-        ...(aim ? [aim] : []),
+        here,
         ...(next ? [`${stem === 'main' ? '메인의 마지막 다음(다른 대화 것일 수 있다)' : '마지막 다음'}: ${fit(next)}`] : []),
         ...(recent.length ? ['최근 기록:'] : []),
         ...recent.map((r) => fit(`- ${ids.get(r.id)} ${time(r.stamp)} ${mapSummary(g.detail(r)).text}`)),
@@ -426,7 +431,7 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
   const render = () =>
     [
       '## 재개 — 이 대화가 마지막으로 받은 뒤 바뀐 것',
-      ...parts.map((p) => (p.short ? `(길어서 뺌 — ${p.path})` : p.text)),
+      ...parts.map((p) => (p.short ? `${p.where ? `${cut(here, 600)}\n` : ''}(길어서 뺌 — ${p.path})` : p.text)),
     ].join('\n\n');
   const place = parts.find((p) => p.where);
   for (const step of RESUME_STEPS.slice(1)) if (render().length > HOOK_BUDGET) place.text = where(step);

@@ -444,7 +444,7 @@ export function sessions(
       };
     if (header.kind && !mine)
       return {
-        refusal: `작업 브랜치 '${name}'은 이미 있습니다(다른 대화가 선언함). 그 일을 이으려면 attach하고, 다른 일이면 다른 이름을 주세요.`,
+        refusal: `작업 브랜치 '${name}'은 이미 있습니다(이 대화의 자리가 아님). 그 일을 이으려면 attach하고, 다른 일이면 다른 이름을 주세요.`,
       };
     const refusal = otherParent(name, header, parent);
     return refusal ? { refusal } : { mode: header.kind ? 'again' : 'attach', parent: header.parent };
@@ -605,7 +605,7 @@ export function sessions(
     context: contextHash(parseContext(optionalRead(path.join(directory(place.session), 'context.md'))).body),
     doc: withGraphRead(project, (g) => docSeen(g, place)),
   });
-  // The answer to branch create and attach has the document only.
+  // The document went in with the answer to branch create or attach; what is kept as seen of context.md stays.
   const markDoc = (conversation_id) =>
     aside(() => {
       const { doc } = placeSeen(locate({ conversation_id }));

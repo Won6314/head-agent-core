@@ -81,7 +81,7 @@ test('a declaration writes the document and the kind; it is replaced until the f
   assert.match(block('A'), /^이름표: 값 \$& 하나를 '정한다'\n종류: 목표 있음\n시작: [^\n]+\n갈래: /m);
   // Declared again: another goal, another kind; where it started and what it is under stay.
   const { started, parent } = header('A');
-  refuse(() => create('A', { goal: '남의 것' }, 'other'), /이미 있습니다\(다른 대화가 선언함\)/);
+  refuse(() => create('A', { goal: '남의 것' }, 'other'), /이미 있습니다\(이 대화의 자리가 아님\)/);
   assert.match(create('A', { goal: '다른 $1 목표' }), /다시 선언했습니다/);
   assert.match(
     create('A', { ongoing: '계속 살핀다\n- 자세히' }),

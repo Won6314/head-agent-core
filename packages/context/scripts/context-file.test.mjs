@@ -164,6 +164,7 @@ test('a resume block over the budget: the branches and the map give way, then th
   assert.ok(r.text.length <= 9000);
   assert.match(r.text, /\(길어서 뺌 — [^\n]+context\.md\)/);
   assert.equal(r.seen.context, undefined);
+  assert.match(r.text, /이 대화의 작업 브랜치: b39\n목표: 목표 /);
 });
 
 test('Antigravity: opened again by another process gets the resume block once; the turn after its start, or the same process, does not', () => {
