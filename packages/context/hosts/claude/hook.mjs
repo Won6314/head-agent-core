@@ -28,7 +28,7 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 // keeps the host's summary). SessionStart runs once per part,
 // because the host caps each hook output separately (about 10,000 characters each,
 // measured on 2.1.303) and runs them side by side in no fixed order:
-//   session — the work session, context.md whole, this conversation's work branch. It
+//   session — the work session, context.md whole, this conversation's work branch with its document. It
 //     gives the conversation its place and must always arrive. On resume the conversation holds what it was
 //     given: it gets what changed since then and where its work stands (core/recovery.mjs resumePart). At every start
 //     but a fork it indexes the open wiki and says what is wrong with it (core/turn-tail.mjs startWiki).
@@ -39,7 +39,7 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 //     what its connection or the conversation it takes over holds). An output of its own, so it
 //     never shares a cap with the session part. None when there is no item, on resume or fork,
 //     and for an unconnected conversation run by a program (claude -p).
-//   context — open work branches, to-dos, the record map, this branch's newest saves;
+//   context — open work branches with their goals, to-dos, the record map, this branch's newest saves;
 //     over the cap it is cut down (fewer saves, shorter bodies, a shorter map).
 //   recent  — after a compact or /clear, or at the start of a conversation that goes on from another (its start
 //     file's previous), when it works in a work session only: the last exchanges as they were said, whichever app
@@ -97,7 +97,6 @@ const out = (event, text, tail = '') => {
 let event = null;
 // A conversation a program runs (claude -p) that its starter did not mark as a person's.
 const copy = isCopy(process.env.CLAUDE_CODE_ENTRYPOINT) && process.env.HEAD_CONTEXT_PERSON !== '1';
-const fit = (text, budget, shorter) => (text.length > budget ? shorter() : text);
 const TURN_END = { Stop: 'ok', StopFailure: 'error', Interrupt: 'interrupted' };
 const told = (fn) => {
   try {
@@ -332,15 +331,9 @@ try {
         });
       if (!place) head = copy ? '' : UNCONNECTED;
       else if (!quiet) {
-        const { head: text, contextFile } = store.parts(place);
-        const tail = `\n…(context.md 뒷부분 생략 — 전문: ${contextFile})`,
-          room = HOOK_BUDGET - first.length - check.length - 4 - (startProblem ? startProblem.length + 2 : 0);
-        head = fit(
-          text,
-          room,
-          () => text.replace('## context.md (전체)', '## context.md (일부)').slice(0, Math.max(0, room - tail.length)) + tail,
-        );
-        seen = { context: store.contextSeen(place.session) };
+        const room = HOOK_BUDGET - first.length - check.length - 4 - (startProblem ? startProblem.length + 2 : 0);
+        head = store.parts(place, { headBudget: room }).head;
+        seen = store.placeSeen(place);
       } else if (source === 'resume') ({ text: head, seen } = resumePart(project, place, { ...self, check }));
       out('SessionStart', [startProblem, head, quiet ? '' : check, first].filter(Boolean).join('\n\n'));
       if (seen && !copy) told(() => markSeen(project, self, seen));

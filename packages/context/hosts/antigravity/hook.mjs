@@ -294,7 +294,7 @@ export async function runHook() {
             const content = store.parts(place, { budget: HOOK_BUDGET, conversation_id: id });
             const check = wikiCheck(project, id, place);
             let fixed = '';
-            seen = { context: store.contextSeen(place.session) };
+            seen = store.placeSeen(place);
             try {
               const bundle = store.fixed(place);
               fixed = bundle.parts.join('\n\n');

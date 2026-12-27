@@ -74,7 +74,7 @@ test('a declaration writes the document and the kind; it is replaced until the f
   );
   assert.match(
     said,
-    /^작업 브랜치 'A'를 열었습니다\(상위: 메인\)\. 이 대화는 이제 여기에 있습니다\.\n\n## 이 대화의 작업 브랜치: A\n문서: [^\n]+\/branches\/A\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\n값 \$& 하나를 '정한다'\n\n### 문제\n첫 줄\n둘째 줄\n\n### 제약\n지킬 것$/,
+    /^작업 브랜치 'A'을 열었습니다\(상위: 메인\)\. 이 대화는 이제 여기에 있습니다\.\n\n## 이 대화의 작업 브랜치: A\n문서: [^\n]+\/branches\/A\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\n값 \$& 하나를 '정한다'\n\n### 문제\n첫 줄\n둘째 줄\n\n### 제약\n지킬 것$/,
   );
   assert.match(block('A'), /^이름표: 값 \$& 하나를 '정한다'\n종류: 목표 있음\n시작: [^\n]+\n갈래: /m);
   // Declared again: another goal, another kind; where it started and what it is under stay.

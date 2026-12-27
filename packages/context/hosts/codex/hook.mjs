@@ -224,7 +224,7 @@ function startPart(name, s) {
     }
     if (quiet) return null;
     const parts = place ? store.parts(place) : null;
-    if (place) s.seen.context = store.contextSeen(place.session);
+    if (place) Object.assign(s.seen, store.placeSeen(place));
     return [startProblem, parts ? parts.head : UNCONNECTED, check, first].filter(Boolean).join('\n\n');
   }
   if (name === 'pins') {

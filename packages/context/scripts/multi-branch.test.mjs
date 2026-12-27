@@ -50,10 +50,10 @@ test('a save moves and closes, a name not declared is refused: a chain of branch
   assert.equal(text(), start);
   assert.match(
     open('A', '로그인 오류를 없앤다'),
-    /^작업 브랜치 'A'를 열었습니다\(상위: 메인\)\. 이 대화는 이제 여기에 있습니다\.\n\n/,
+    /^작업 브랜치 'A'을 열었습니다\(상위: 메인\)\. 이 대화는 이제 여기에 있습니다\.\n\n/,
   );
   assert.match(save('A', 'A1'), /^작업 세션 'demo': 작업 브랜치 'A'에 기록했습니다\.\n요약: A1\n다음: A1 다음$/);
-  assert.match(open('B'), /^작업 브랜치 'B'를 열었습니다\(상위: A\)/);
+  assert.match(open('B'), /^작업 브랜치 'B'을 열었습니다\(상위: A\)/);
   save('B', 'B1');
   open('C');
   save('C', 'C1');

@@ -406,7 +406,7 @@ test('the three start parts: the work session always, the work context, and afte
   );
   assert.ok(parts.session.length <= 9000);
   assert.match(parts.session, /^# 작업 세션: demo\n작업 세션 폴더: [^\n]+\n\n## context\.md \(일부\)\n# demo\n\nCONTEXT-HEAD/);
-  assert.match(parts.session, /…\(context\.md 뒷부분 생략 — 전문: [^\n]+demo\/context\.md\)$/);
+  assert.match(parts.session, /…\(context\.md 뒷부분 생략 — 전문: [^\n]+demo\/context\.md\)\n\n## 이 대화의 작업 브랜치: job\n문서: [^\n]+\/branches\/job\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\njob\n\n### 문제\nP$/);
   assert.match(
     JSON.parse(
       runHook(

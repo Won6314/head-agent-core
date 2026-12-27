@@ -3,6 +3,7 @@ import { mapSummary, contentBody } from './history.mjs';
 import { renderMap, clock, shortStem, branchIndexLines } from './map-view.mjs';
 import { isOpen, isMerge, lineageOf } from './lifecycle.mjs';
 import { trailLines, TRAIL_COUNT } from './trail.mjs';
+import { ONGOING, aimLine, docBlock, docFile } from './branch-doc.mjs';
 import {
   todoState,
   dueSoon,
@@ -14,7 +15,7 @@ import {
   today as dayIn,
   STUCK_COUNT,
 } from './todo.mjs';
-import { locations, optionalRead } from './storage.mjs';
+import { locations, optionalRead, tilde } from './storage.mjs';
 import { withGraphRead } from './graph.mjs';
 import { contextHash, fixedDocs, parseContext } from './context-file.mjs';
 import { readSeen } from './turn-tail.mjs';
@@ -23,6 +24,8 @@ export const SUMMARY_LIMIT = 30;
 export const TODO_COUNT = 3;
 // How long a conversation that cannot be told alive (a desktop app's) is shown in the list.
 export const RECENT_DAYS = 7;
+const DOC_CHARS = 3000; // of a branch's document, once the session part is over its budget.
+const GOAL_CHARS = 100; // of another branch's goal, in the list of open ones.
 export const HOOK_BUDGET = 9000; // characters of one hook output; the host cuts each output at 10,000 (measured on 2.1.303).
 const marker = (e) => (e.branch ? `브랜치 ${e.branch} ${e.status}${e.reason ? ` · 이유: ${e.reason}` : ''}` : '');
 const cut = (text, n) => {
@@ -65,29 +68,49 @@ export function openBranches(g, name) {
 // What a conversation receives about its work session comes in two parts, so that the
 // part that must arrive never shares a cap with the part that may be long:
 //   sessionPart — the work session's name, context.md whole, and the work branch this
-//     conversation is on.
-//   contextPart — the open work branches and their next, the open to-dos, the record map
-//     (git-shaped), the work branches this conversation went through, and this conversation's
-//     branch: its recap and newest saves.
+//     conversation is on, with its document.
+//   contextPart — the open work branches and their goals (on main, their next too), the open to-dos, the
+//     record map (git-shaped), the work branches this conversation went through, and this conversation's
+//     branch: its goal, its recap and newest saves.
 // Data only — what the parts mean is in the server instructions. load returns
 // both, the start hook sends them as separate outputs.
-export function sessionPart(g, { name, stem, conversation = true }) {
-  const s = g.session(name),
-    b = stem === 'main' ? null : g.header(name, stem);
-  const lines = [
-    `# 작업 세션: ${name}`,
-    `작업 세션 폴더: ${path.join(g.topics, name)}`,
-    '',
-    '## context.md (전체)',
-    s.context.trim(),
-  ];
-  if (conversation)
-    lines.push(
-      '',
-      `이 대화의 작업 브랜치: ${b ? `${branchTitle({ name: stem, ...b })}${isOpen(b.status) ? '' : ` (${b.status})`}` : '없음(메인)'}`,
-    );
-  return lines.join('\n');
+// budget: over it the document gives way first, to its first DOC_CHARS characters, then context.md.
+export function sessionPart(g, { name, stem, conversation = true, budget = Infinity }) {
+  const folder = path.join(g.topics, name),
+    context = g.session(name).context.trim(),
+    whole = conversation ? placeBlock(g, name, stem) : '';
+  const render = (what, body, place) =>
+    [
+      `# 작업 세션: ${name}\n작업 세션 폴더: ${folder}`,
+      `## context.md (${what})\n${body}`,
+      ...(place ? [place] : []),
+    ].join('\n\n');
+  const text = render('전체', context, whole);
+  if (text.length <= budget) return text;
+  const place =
+      whole.length > DOC_CHARS
+        ? `${whole.slice(0, DOC_CHARS)}\n…(문서 뒷부분 생략 — 전문: ${tilde(docFile(folder, stem))})`
+        : whole,
+    shorter = render('전체', context, place);
+  if (shorter.length <= budget) return shorter;
+  const tail = `\n…(context.md 뒷부분 생략 — 전문: ${path.join(folder, 'context.md')})`,
+    room = Math.max(0, budget - render('일부', tail, place).length);
+  return render('일부', context.slice(0, room) + tail, place);
 }
+// The work branch a conversation is on, as it is told: its document, or one line for main and a branch without one.
+export function placeBlock(g, name, stem) {
+  if (stem === 'main') return '이 대화의 작업 브랜치: 없음(메인)';
+  const header = g.header(name, stem),
+    title = `${branchTitle({ name: stem, ...header })}${isOpen(header.status) ? '' : ` (${header.status})`}`;
+  if (header.kind)
+    return docBlock({ title, header, file: docFile(path.join(g.topics, name), stem), time: clock(g.timezone) });
+  return [`이 대화의 작업 브랜치: ${title}`, aimLine(stem, header)].filter(Boolean).join('\n');
+}
+// The document of a place as a conversation has seen it (core/turn-tail.mjs seen.doc); null where there is none.
+export const docSeen = (g, { session, stem }) =>
+  stem !== 'main' && g.header(session, stem).kind
+    ? contextHash([session, stem, placeBlock(g, session, stem)].join('\n'))
+    : null;
 // Saves shown with their body. bodyChars cuts a body to its first characters and points
 // at the whole one (read entry); 0 leaves the body out. The newest next stays.
 // lineChars (fitting only) shortens the heading and marker lines, and the last next to five
@@ -148,8 +171,9 @@ const todoKinds = ({ work, backlog }, stem) =>
         ['작업 todo', work],
         ['백로그', backlog],
       ];
-// The open work branches of a session, a line each. stem: the one this conversation is on, always among the shown
-// ones (null: no conversation's); branchCount: at most how many (null: all).
+// The open work branches of a session, a line each, with their goals. stem: the one this conversation is on, always
+// among the shown ones (null: no conversation's); on a branch the next of the others is left out, on main it stays.
+// branchCount: at most how many (null: all).
 function branchLines(g, name, { stem, branchCount = null, fit = (text) => text }) {
   const open = openBranches(g, name),
     time = clock(g.timezone);
@@ -160,12 +184,18 @@ function branchLines(g, name, { stem, branchCount = null, fit = (text) => text }
         ? open
         : [...mine, ...open.filter((b) => b.name !== stem).slice(0, branchCount - mine.length)].sort(
             (a, b) => open.indexOf(a) - open.indexOf(b),
-          );
+          ),
+    nexts = stem === null || stem === 'main';
+  const named = (b) => {
+    if (b.name === stem) return `${b.title} (이 대화)`;
+    const goal = b.label && !b.title.includes(b.label) ? ` — ${cut(b.label, GOAL_CHARS)}` : '';
+    return `${b.title}${b.kind === ONGOING ? ' (계속)' : ''}${goal}`;
+  };
   return [
     `## 열린 작업 브랜치 (${open.length})`,
     ...shown.map((b) =>
       fit(
-        `- ${b.title}${b.name === stem ? ' (이 대화)' : ''} · 마지막 ${b.saves ? time(b.last_at) : '저장 없음'}${b.next ? ` · 다음: ${b.next}` : ''}`,
+        `- ${named(b)} · 마지막 ${b.saves ? time(b.last_at) : '저장 없음'}${nexts && b.next ? ` · 다음: ${b.next}` : ''}`,
       ),
     ),
     ...(shown.length < open.length ? [`(외 ${open.length - shown.length}개 — 전부는 load)`] : []),
@@ -177,7 +207,11 @@ const mapHint = (stem) => `read map, branch: ${stem === 'main' ? 'null' : stem}`
 function mapLines(g, name, { stem, limit, current, fit = (text) => text }) {
   const { lines, omitted } = renderMap(g, name, { stem, limit, current });
   return lines.length
-    ? ['## 흐름 (최신이 위)', ...lines.map(fit), ...(omitted ? [`그 앞 ${omitted}개 — ${mapHint(stem)}`] : [])]
+    ? [
+        '## 흐름 (최신이 위)',
+        ...lines.map((l) => fit(l)),
+        ...(omitted ? [`그 앞 ${omitted}개 — ${mapHint(stem)}`] : []),
+      ]
     : [];
 }
 export function contextPart(
@@ -202,7 +236,7 @@ export function contextPart(
     map: withMap = true,
   },
 ) {
-  const fit = (text) => (lineChars === null ? text : cut(text, lineChars)),
+  const fit = (text, n = lineChars) => (lineChars === null ? text : cut(text, n)),
     lines = branchLines(g, name, { stem: overview ? null : stem, branchCount, fit });
   // The ones left undone again and again stand apart, above the rest, and are not listed twice.
   const scope = todoScope(todos, stem === 'main' ? [] : g.branches(name), stem),
@@ -243,10 +277,12 @@ export function contextPart(
   } else if (stem !== 'main') {
     const b = g.header(name, stem),
       own = g.own(name, stem),
-      recent = count === 0 ? [] : own.slice(-count);
+      recent = count === 0 ? [] : own.slice(-count),
+      aim = aimLine(stem, b);
     lines.push(
       ...(lines.length ? [''] : []),
       fit(`## 이 작업 브랜치의 최근 기록: ${branchTitle({ name: stem, ...b })}`),
+      ...(aim ? [fit(aim, lineChars * 5)] : []),
     );
     if (b.recap)
       lines.push(
@@ -263,7 +299,7 @@ export function contextPart(
 // to 15 then 5 lines, then each line shortened with fewer of the branches gone through and
 // the map left out, then fewer open branches (this conversation's stays) and due to-dos with a
 // pointer to the rest. The open
-// work branches, the to-dos and the last next always stay. The last step is bounded by
+// work branches, the to-dos, this branch's goal and the last next always stay. The last step is bounded by
 // its counts and line lengths, so it fits any budget the hooks use.
 export const FIT_STEPS = [
   { count: 3 },
@@ -317,8 +353,12 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
     day = dayIn(timezone, now),
     was = readSeen(project, { host, id }) || {},
     { root, pins } = fixedDocs(project, { session, stem }),
+    { doc, block } = withGraphRead(project, (g) => ({
+      doc: docSeen(g, { session, stem }),
+      block: placeBlock(g, session, stem),
+    })),
     context = parseContext(optionalRead(path.join(dir, 'context.md'))).body,
-    seen = { context: contextHash(context), ...(root ? { root: root.hash } : {}) },
+    seen = { context: contextHash(context), doc, ...(root ? { root: root.hash } : {}) },
     open = openTodos(dir),
     branches = stem === 'main' || !open.length ? [] : withGraphRead(project, (g) => g.branches(session)),
     scope = todoScope(open, branches, stem),
@@ -335,9 +375,11 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
         ids = g.shortIds(session),
         next = lastOwn(g, session, stem)?.next,
         recent = g.own(session, stem).slice(-RECENT_COUNT);
-      const title = stem === 'main' ? '없음(메인)' : branchTitle({ name: stem, ...g.header(session, stem) });
+      const header = stem === 'main' ? null : g.header(session, stem),
+        aim = header && aimLine(stem, header);
       return [
-        `이 대화의 작업 브랜치: ${title}`,
+        `이 대화의 작업 브랜치: ${header ? branchTitle({ name: stem, ...header }) : '없음(메인)'}`,
+        ...(aim ? [aim] : []),
         ...(next ? [`${stem === 'main' ? '메인의 마지막 다음(다른 대화 것일 수 있다)' : '마지막 다음'}: ${fit(next)}`] : []),
         ...(recent.length ? ['최근 기록:'] : []),
         ...recent.map((r) => fit(`- ${ids.get(r.id)} ${time(r.stamp)} ${mapSummary(g.detail(r)).text}`)),
@@ -351,6 +393,12 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
       text: `### context.md (바뀜)\n${context.trim()}`,
       path: path.join(dir, 'context.md'),
     },
+    doc &&
+      was.doc !== doc && {
+        key: 'doc',
+        text: `### 작업 브랜치 문서 (바뀜)\n${block}`,
+        path: docFile(dir, stem),
+      },
     root &&
       was.root !== root.hash && {
         key: 'root',
@@ -383,7 +431,7 @@ export function resumePart(project, { session, stem }, { host, id, now = Date.no
   const place = parts.find((p) => p.where);
   for (const step of RESUME_STEPS.slice(1)) if (render().length > HOOK_BUDGET) place.text = where(step);
   for (const p of [...parts].reverse()) if (render().length > HOOK_BUDGET) p.short = true;
-  for (const key of ['context', 'root']) if (parts.some((p) => p.key === key && p.short)) delete seen[key];
+  for (const key of ['context', 'doc', 'root']) if (parts.some((p) => p.key === key && p.short)) delete seen[key];
   return { text: render(), seen };
 }
 // Work session list (list): name, the first sentence of context.md, the newest

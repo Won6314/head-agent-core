@@ -15,7 +15,8 @@ import { usageOf as agyUsage, USAGE_LINE as AGY_LINE, recordOf as agyRecord } fr
 //   savedAt — when this conversation last wrote a record (epoch ms), until the call that saved is found (pending);
 //   lastSaveCall — {at, tokens} of the last call that asked for a save;
 //   error — {at, text} of the last error no later call got over; acted — this turn did more than read to restore;
-//   seen — {context, root, pins: {path: hash}}: the fixed documents last put into this conversation;
+//   seen — {context, doc, root, pins: {path: hash}}: the fixed documents last put into this conversation (doc: the
+//     document of its work branch, null where there is none);
 //   pendingFixed — an Antigravity load or create left the fixed documents for the next invocation;
 //   notice — what was wrong with the open wiki when the last turn ended, waiting for the next one: {session, wiki,
 //     print, text, once} (core/wiki.mjs noticeOf); told — the ones this conversation was given: [{session, wiki, print}];

@@ -30,6 +30,12 @@ function text(value, label, { empty = false } = {}) {
     throw new Error(empty ? `${label}는 글이어야 합니다.` : `${label}는 비어 있지 않은 글이어야 합니다.`);
   return value.trim();
 }
+// The goal, or the first line of the standing duty, as one line; for a branch without a document the label it was
+// opened with, '' when that says no more than its name.
+export function aimLine(name, { kind, label }) {
+  if (kind) return `${kind === GOAL ? '목표' : '맡은 일'}: ${label}`;
+  return label && label !== name ? `열 때 적은 목표: ${label}` : '';
+}
 const firstLine = (aim) => aim.split(/[\r\n\u2028\u2029]/)[0].trim();
 // Whether the goal or duty given is the one a declaration has.
 export const sameAim = (header, { goal, ongoing }) =>

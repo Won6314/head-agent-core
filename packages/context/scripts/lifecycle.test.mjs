@@ -43,7 +43,7 @@ test('a work branch is opened by name only; a save writes the body once, under t
   s.branch({ action: 'create', branch: 'login-fix', goal: 'login-fix', problem: 'P', conversation_id: 'a' });
   assert.match(
     s.load({ conversation_id: 'a' }),
-    /\n이 대화의 작업 브랜치: login-fix\n[\s\S]*## 이 작업 브랜치의 최근 기록: login-fix\n\(아직 기록 없음\)$/,
+    /\n## 이 대화의 작업 브랜치: login-fix\n[\s\S]*## 이 작업 브랜치의 최근 기록: login-fix\n목표: login-fix\n\(아직 기록 없음\)$/,
   );
   assert.throws(
     () => s.branch({ action: 'create', branch: 'login-fix', goal: 'login-fix', problem: 'P', conversation_id: 'b' }),
@@ -118,7 +118,7 @@ test('a closed branch sends its other conversations to the open branch above it,
   assert.match(s.save({ branch: null, files: [], summary: 'after', history: 'z', conversation_id: 'b' }), /메인에 기록했습니다/);
   assert.match(
     s.branch({ action: 'attach', branch: 'job', conversation_id: 'b' }),
-    /\n이 대화의 작업 브랜치: job\n[\s\S]*## 이 작업 브랜치의 최근 기록: job\n정리:\nall/,
+    /\n## 이 대화의 작업 브랜치: job\n[\s\S]*## 이 작업 브랜치의 최근 기록: job\n목표: job\n정리:\nall/,
   );
   assert.equal(header(dir, 'job').status, '열림');
   s.save({ branch: 'job', files: [], summary: 'again', history: 'w', recap: 'all again', conversation_id: 'b' });

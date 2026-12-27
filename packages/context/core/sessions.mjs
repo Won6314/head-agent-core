@@ -8,12 +8,13 @@ import {
   identity,
   overview,
   sessionPart,
+  placeBlock,
+  docSeen,
   sessionSaves,
   todoScope,
   fittedContext,
   topicList,
   openBranches,
-  branchTitle,
   lastOwn,
   RECENT_COUNT,
   SUMMARY_LIMIT,
@@ -30,7 +31,7 @@ import {
   editBlock,
   legacyBranches,
 } from './branch-format.mjs';
-import { GOAL, declared, docBlock, docFile, docText, sameAim } from './branch-doc.mjs';
+import { GOAL, declared, docFile, docText, sameAim } from './branch-doc.mjs';
 import { checkGoal } from './branch-check.mjs';
 import { isOpen, isMerge, openAt, lineageOf, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
 import { trailOf } from './trail.mjs';
@@ -582,7 +583,7 @@ export function sessions(
         markSeen(
           project,
           { host, id: conversation_id },
-          { context: contextSeen(place.session), ...(moved ? { root: undefined, pins: undefined } : {}) },
+          { ...placeSeen(place), ...(moved ? { root: undefined, pins: undefined } : {}) },
           { tool: true, pendingFixed: true },
         ),
       );
@@ -590,12 +591,21 @@ export function sessions(
     }
     const { parts, seen } = fixedBundle(project, place);
     aside(() =>
-      markSeen(project, { host, id: conversation_id }, { context: contextSeen(place.session), ...seen }, { tool: true }),
+      markSeen(project, { host, id: conversation_id }, { ...placeSeen(place), ...seen }, { tool: true }),
     );
     return [text, ...parts, check].filter(Boolean).join('\n\n');
   };
-  const contextSeen = (name) =>
-    contextHash(parseContext(optionalRead(path.join(directory(name), 'context.md'))).body);
+  // What a conversation given the session part of a place has seen: context.md and the document of the work branch.
+  const placeSeen = (place) => ({
+    context: contextHash(parseContext(optionalRead(path.join(directory(place.session), 'context.md'))).body),
+    doc: withGraphRead(project, (g) => docSeen(g, place)),
+  });
+  // The answer to branch create and attach has the document only.
+  const markDoc = (conversation_id) =>
+    aside(() => {
+      const { doc } = placeSeen(locate({ conversation_id }));
+      markSeen(project, { host, id: conversation_id }, { doc }, { tool: true });
+    });
   // One record on the work branch `branch` names (null: main), and with it what the name asks for:
   // it moves this conversation there, and no next closes the branch. A name not declared yet is refused.
   // Everything is checked before the file is locked; the file is written once.
@@ -1128,7 +1138,9 @@ export function sessions(
       if (action === 'attach') {
         if (!branch) throw new Error('branch가 필요합니다.');
         requireConverted(withGraphRead(project, (g) => resolve(conversation_id, g)).session);
-        return load({ branch, conversation_id });
+        const text = load({ branch, conversation_id });
+        markDoc(conversation_id);
+        return text;
       }
       if (action === 'abandon') return abandon({ branch, reason, conversation_id });
       if (action !== 'create') throw new Error('action은 create/attach/abandon입니다.');
@@ -1150,8 +1162,8 @@ export function sessions(
         return declare(doc, { session, name: branch, ...plan, aim });
       });
       const done = {
-        open: `'${branch}'를 열었습니다(상위: ${plan.parent === 'main' ? '메인' : plan.parent}).`,
-        again: `'${branch}'를 다시 선언했습니다.`,
+        open: `'${branch}'을 열었습니다(상위: ${plan.parent === 'main' ? '메인' : plan.parent}).`,
+        again: `'${branch}'을 다시 선언했습니다.`,
         attach: `'${branch}'에 문서를 붙였습니다.`,
       }[plan.mode];
       try {
@@ -1163,15 +1175,8 @@ export function sessions(
         );
       }
       tracks({ session }, conversation_id);
-      const block = withGraphRead(project, (g) => {
-        const header = g.header(session, branch);
-        return docBlock({
-          title: branchTitle({ name: branch, ...header }),
-          header,
-          file: docFile(directory(session), branch),
-          time: clock(g.timezone),
-        });
-      });
+      markDoc(conversation_id);
+      const block = withGraphRead(project, (g) => placeBlock(g, session, branch));
       return `작업 브랜치 ${done} 이 대화는 이제 여기에 있습니다.\n\n${block}`;
     },
     // branch: a work branch (map, find and overview read its line, lineageOf; the others that branch), null the whole
@@ -1369,20 +1374,19 @@ export function sessions(
     },
     // The fixed documents of a place (core/context-file.mjs), and what a conversation has seen once they went in.
     fixed: (place) => fixedBundle(project, place),
-    contextSeen,
+    placeSeen,
     // The two parts of the work context for a place as the start hook sends them: the
-    // work context already cut down to `budget`, and the file that holds context.md.
+    // work session part cut down to `headBudget` and the work context to `budget`.
     // conversation_id: whose way over the branches is shown (or the first of `starts`, as recovery takes them).
-    parts({ session, stem }, { budget = Infinity, conversation_id, starts = [] } = {}) {
+    parts({ session, stem }, { budget = Infinity, headBudget = Infinity, conversation_id, starts = [] } = {}) {
       const cid = conversation_id || starts[0]?.id;
       return withGraphRead(project, (g) => ({
-        head: sessionPart(g, { name: session, stem }),
+        head: sessionPart(g, { name: session, stem, budget: headBudget }),
         context: fittedContext(
           g,
           { name: session, stem, trail: trail(g, cid), todos: todos(session), today: today(timezone, now()) },
           budget,
         ),
-        contextFile: path.join(directory(session), 'context.md'),
       }));
     },
   };

@@ -51,7 +51,7 @@ test('map summary precedence: explicit then literal work label then body; label 
 });
 test("work context: data only — the work session part, then open branches, to-dos, the map and this branch's newest saves", () => {
   const { dir, s } = fixture();
-  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'job', goal: 'THE-GOAL', problem: 'P', conversation_id: 'seed' });
   for (let i = 0; i < 6; i++)
     s.save({
       branch: 'job',
@@ -65,14 +65,18 @@ test("work context: data only — the work session part, then open branches, to-
   const text = s.load({ conversation_id: 'seed' });
   assert.ok(
     text.startsWith(
-      `# 작업 세션: demo\n작업 세션 폴더: ${fs.realpathSync(dir)}/.head/sessions/demo\n\n## context.md (전체)\nFLOW DIRECTION\n\n이 대화의 작업 브랜치: job\n\n## 열린 작업 브랜치 (1)\n- job (이 대화) · 마지막 `,
+      `# 작업 세션: demo\n작업 세션 폴더: ${fs.realpathSync(dir)}/.head/sessions/demo\n\n## context.md (전체)\nFLOW DIRECTION\n\n## 이 대화의 작업 브랜치: job\n문서: `,
     ),
+  );
+  assert.match(
+    text,
+    /\n문서: [^\n]+\/branches\/job\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\nTHE-GOAL\n\n### 문제\nP\n\n## 열린 작업 브랜치 \(1\)\n- job \(이 대화\) · 마지막 \d\d-\d\d \d\d:\d\d\n/,
   );
   assert.match(
     text,
     /## 작업 todo \(열린 1개\)\n- job · 기한 2099-01-05 · 할 일 하나\n\n## 흐름 \(최신이 위\)\n\| \* [0-9a-f]{5} [^\n]+ SUM-5 \(HEAD -> job\)\n/,
   );
-  assert.match(text, /\|\/\n\* [0-9a-f]{5} [^\n]+ MAIN SUMMARY \(main\)\n\n## 이 작업 브랜치의 최근 기록: job\n/);
+  assert.match(text, /\|\/\n\* [0-9a-f]{5} [^\n]+ MAIN SUMMARY \(main\)\n\n## 이 작업 브랜치의 최근 기록: job\n목표: THE-GOAL\n\n### /);
   assert.match(
     text,
     /### [0-9a-f]{5} \d\d-\d\d \d\d:\d\d SUM-3\nBODY-3\n\n### [^\n]+SUM-4\nBODY-4\n\n### [^\n]+SUM-5\nBODY-5\n\n다음: NEXT-5$/,
@@ -83,6 +87,7 @@ test("work context: data only — the work session part, then open branches, to-
   assert.match(s.load({ conversation_id: 'seed', map_limit: 3 }), /그 앞 4개 — read map, branch: job/);
   const main = s.load({ name: 'demo', conversation_id: 'other' });
   assert.match(main, /이 대화의 작업 브랜치: 없음\(메인\)/);
+  assert.match(main, /\n- job — THE-GOAL · 마지막 [^\n]+ · 다음: NEXT-5\n/);
   assert.doesNotMatch(main, /BODY-/);
 });
 test('Claude start hook: each part is its own output; the work context over the cap is cut down to fit while the work session part still arrives', () => {
@@ -98,7 +103,7 @@ test('Claude start hook: each part is its own output; the work context over the 
   assert.match(again.parts.session, /^## 재개 — 이 대화가 마지막으로 받은 뒤 바뀐 것\n\n이 대화의 작업 브랜치: 없음\(메인\)\n/);
   assert.doesNotMatch(again.text, /FLOW DIRECTION|MAIN FULL BODY/);
   assert.deepEqual([again.parts.context, again.parts.recent], ['', '']);
-  s.branch({ action: 'create', branch: 'big', goal: 'big', problem: 'P', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'big', goal: 'BIG-GOAL', problem: 'P', conversation_id: 'seed' });
   for (let i = 0; i < 5; i++)
     s.save({
       branch: 'big',
@@ -111,7 +116,7 @@ test('Claude start hook: each part is its own output; the work context over the 
   const big = start('seed', 'compact').parts;
   assert.match(
     big.session,
-    /^# 작업 세션: demo\n작업 세션 폴더: [^\n]+\/\.head\/sessions\/demo\n\n## context\.md \(전체\)\nFLOW DIRECTION\n\n이 대화의 작업 브랜치: big$/,
+    /^# 작업 세션: demo\n작업 세션 폴더: [^\n]+\/\.head\/sessions\/demo\n\n## context\.md \(전체\)\nFLOW DIRECTION\n\n## 이 대화의 작업 브랜치: big\n문서: [^\n]+\/branches\/big\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\nBIG-GOAL\n\n### 문제\nP$/,
   );
   assert.match(
     JSON.parse(
@@ -124,10 +129,23 @@ test('Claude start hook: each part is its own output; the work context over the 
   );
   assert.ok(big.context.length <= 9000);
   assert.doesNotMatch(big.context, /load를 불러/);
-  assert.match(big.context, /## 열린 작업 브랜치 \(1\)\n- big \(이 대화\) · 마지막 [^\n]+ · 다음: 더/);
+  assert.match(big.context, /## 열린 작업 브랜치 \(1\)\n- big \(이 대화\) · 마지막 \d\d-\d\d \d\d:\d\d\n/);
+  assert.match(big.context, /## 이 작업 브랜치의 최근 기록: big\n목표: BIG-GOAL\n/);
   assert.match(big.context, /BIG-4\n[\s\S]*\n\n다음: 더$/);
   assert.doesNotMatch(big.context, /### [^\n]+BIG-2/);
   assert.equal(fs.existsSync(path.join(dir, '.head/state/pending-load')), false);
+  // A long document and a long context.md: every output stays under the cap, with the goal in both.
+  const folder = path.join(dir, '.head/sessions/demo');
+  fs.appendFileSync(path.join(folder, 'branches/big.md'), '\n## 제약\n' + '제약 '.repeat(1300) + 'DOC-END\n');
+  assert.match(start('seed', 'compact').parts.session, /\(전체\)[\s\S]*DOC-END$/);
+  fs.writeFileSync(path.join(folder, 'context.md'), 'FLOW DIRECTION ' + '방향 '.repeat(4000));
+  const long = start('seed', 'compact').parts;
+  for (const text of Object.values(long)) assert.ok(text.length <= 9000);
+  assert.match(
+    long.session,
+    /## context\.md \(일부\)\nFLOW DIRECTION [^\n]+\n…\(context\.md 뒷부분 생략 — 전문: [^\n]+\/context\.md\)\n\n## 이 대화의 작업 브랜치: big\n[\s\S]*\n### 목표\nBIG-GOAL\n[\s\S]*\n…\(문서 뒷부분 생략 — 전문: [^\n]+\/branches\/big\.md\)$/,
+  );
+  assert.match(long.context, /\n목표: BIG-GOAL\n/);
 });
 test('the work context is cut down in order: fewer saves, then bodies to their first part with a pointer, then a shorter map; branches, to-dos and the last next stay', () => {
   const { dir, s } = fixture();
@@ -163,7 +181,7 @@ test('the work context is cut down in order: fewer saves, then bodies to their f
     new RegExp(`### ${id} [^\\n]+ HUGE-2\\nHEAD-OF-BODY [^\\n]* …\\(전문: read entry ${id}, branch: null\\)\\n\\n다음: NEXT-2$`),
   );
   assert.doesNotMatch(one, /### [^\n]+ HUGE-1\n/);
-  assert.match(one, /## 열린 작업 브랜치 \(1\)\n- job \(이 대화\)[^\n]+다음: NEXT-2/);
+  assert.match(one, /## 열린 작업 브랜치 \(1\)\n- job \(이 대화\) · 마지막 \d\d-\d\d \d\d:\d\d\n/);
   assert.match(one, /TODO-STAYS/);
   // A long map goes to 15 lines once the bodies are short.
   for (let i = 0; i < 40; i++)

@@ -162,7 +162,7 @@ test('Codex start: core whole, the server instructions, the work session and con
   const nothing = { core: '', instructions: '', session: '', context: '' };
   assert.deepEqual(codexStart(dir, { id: 'seed', source: 'fork', data }), nothing);
   const resumed = codexStart(dir, { id: 'seed', source: 'resume', data });
-  assert.match(resumed.session, /^## 재개 — [\s\S]*이 대화의 작업 브랜치: work\n마지막 다음: N1/);
+  assert.match(resumed.session, /^## 재개 — [\s\S]*이 대화의 작업 브랜치: work\n목표: work\n마지막 다음: N1/);
   assert.doesNotMatch(resumed.session, /CODEX DIRECTION/);
   assert.deepEqual({ ...resumed, session: '' }, nothing);
   assert.ok(fs.existsSync(path.join(dir, '.head/state/conversations/codex-seed.json')));

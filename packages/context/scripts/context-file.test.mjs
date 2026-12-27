@@ -126,16 +126,20 @@ test('resume: what changed outside, late to-dos, where the work stands and the o
   const quiet = claudeStart(dir, 'resume')[0];
   assert.doesNotMatch(quiet, /바뀜|바뀐 고정 문서|할 일/);
   s.load({ name: 'demo', conversation_id: 'other' });
-  s.branch({ action: 'create', branch: 'side', goal: 'side', problem: 'P', conversation_id: 'other' });
+  s.branch({ action: 'create', branch: 'side', goal: 'SIDE-GOAL', problem: 'P', conversation_id: 'other' });
   s.save({ branch: 'side', files: [], summary: 'SIDE-SAVED', history: 'b', next: 'SIDE-NEXT', conversation_id: 'other' });
   put('context.md', fs.readFileSync(path.join(dir, '.head/sessions/demo/context.md'), 'utf8').replace('DIRECTION-1', 'DIRECTION-2'));
   put('work/a.md', 'A-CHANGED');
   put('todo.md', '- [ ] 2026-01-01 기한 2099-01-05(월) "거듭 미룬 일" · [needs_decision] · [미룸 3회 · 첫 기한 2026-01-02 · 경과 1일]\n');
   const [text, ...rest] = claudeStart(dir, 'resume');
   assert.deepEqual(rest, rest.map(() => ''));
-  assert.match(text, /^## 재개 — 이 대화가 마지막으로 받은 뒤 바뀐 것\n\n### context\.md \(바뀜\)\n# demo\n\nDIRECTION-2\n\n## 계속 밀리고 있는 할 일 \(1\)[\s\S]*거듭 미룬 일\n\n이 대화의 작업 브랜치: job\n마지막 다음: JOB-NEXT\n최근 기록:\n- [^\n]+JOB-SAVED\n## 열린 작업 브랜치 \(2\)\n[\s\S]*side[^\n]+SIDE-NEXT[\s\S]*## 흐름[\s\S]*바뀐 고정 문서[^\n]*\n- [^\n]+work\/a\.md$/);
-  assert.doesNotMatch(text, /A-CHANGED|JOB-BODY|HEAD Core|pins:/);
+  assert.match(text, /^## 재개 — 이 대화가 마지막으로 받은 뒤 바뀐 것\n\n### context\.md \(바뀜\)\n# demo\n\nDIRECTION-2\n\n## 계속 밀리고 있는 할 일 \(1\)[\s\S]*거듭 미룬 일\n\n이 대화의 작업 브랜치: job\n목표: job\n마지막 다음: JOB-NEXT\n최근 기록:\n- [^\n]+JOB-SAVED\n## 열린 작업 브랜치 \(2\)\n- side — SIDE-GOAL · 마지막 [^\n]+\n- job \(이 대화\)[\s\S]*## 흐름[\s\S]*바뀐 고정 문서[^\n]*\n- [^\n]+work\/a\.md$/);
+  assert.doesNotMatch(text, /A-CHANGED|SIDE-NEXT|작업 브랜치 문서|JOB-BODY|HEAD Core|pins:/);
   assert.doesNotMatch(claudeStart(dir, 'resume')[0], /DIRECTION-2/);
+  // The document of the branch comes whole when it changed since, and once.
+  put('branches/job.md', '# job\n종류: 목표 있음\n\n## 목표\njob\n\n## 문제\nP-CHANGED\n');
+  assert.match(claudeStart(dir, 'resume')[0], /\n\n### 작업 브랜치 문서 \(바뀜\)\n## 이 대화의 작업 브랜치: job\n[\s\S]*P-CHANGED\n\n[\s\S]*이 대화의 작업 브랜치: job\n목표: job\n/);
+  assert.doesNotMatch(claudeStart(dir, 'resume')[0], /P-CHANGED/);
   // A conversation of before 0.12.0 has seen nothing: all of it counts as changed.
   fs.rmSync(tailFile(dir, 'claude', 'c'));
   assert.match(claudeStart(dir, 'resume')[0], /DIRECTION-2/);
@@ -146,7 +150,7 @@ test('a resume block over the budget: the branches and the map give way, then th
   const s = sessions(dir);
   s.load({ name: 'demo', conversation_id: 'c' });
   for (let i = 0; i < 40; i++) {
-    s.branch({ action: 'create', branch: `b${i}`, goal: `b${i}`, problem: 'P', conversation_id: 'c' });
+    s.branch({ action: 'create', branch: `b${i}`, goal: '목표 '.repeat(40) + i, problem: 'P', conversation_id: 'c' });
     s.save({ branch: `b${i}`, files: [], summary: '요약 '.repeat(40) + i, history: 'x', next: '다음 '.repeat(40), conversation_id: 'c' });
   }
   const block = () => resumePart(dir, { session: 'demo', stem: 'b39' }, { host: 'claude', id: 'c' });
