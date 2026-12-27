@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { atomicJSON, atomicText, readLoose } from './storage.mjs';
 import { tfCloseCommand } from './project.mjs';
 import { hold, heldBy } from './lock.mjs';
-import { isWindows } from './platform.mjs';
+import { childEnv, isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
 import {
   allTfs,
@@ -54,31 +54,7 @@ export const TURN_HEAD = '다른 대화에서 온 메시지:';
 export const turnInput = (messages) => `${TURN_HEAD}\n${messages.map(asMessage).join('\n\n')}`;
 export const ADAPTERS = { claude: claudeTurn, codex: codexTurn, antigravity: agyTurn };
 const nowIso = () => new Date().toISOString();
-
-// What a turn we start must not inherit from whoever started it: who the starter is, which
-// conversation and work session it had, its place in a TF, its app's own markers.
-const DROP = [
-  'HEAD_CONTEXT_PARENT',
-  'HEAD_CONTEXT_SESSION',
-  'HEAD_CONTEXT_TF_SLOT',
-  'HEAD_CONTEXT_PERSON',
-  'HEAD_CONTEXT_CLIENT',
-  'CLAUDE_CODE_ENTRYPOINT',
-  'CLAUDECODE',
-  'CLAUDE_CODE_SESSION_ID',
-  'CLAUDE_PID',
-  'CLAUDE_CODE_MESSAGING_SOCKET',
-  'CLAUDE_CODE_MESSAGING_TOKEN',
-  'CLAUDE_CODE_SSE_PORT',
-  'CLAUDE_CODE_CHILD_SESSION',
-  'CODEX_THREAD_ID',
-  'CODEX_SESSION_ID',
-];
-export function childEnv(extra = {}, env = process.env) {
-  const out = {};
-  for (const [k, v] of Object.entries(env)) if (!DROP.includes(k) && !k.startsWith('ANTIGRAVITY_')) out[k] = v;
-  return { ...out, ...extra };
-}
+export { childEnv };
 
 // The app's command: HEAD_CONTEXT_BIN_<CLAUDE|CODEX|AGY> (tests), then PATH, then (Claude) the
 // installer's place, (Codex) the binary the project's newest Codex presence names.

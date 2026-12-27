@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
-import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
+import { endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
 // Codex hooks. Codex says which start it is (source: startup, resume, clear, compact, fork);
 // hooks/codex-hooks.json turns its output cap off.
@@ -51,8 +51,9 @@ import { beginTurn, endTurn, endWiki, startWiki, markSeen } from '../../core/tur
 //     manager, the TF's radar when it changed since it last saw it (core/tf.mjs radarTurn). A radar that
 //     fails is one line on stderr; the messages still go in. Before all that it marks the turn started in the
 //     conversation's report (core/self-report.mjs startReport; its owner: the Codex engine among the ancestors).
-//     Last, a notice when the context grew much since the last save or notice, and what was wrong with the open wiki when the
-//     last turn ended (core/turn-tail.mjs beginTurn).
+//     Before the radar go the notices for the conversation's work branch; last, its goal again (every 20 turns and
+//     saves), a notice when the context grew much since the last save or notice, and what was wrong with the open wiki
+//     when the last turn ended (core/sessions.mjs turnStart).
 // Stop:
 //   stop         — brings that count up to date (endTurn), then how the turn ended, with the answer's status line,
 //     to that report (endReport), then a member's board (boardTurn), then the open wiki is indexed (endWiki), then what closes a
@@ -224,7 +225,7 @@ function startPart(name, s) {
     }
     if (quiet) return null;
     const parts = place ? store.parts(place) : null;
-    if (place) s.seen.context = store.contextSeen(place.session);
+    if (place) Object.assign(s.seen, store.placeSeen(place));
     return [startProblem, parts ? parts.head : UNCONNECTED, check, first].filter(Boolean).join('\n\n');
   }
   if (name === 'pins') {
@@ -323,21 +324,15 @@ try {
     } catch (error) {
       console.error(`head-context: ${error.message}`);
     }
-    let grown = '',
-      wiki = '';
+    let turn = { front: [], rest: [] };
     told(() => {
-      const turn = beginTurn(project, {
-        host: 'codex',
-        id,
+      turn = sessions(project, { host: 'codex' }).turnStart({
+        conversation_id: id,
         transcript: input.transcript_path,
         text: input.prompt,
-        openWiki: () => sessions(project, { host: 'codex' }).openWiki(id),
       });
-      wiki = turn.notice;
-      if (turn.grown)
-        grown = sessions(project, { host: 'codex' }).growthNotice({ conversation_id: id, grown: turn.grown });
     });
-    const given = [...waiting.texts, brokenNotice(waiting.broken), radar, grown, wiki, ...takeNotices()]
+    const given = [...waiting.texts, brokenNotice(waiting.broken), ...turn.front, radar, ...turn.rest, ...takeNotices()]
       .filter(Boolean)
       .join('\n\n');
     if (given) fs.writeSync(1, `${hookOutput('UserPromptSubmit', { additionalContext: given })}\n`);

@@ -39,8 +39,19 @@ export function legacyBranches(dir) {
 // A work branch's declaration: marker, name, the header fields, then — once a save closed
 // it — the recap of everything done on this branch.
 // 이름표 is the label; 주제 is the field earlier versions wrote and is still read.
-export function branchText({ name, label, session, parent, anchor, anchorId, started = new Date().toISOString() }) {
-  return `${BRANCH_MARKER}\n# ${name}\n\n이름표: ${line(label, 'label')}\n시작: ${started}\n갈래: ${session}/${parent === 'main' ? '메인' : parent}@${anchor || '없음'}\n갈래-ID: ${anchorId || ''}\n상태: 열림\n`;
+// 종류 is there only when the branch was declared with a document (core/branch-doc.mjs); 선언 is when a branch
+// opened without one got it.
+export function branchText({
+  name,
+  label,
+  kind,
+  session,
+  parent,
+  anchor,
+  anchorId,
+  started = new Date().toISOString(),
+}) {
+  return `${BRANCH_MARKER}\n# ${name}\n\n이름표: ${line(label, 'label')}\n${kind ? `종류: ${kind}\n` : ''}시작: ${started}\n갈래: ${session}/${parent === 'main' ? '메인' : parent}@${anchor || '없음'}\n갈래-ID: ${anchorId || ''}\n상태: 열림\n`;
 }
 const fieldEnd = (text) => {
   const heading = text.match(/^##[ \t]+\d{4}-\d{2}-\d{2}/m),
@@ -65,7 +76,9 @@ export function branchHeader(text) {
   return {
     label: field('이름표') || field('주제'),
     topic: field('이름표') || field('주제'),
+    kind: field('종류'),
     started: field('시작'),
+    declared: field('선언'),
     status: field('상태') || '열림',
     parent: origin[2] === '메인' ? 'main' : origin[2],
     anchor: origin[3] === '없음' ? null : origin[3],
@@ -78,6 +91,17 @@ export function branchHeader(text) {
 export const withStatus = (block, status) => block.replace(/^상태: .*$/m, () => `상태: ${status}`);
 export const withRecap = (block, recap) =>
   `${block.slice(0, fieldEnd(block)).trimEnd()}\n\n${RECAP_HEADING}\n\n${String(recap).trim()}\n`;
+// A declaration given another label and kind, and with `declared` the time it was given them.
+export function withDeclaration(block, { label, kind, declared }) {
+  const end = fieldEnd(block),
+    head = block.slice(0, end).replace(/^(?:이름표|종류|선언):.*\n/gm, '');
+  return (
+    head.replace(
+      /^시작:.*$/m,
+      (started) => `이름표: ${line(label, 'label')}\n종류: ${kind}\n${started}${declared ? `\n선언: ${declared}` : ''}`,
+    ) + block.slice(end)
+  );
+}
 // The history.md text with one work branch's declaration edited; every other byte stays.
 export function editBlock(text, name, edit) {
   const block = branchBlocks(text).find((b) => b.name === name);

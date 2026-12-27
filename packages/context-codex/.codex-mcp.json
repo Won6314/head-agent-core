@@ -9,7 +9,8 @@
       "env_vars": [
         "CODEX_HOME",
         "CLAUDE_CONFIG_DIR",
-        "HEAD_CONTEXT_MEMORY"
+        "HEAD_CONTEXT_MEMORY",
+        "AGENT_TASK_WORKER"
       ]
     }
   }
