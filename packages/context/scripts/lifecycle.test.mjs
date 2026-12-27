@@ -39,18 +39,18 @@ test('a conversation starts on main: no branch is opened on its own, and main ta
 test('a work branch is opened by name only; a save writes the body once, under the branch, and no folder', () => {
   const { dir, s } = setup();
   assert.throws(() => s.branch({ action: 'create', conversation_id: 'a' }), /이름\(branch\)이 필요합니다/);
-  assert.throws(() => s.branch({ action: 'create', branch: 'main', conversation_id: 'a' }), /예약 이름/);
-  const loaded = s.branch({ action: 'create', branch: 'login-fix', conversation_id: 'a' });
+  assert.throws(() => s.branch({ action: 'create', branch: 'main', goal: 'main', problem: 'P', conversation_id: 'a' }), /예약 이름/);
+  s.branch({ action: 'create', branch: 'login-fix', goal: 'login-fix', problem: 'P', conversation_id: 'a' });
   assert.match(
-    loaded,
+    s.load({ conversation_id: 'a' }),
     /\n이 대화의 작업 브랜치: login-fix\n[\s\S]*## 이 작업 브랜치의 최근 기록: login-fix\n\(아직 기록 없음\)$/,
   );
   assert.throws(
-    () => s.branch({ action: 'create', branch: 'login-fix', conversation_id: 'b' }),
+    () => s.branch({ action: 'create', branch: 'login-fix', goal: 'login-fix', problem: 'P', conversation_id: 'b' }),
     /작업 세션에 연결되지 않았습니다/,
   );
   s.load({ name: 'demo', conversation_id: 'b' });
-  assert.throws(() => s.branch({ action: 'create', branch: 'login-fix', conversation_id: 'b' }), /이미 있습니다/);
+  assert.throws(() => s.branch({ action: 'create', branch: 'login-fix', goal: 'login-fix', problem: 'P', conversation_id: 'b' }), /이미 있습니다/);
   s.save({ branch: 'login-fix', files: [], summary: '원인 찾음', history: 'BODY-1', next: '고치기', conversation_id: 'a' });
   const entries = parseHistory(read(dir, 'demo', 'history.md'));
   assert.deepEqual(
@@ -63,7 +63,7 @@ test('a work branch is opened by name only; a save writes the body once, under t
 });
 test('only a next-less save closes a branch: it needs the recap, merges once into main and puts the conversation on main', () => {
   const { dir, s } = setup();
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'a' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'a' });
   assert.throws(() => s.save({ branch: 'job', files: [], summary: 'x', history: 'y', conversation_id: 'a' }), /recap/);
   assert.throws(
     () => s.save({ branch: 'job', files: [], summary: 'x', history: 'y', next: 'n', recap: 'r', conversation_id: 'a' }),
@@ -89,9 +89,9 @@ test('only a next-less save closes a branch: it needs the recap, merges once int
 });
 test('leaving a branch, ending a conversation or many conversations on one branch close nothing', () => {
   const { dir, s } = setup();
-  s.branch({ action: 'create', branch: 'one', conversation_id: 'a' });
+  s.branch({ action: 'create', branch: 'one', goal: 'one', problem: 'P', conversation_id: 'a' });
   s.save({ branch: 'one', files: [], summary: 'one 1', history: 'x', next: 'n1', conversation_id: 'a' });
-  s.branch({ action: 'create', branch: 'two', parent: 'main', conversation_id: 'a' });
+  s.branch({ action: 'create', branch: 'two', goal: 'two', problem: 'P', parent: 'main', conversation_id: 'a' });
   assert.equal(header(dir, 'one').status, '열림');
   assert.equal(s.connection('a').branch, 'two');
   // Another conversation may take up the same branch while the first one is still on it.
@@ -111,7 +111,7 @@ test('leaving a branch, ending a conversation or many conversations on one branc
 });
 test('a closed branch sends its other conversations to the open branch above it, here main; attaching to it opens it again; abandon keeps the reason', () => {
   const { dir, s } = setup();
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'a' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'a' });
   s.load({ name: 'demo', conversation_id: 'b' });
   s.branch({ action: 'attach', branch: 'job', conversation_id: 'b' });
   s.save({ branch: 'job', files: [], summary: 'done', history: 'x', recap: 'all', conversation_id: 'a' });
@@ -123,7 +123,7 @@ test('a closed branch sends its other conversations to the open branch above it,
   assert.equal(header(dir, 'job').status, '열림');
   s.save({ branch: 'job', files: [], summary: 'again', history: 'w', recap: 'all again', conversation_id: 'b' });
   assert.equal(parseHistory(read(dir, 'demo', 'history.md')).filter((e) => e.branch === 'job').length, 2);
-  s.branch({ action: 'create', branch: 'drop', conversation_id: 'a' });
+  s.branch({ action: 'create', branch: 'drop', goal: 'drop', problem: 'P', conversation_id: 'a' });
   s.save({ branch: 'drop', files: [], summary: 'try', history: 'x', next: 'n', conversation_id: 'a' });
   assert.throws(() => s.branch({ action: 'abandon', conversation_id: 'a' }), /reason/);
   assert.match(s.branch({ action: 'abandon', reason: '사용자가 그만둠', conversation_id: 'a' }), /중단하고 메인에 중단 기록을/);
@@ -224,6 +224,7 @@ test('todo add: the backlog is refused while it has something past its date or 1
   // The full backlog leaves a work branch its own five, from another work session too.
   const work = (text, due = '2026-12-31') => add(text, due, { name: 'demo', branch: 'job', conversation_id: 'b' });
   assert.throws(() => work('없는 곳'), /작업 브랜치 'job'이 없거나 닫혀 있습니다\. 백로그에 넣으려면 branch: null입니다\. 넣지 않았습니다\./);
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'a' });
   s.save({ branch: 'job', next: 'n', files: [], summary: '일', history: 'x', conversation_id: 'a' });
   add('이 브랜치 일', '2027-01-30'); // where this conversation is
   for (let i = 1; i <= 4; i++) work(`몫 ${i}`);
@@ -294,10 +295,13 @@ test('todo defer of an old line without a date or a kind only gives it a date', 
 test('a save that closes a branch waits for the overdue to-dos of that branch: refused whole, while next, main, abandon and a repeated close go through', () => {
   const { dir, s, add, day } = calendar();
   const save = (extra) => s.save({ files: [], summary: '일', history: 'x', conversation_id: 'a', ...extra });
+  const open = (branch) => s.branch({ action: 'create', branch, goal: branch, problem: 'P', conversation_id: 'a' });
   add('밀린 백로그', '2026-12-24');
+  open('done');
   save({ branch: 'done', next: 'n' });
   add('옆 일', '2026-12-24');
   assert.match(save({ branch: 'done', summary: '닫음', recap: 'r' }), /남은 작업 todo 1건은 백로그로 봅니다\. 브랜치를 다시 열면 돌아옵니다\./);
+  open('job');
   save({ branch: 'job', next: 'n' });
   add('밀린 일', '2026-12-24');
   day('2026-12-27');
@@ -310,10 +314,12 @@ test('a save that closes a branch waits for the overdue to-dos of that branch: r
   );
   assert.equal(read(dir, 'demo', 'history.md'), before);
   // What is left on a closed branch and the backlog do not hold up another branch.
+  open('opened-and-closed');
   assert.match(save({ branch: 'opened-and-closed', summary: '닫음', recap: 'r' }), /작업 브랜치를 닫아/);
   assert.match(s.todo({ action: 'list', conversation_id: 'a' }), /- 백로그\(닫힌 브랜치 done\) · 기한 2026-12-24\(D\+3\) · 결정 필요 · 옆 일/);
   save({ branch: 'job', summary: '둘', next: '이어서' });
   save({ branch: null, summary: '메인' });
+  open('drop-me');
   save({ branch: 'drop-me', next: 'n' });
   s.branch({ action: 'abandon', branch: 'drop-me', reason: '그만둠', conversation_id: 'a' });
   s.todo({ action: 'done', match: '밀린 일', conversation_id: 'a' });
@@ -354,7 +360,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   s.save({ branch: null, files: [], summary: '메인', history: '본문', conversation_id: 'a' });
   for (const [name, args] of [
     ['save', { branch: null, summary: 'x', history: 'y', files: [] }],
-    ['branch', { action: 'create', branch: 'f' }],
+    ['branch', { action: 'create', branch: 'f', goal: 'f', problem: 'P' }],
     ['load', { name: 'demo' }],
     ['create', { name: 'other', context: 'c' }],
     ['todo', { action: 'add', text: 't' }],
@@ -372,7 +378,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
     false,
   );
   assert.throws(
-    () => callTool(s, 'branch', { action: 'create', branch: 'x', label: 'y' }, 'a'),
+    () => callTool(s, 'branch', { action: 'create', branch: 'x', goal: 'x', problem: 'P', label: 'y' }, 'a'),
     /유효하지 않은 인자: label/,
   );
   assert.throws(() => callTool(s, 'branch', { action: 'main' }, 'a'), /유효하지 않은 인자: action/);
@@ -407,7 +413,7 @@ test('a fork or subagent (agent_id) may read but not write; the tool surface car
   assert.doesNotMatch(skill, /apart from the single run below|A single change whose exact content/);
   // 0.9.19: reading the sources a judgment rests on follows the research skill.
   assert.match(skill, /Reading the facts a judgment will use follows the `research` skill\./);
-  assert.match(INSTRUCTIONS, /- When: open one when starting aligned work that is to be continued \(start-job\): `save` with a new `branch` name\./);
+  assert.match(INSTRUCTIONS, /- When: declare one \(`branch` `create`\) when starting aligned work that is to be continued \(start-job\), or continue one in the loaded context\./);
   // 0.10.12: the living outline rule is the save tool's; the shared text points there.
   assert.match(
     INSTRUCTIONS,

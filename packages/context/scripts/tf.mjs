@@ -5,7 +5,8 @@
 //   close (--close R | --keep R)… [--all close|keep] [--reason R] · add --conversation ADDR [--role R]
 //   wait --for T   (a member: rest until then) · wait --role R [--for T]   (the manager: a member's conversation closed)
 //   remove (--close R | --keep R | --role R when it has no conversation) [--reason X]
-//   spawn --session S --branch B [--role R] [--goal G] [--parent P] --prompt T [--model M] [--effort E]   (a new track)
+//   spawn --session S --branch B (--goal G | --ongoing D) --problem X [--constraints C] [--role R] [--parent P] --prompt T
+//         [--model M] [--effort E]   (a new track; a branch there already needs no --goal, --ongoing or --problem)
 //   spawn --role R --prompt T [--model M] [--effort E]   (a new conversation for one there already)
 //   board --part P … · status [--key K | --role R]
 //   address <R|관리자>   (R: a line's name, its <session>/<branch>, or a work branch no other line has)
@@ -450,6 +451,19 @@ export const actions = {
     const store = sessions(who.project, { host: who.host });
     const track = resume ? null : { session: String(o.session), branch: validName(String(o.branch).trim()) };
     if (track && !store.names().includes(track.session)) T.E.E13(track.session);
+    // The work branch of a new track is decided, and its goal checked, before anything is written.
+    const fields = ['goal', 'ongoing', 'problem', 'constraints', 'parent'].filter((key) => given(o[key])),
+      wanted = Object.fromEntries((resume ? [] : fields).map((key) => [key, String(o[key])]));
+    let plan;
+    if (track)
+      try {
+        plan = store.checkTrack({ ...track, ...wanted });
+      } catch (error) {
+        throw new T.TfError(
+          'E0',
+          `선언이 되지 않아 띄우지 않았습니다(명단과 작업 브랜치는 그대로입니다): ${error.message}`,
+        );
+      }
     const slot = randomUUID(),
       seat = { host: who.host, id: who.host === 'claude' ? randomUUID() : null, slot, ...chosen };
     const { tf, member, undo } = T.withTf(who.project, (ctx) => {
@@ -465,9 +479,8 @@ export const actions = {
         if (again) fn(ctx, again);
       });
     // Its work branch is open before the conversation starts there.
-    let opened;
     try {
-      opened = store.openTrack({ session, branch, goal: o.goal, parent: o.parent });
+      store.openTrack({ session, branch, ...wanted, plan });
     } catch (error) {
       onTf(undo);
       T.E.E15(error.message);
@@ -506,11 +519,11 @@ export const actions = {
       onTf((ctx, again) => T.spawnFailed(ctx, again, { slot, role, why: error.message }));
       T.E.E15(error.message, true);
     }
-    const unused = [given(o.goal) ? '--goal' : '', given(o.parent) ? '--parent' : ''].filter(Boolean);
-    const note =
-      opened.existed && unused.length
-        ? ` 작업 브랜치 '${session}/${branch}'은 이미 있어 ${unused.join('·')}를 쓰지 않았습니다.`
-        : '';
+    // A goal given for a branch there already is the one it has (checkTrack).
+    const unused = fields.filter((key) => resume || (plan.mode === 'use' && key !== 'goal' && key !== 'ongoing'));
+    const note = unused.length
+      ? ` 작업 브랜치 '${session}/${branch}'은 이미 있어 ${unused.map((key) => `--${key}`).join('·')}를 쓰지 않았습니다.`
+      : '';
     const asked = T.modelLine(chosen);
     if (command) {
       // The model the starter says it started on. A starter from before 0.10.5 says none: it took no model, so the

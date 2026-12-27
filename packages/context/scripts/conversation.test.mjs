@@ -96,7 +96,7 @@ test('a new conversation is not placed on its own; a named session puts it on ma
   const named = begin(s, st, 'new2', { session_name: 'demo' });
   assert.equal(named.stem, 'main');
   assert.match(s.identity({ conversation_id: 'new2' }), /# 작업 세션: demo/);
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'new2' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'new2' });
   const compact = begin(s, st, 'new2', { source: 'compact', lines: null });
   assert.equal(compact.stem, 'job');
   assert.match(s.identity({ conversation_id: 'new2' }), /이 대화의 작업 브랜치: job/);
@@ -126,7 +126,7 @@ test('/clear takes the place of the conversation the same process (or desktop ap
   s.create({ name: 'demo', context: 'D', conversation_id: 'old' });
   st.running(process.pid, 'old');
   s.load({ name: 'demo', conversation_id: 'old' });
-  s.branch({ action: 'create', branch: 'work1', conversation_id: 'old' });
+  s.branch({ action: 'create', branch: 'work1', goal: 'work1', problem: 'P', conversation_id: 'old' });
   st.running(process.pid, 'new');
   const started = begin(s, st, 'new', { source: 'clear' });
   assert.equal(started.session, 'demo');
@@ -146,7 +146,7 @@ test('a continued-in chain is one place however long it is', (t) => {
   const st = stage(),
     s = api(st.dir);
   s.create({ name: 'demo', context: 'D', conversation_id: 'a' });
-  s.branch({ action: 'create', branch: 'long', conversation_id: 'a' });
+  s.branch({ action: 'create', branch: 'long', goal: 'long', problem: 'P', conversation_id: 'a' });
   st.transcript('a');
   st.transcript('b');
   st.continues('a', 'b');
@@ -163,7 +163,7 @@ test("a copy made by the host (side session fork) takes its parent's session and
   const st = stage(),
     s = api(st.dir);
   s.create({ name: 'demo', context: 'D', conversation_id: 'parent' });
-  s.branch({ action: 'create', branch: 'pb', conversation_id: 'parent' });
+  s.branch({ action: 'create', branch: 'pb', goal: 'pb', problem: 'P', conversation_id: 'parent' });
   const copied = [
     { type: 'user', sessionId: 'parent' },
     { type: 'assistant', sessionId: 'parent' },
@@ -174,7 +174,7 @@ test("a copy made by the host (side session fork) takes its parent's session and
   assert.equal(side.session, 'demo');
   assert.equal(side.stem, 'pb');
   assert.equal(side.from.kind, 'copy');
-  s.branch({ action: 'create', branch: 'side-work', conversation_id: 'side' });
+  s.branch({ action: 'create', branch: 'side-work', goal: 'side-work', problem: 'P', conversation_id: 'side' });
   const nested = [...copied, { type: 'assistant', sessionId: 'side' }, { type: 'user', sessionId: 'grand' }];
   assert.equal(begin(s, st, 'grand', { source: 'resume', lines: nested }).stem, 'side-work');
   assert.equal(s.connection('parent').branch, 'pb'); // the parent is never moved
@@ -254,7 +254,7 @@ test('alive conversations: a running process anywhere, a desktop conversation ac
   const st = stage(),
     s = api(st.dir);
   s.create({ name: 'demo', context: 'D', conversation_id: 'cli-on' });
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'cli-on' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'cli-on' });
   st.running(process.pid, 'cli-on');
   st.transcript('cli-on');
   s.load({ name: 'demo', conversation_id: 'cli-off' });
@@ -339,7 +339,7 @@ test('the three start parts: the work session always, the work context, and afte
     context: '# demo\n\nCONTEXT-HEAD ' + '긴 목적 '.repeat(2000) + ' CONTEXT-TAIL',
     conversation_id: 'c',
   });
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'c' });
   s.save({ branch: 'job', files: [], summary: 'job 1', history: 'JOB-BODY', next: 'job next', conversation_id: 'c' });
   s.todo({ action: 'add', text: 'TODO-ONE', due: '2099-01-05', kind: 'needs_decision', conversation_id: 'c' });
   const at = (i) => `2026-10-19T0${i}:00:00.000Z`;
@@ -519,7 +519,7 @@ test('one work session with several live conversations: each has its own inbox a
   s.create({ name: 'demo', context: 'D', conversation_id: 'a' });
   s.load({ name: 'demo', conversation_id: 'b' });
   s.load({ name: 'demo', conversation_id: 'f' });
-  s.branch({ action: 'create', branch: '기억기능-보강', conversation_id: 'b' });
+  s.branch({ action: 'create', branch: '기억기능-보강', goal: '기억기능-보강', problem: 'P', conversation_id: 'b' });
   // Same short name for a and b: only the socket tells them apart.
   st.running(process.pid, 'a', { name: 'head-2b', messagingSocketPath: '/run/x/a.sock' });
   st.running(process.ppid, 'b', { name: 'head-2b', messagingSocketPath: '/run/x/b.sock' });
@@ -567,7 +567,7 @@ test('0.7.1: a copy run by a program sits once, under the live conversation that
   s.create({ name: 'demo', context: 'D', conversation_id: 'a' });
   s.save({ branch: null, files: [], summary: 'MAIN-OWN', history: 'm', conversation_id: 'a' });
   s.load({ name: 'demo', conversation_id: 'b' });
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'b' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'b' });
   s.save({ branch: 'job', files: [], summary: 'JOB-LAST', history: 'j', next: 'n', conversation_id: 'b' });
   st.running(process.pid, 'a', { name: 'head-a', messagingSocketPath: '/run/x/a.sock' });
   st.running(process.ppid, 'b', { name: 'head-b', messagingSocketPath: '/run/x/b.sock' });
@@ -625,7 +625,7 @@ test('0.7.1: an SDK copy names its parent in forkedFrom; HEAD_CONTEXT_PARENT com
   const st = stage(),
     s = api(st.dir);
   s.create({ name: 'demo', context: 'D', conversation_id: 'p' });
-  s.branch({ action: 'create', branch: 'work1', conversation_id: 'p' });
+  s.branch({ action: 'create', branch: 'work1', goal: 'work1', problem: 'P', conversation_id: 'p' });
   const file = st.transcript('k', [
     { type: 'user', sessionId: 'k', forkedFrom: { sessionId: 'p', messageUuid: 'u' } },
     { type: 'user', sessionId: 'k' },

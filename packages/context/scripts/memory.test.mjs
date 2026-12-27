@@ -383,7 +383,7 @@ test('start texts: Claude memory output whole within the cap, the session output
   // Codex: one start text, the memory after the work session part and before the context.
   const data = fs.mkdtempSync(path.join(root, 'memory-codex-'));
   const seed = store(dir);
-  seed.branch({ action: 'create', branch: 'work', conversation_id: 'seed' });
+  seed.branch({ action: 'create', branch: 'work', goal: 'work', problem: 'P', conversation_id: 'seed' });
   seed.save({ branch: 'work', files: [], summary: 'S1', history: 'B1', next: 'N1', conversation_id: 'seed' });
   startFile(dir, 'codex', 'k1', { session: 's1', branch: 'work' });
   const whole = codexStart(dir, data, 'k1', 'startup');
@@ -400,6 +400,9 @@ test('start texts: Claude memory output whole within the cap, the session output
   const loaded = st.load({ name: 's1', conversation_id: 'L1' });
   assert.match(loaded, SESSION);
   assert.doesNotMatch(loaded, GLOBAL);
-  assert.doesNotMatch(st.branch({ action: 'create', branch: 'b1', conversation_id: 'L1' }), /# 기억/);
+  assert.doesNotMatch(
+    st.branch({ action: 'create', branch: 'b1', goal: 'b1', problem: 'P', conversation_id: 'L1' }),
+    /# 기억/,
+  );
   assert.doesNotMatch(st.create({ name: 's2', context: '# s2\nx', conversation_id: 'L2' }), /# 기억/);
 });

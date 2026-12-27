@@ -85,6 +85,7 @@ test('0.9.7: no files, no line; a body cannot carry the line itself; files must 
 
 test('0.9.7: a branch save keeps its links as written and its 참조파일 line; closing with files keeps both', () => {
   const { s, folder, work, tilde } = setup();
+  s.branch({ action: 'create', branch: 'docs', goal: 'docs', problem: 'P', conversation_id: 'a' });
   s.save({
     branch: 'docs',
     summary: 'one',

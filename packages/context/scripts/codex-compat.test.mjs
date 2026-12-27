@@ -45,13 +45,15 @@ for (const [writer, reader, name] of [
     // `kind` came with 0.12.0: given to a writer that knows it.
     const { DEFINITIONS } = await load(writer, 'core/mcp.mjs');
     const kind = DEFINITIONS.find((t) => t.name === 'todo').inputSchema.properties.kind ? { kind: 'needs_decision' } : {};
+    // So did `problem`, after 0.13.0.
+    const problem = DEFINITIONS.find((t) => t.name === 'branch').inputSchema.properties.problem ? { problem: 'P' } : {};
     const writes = server(
       writer,
       'codex-mcp.mjs',
       [
         codexCall('w1', 'setup', { action: 'setup' }),
         codexCall('w1', 'create', { name: 'demo', context: '# demo\n\nCROSS DIRECTION' }),
-        codexCall('w1', 'branch', { action: 'create', branch: 'work' }),
+        codexCall('w1', 'branch', { action: 'create', branch: 'work', goal: 'work', ...problem }),
         codexCall('w1', 'save', {
           branch: 'work',
           summary: 'CROSS SUMMARY',

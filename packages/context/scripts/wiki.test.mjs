@@ -74,8 +74,8 @@ test('no wiki: no index file and no output from any start, turn end, load or too
 
 test('which wiki is open: the task of the branch or the nearest above it, else the session’s; twice the same branch is told; links are not followed', () => {
   const f = fixture({ root: 'SESSION' });
-  for (const branch of ['job', 'deep']) f.store.branch({ action: 'create', branch, conversation_id: 'c' });
-  f.store.branch({ action: 'create', branch: 'side', parent: 'main', conversation_id: 'c' });
+  for (const branch of ['job', 'deep']) f.store.branch({ action: 'create', branch, goal: branch, problem: 'P', conversation_id: 'c' });
+  f.store.branch({ action: 'create', branch: 'side', goal: 'side', problem: 'P', parent: 'main', conversation_id: 'c' });
   const key = (branch) => activeWiki(f.dir, 'demo', branch)?.wiki;
   assert.deepEqual(['main', 'job', 'deep', 'side'].map(key), ['', '', '', '']);
   f.put('root', '---\nbranch: job\n---\nTASK', 'b-task');
@@ -205,7 +205,7 @@ test('confirm refuses what it cannot seal, and writes nothing', () => {
 
 test('the index lost or broken: each wiki, whenever it is next opened, takes its approvals from its seals and says so once', () => {
   const f = fixture({ root: 'R', a: section('- a') });
-  f.store.branch({ action: 'create', branch: 'job', conversation_id: 'c' });
+  f.store.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'c' });
   f.put('root', '---\nbranch: job\n---\n' + section('- t'), 'task');
   f.check();
   f.check('job');
@@ -257,7 +257,7 @@ test('a lone root loses its approved section and seal, then the database: warn o
 
 test('a lone task root warns once even after the session wiki rebuilt the damaged database', () => {
   const f = fixture({ root: 'A' });
-  f.store.branch({ action: 'create', branch: 'job', conversation_id: 'c' });
+  f.store.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'c' });
   f.put('root', '---\nbranch: job\n---\nB', 'task');
   assert.equal(f.check().text, '');
   assert.equal(f.check('job').text, '');
@@ -433,7 +433,7 @@ test('read and pack: the documents above whole, the criteria referred to, with w
 const tail = (f, host = 'claude') => JSON.parse(fs.readFileSync(tailFile(f.dir, host, 'c'), 'utf8'));
 test('a notice: once for the same problems, only where its wiki is open, one dropped is not counted as given', () => {
   const f = fixture({ root: 'R [[gone]]' });
-  f.store.branch({ action: 'create', branch: 'job', conversation_id: 'c' });
+  f.store.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'c' });
   f.store.branch({ action: 'attach', branch: 'main', conversation_id: 'c' });
   f.put('root', '---\nbranch: job\n---\nT [[lost]]', 'task');
   const openWiki = () => f.store.openWiki('c'),
@@ -541,7 +541,7 @@ for (const [host, h] of Object.entries(hosts))
 
 test('load and the growth notice: the root as it is now; a long one to its first 1,800 characters with its path', () => {
   const f = fixture({ root: `ROOT-TEXT ${'가'.repeat(1700)}` });
-  f.store.branch({ action: 'create', branch: 'job', conversation_id: 'c' });
+  f.store.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'c' });
   f.put('root', `---\nbranch: job\n---\nTASK-TEXT [[gone]] ${'가'.repeat(2000)}END`, 'task');
   const loaded = f.store.load({ name: 'demo', conversation_id: 'c' });
   assert.match(loaded, /===== wiki\/task\/root\.md =====[\s\S]*TASK-TEXT[\s\S]*위키 점검: root 2,\d+자\(권장 1,800자\) · 끊어진 링크 1/);

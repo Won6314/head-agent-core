@@ -90,14 +90,14 @@ for (const host of ['claude', 'codex'])
         next: 'main next',
         conversation_id: 'person',
       });
-      s.branch({ action: 'create', branch: 'parent', conversation_id: 'person' });
+      s.branch({ action: 'create', branch: 'parent', goal: 'parent', problem: 'P', conversation_id: 'person' });
       s.save({ branch: 'parent', files: [],
         summary: 'inherited is not the purpose',
         history: 'parent body',
         next: 'parent next',
         conversation_id: 'person',
       });
-      s.branch({ action: 'create', branch: 'job', conversation_id: 'person' });
+      s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'person' });
       assert.ok(
         start('person').parts.recovery.startsWith(
           intro + recent + '3. 지금 할 일: 최근 대화에서 사용자가 마지막으로 정한 일을 찾는다.',

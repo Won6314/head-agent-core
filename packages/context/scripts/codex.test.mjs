@@ -144,7 +144,7 @@ test('Codex start: core whole, the server instructions, the work session and con
   setup(dir);
   const s = sessions(dir, { host: 'codex' });
   s.create({ name: 'demo', context: 'CODEX DIRECTION', conversation_id: 'seed' });
-  s.branch({ action: 'create', branch: 'work', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'work', goal: 'work', problem: 'P', conversation_id: 'seed' });
   s.save({ branch: 'work', files: [], summary: 'S1', history: 'B1', next: 'N1', conversation_id: 'seed' });
   const first = codexStart(dir, { id: 't1', data });
   assert.equal(first.core, core);
@@ -173,7 +173,7 @@ test('Codex start hook: one process gives core, instructions, session, context, 
   setup(dir);
   const s = sessions(dir, { host: 'codex' });
   s.create({ name: 'demo', context: 'START DIRECTION', conversation_id: 'seed' });
-  s.branch({ action: 'create', branch: 'work', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'work', goal: 'work', problem: 'P', conversation_id: 'seed' });
   s.save({
     branch: 'work',
     files: [],

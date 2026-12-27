@@ -111,7 +111,7 @@ test('every start and load puts the pinned documents in once, beside context.md 
   assert.ok(begun.findIndex((p) => p.startsWith('(고정 문서')) === begun.findIndex((p) => p.startsWith('# 작업 세션')) + 1);
   const s = sessions(dir);
   whole(s.load({ name: 'demo', conversation_id: 'x' }), 'load');
-  assert.doesNotMatch(s.branch({ action: 'create', branch: 'job', conversation_id: 'x' }), /A-TEXT/);
+  assert.doesNotMatch(s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'x' }), /A-TEXT/);
   assert.match(s.create({ name: 'other', context: '---\npins:\n  - none.md\n---\n# other\n\n방향', conversation_id: 'y' }), /# other[\s\S]*\(파일 없음 — none\.md\)/);
   assert.match(s.list(), /- demo — DIRECTION-1/);
 });
@@ -121,10 +121,12 @@ test('resume: what changed outside, late to-dos, where the work stands and the o
   const env = { HEAD_CONTEXT_SESSION: 'demo' };
   claudeStart(dir, 'startup', env);
   const s = sessions(dir);
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'c' });
   s.save({ branch: 'job', files: [], summary: 'JOB-SAVED', history: 'JOB-BODY', next: 'JOB-NEXT', conversation_id: 'c' });
   const quiet = claudeStart(dir, 'resume')[0];
   assert.doesNotMatch(quiet, /바뀜|바뀐 고정 문서|할 일/);
   s.load({ name: 'demo', conversation_id: 'other' });
+  s.branch({ action: 'create', branch: 'side', goal: 'side', problem: 'P', conversation_id: 'other' });
   s.save({ branch: 'side', files: [], summary: 'SIDE-SAVED', history: 'b', next: 'SIDE-NEXT', conversation_id: 'other' });
   put('context.md', fs.readFileSync(path.join(dir, '.head/sessions/demo/context.md'), 'utf8').replace('DIRECTION-1', 'DIRECTION-2'));
   put('work/a.md', 'A-CHANGED');
@@ -143,7 +145,10 @@ test('a resume block over the budget: the branches and the map give way, then th
   const { dir, put } = fixture([]);
   const s = sessions(dir);
   s.load({ name: 'demo', conversation_id: 'c' });
-  for (let i = 0; i < 40; i++) s.save({ branch: `b${i}`, files: [], summary: '요약 '.repeat(40) + i, history: 'x', next: '다음 '.repeat(40), conversation_id: 'c' });
+  for (let i = 0; i < 40; i++) {
+    s.branch({ action: 'create', branch: `b${i}`, goal: `b${i}`, problem: 'P', conversation_id: 'c' });
+    s.save({ branch: `b${i}`, files: [], summary: '요약 '.repeat(40) + i, history: 'x', next: '다음 '.repeat(40), conversation_id: 'c' });
+  }
   const block = () => resumePart(dir, { session: 'demo', stem: 'b39' }, { host: 'claude', id: 'c' });
   put('context.md', 'C'.repeat(4000));
   let r = block();

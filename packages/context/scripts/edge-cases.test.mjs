@@ -16,7 +16,7 @@ test('exact anchor survives a later duplicate legacy timestamp and index rebuild
   const stamp = '2026-10-13T00:00:00.000Z',
     entry = (name) => `## ${stamp} work:old\n\n요약: ${name}\n\n${name}\n\n다음: next\n\n`;
   fs.writeFileSync(file, entry('first') + entry('second'));
-  s.branch({ action: 'create', branch: 'frozen', parent: '메인', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'frozen', goal: 'frozen', problem: 'P', parent: '메인', conversation_id: 'c' });
   assert.match(fs.readFileSync(file, 'utf8'), /갈래-ID: demo\/main@2026-10-13T00:00:00.000Z#2/);
   fs.appendFileSync(file, entry('late duplicate'));
   const inherited = () => withGraph(dir, (g) => g.recent('demo', 'frozen', 0).map((e) => e.summary));

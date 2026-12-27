@@ -105,7 +105,14 @@ function verify({ token, request, returned }) {
 
 function runCreate() {
   for (let i = 0; i < 8; i++) {
-    api.branch({ action: 'create', branch: 'b' + i, parent: 'main', conversation_id: 'w' + id });
+    api.branch({
+      action: 'create',
+      branch: 'b' + i,
+      goal: 'b' + i,
+      problem: 'P',
+      parent: 'main',
+      conversation_id: 'w' + id,
+    });
     api.load({ branch: 'main', conversation_id: 'w' + id });
   }
   process.disconnect();

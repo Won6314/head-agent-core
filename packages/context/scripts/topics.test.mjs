@@ -47,7 +47,7 @@ test('unconnected conversation gets one line; list gives name, first sentence, n
     /- Only when proposing a work session, check `list` — if a work session fits, give that name; if none does, give a new name\./,
   );
   assert.doesNotMatch(out, /열린 작업 브랜치/);
-  api.branch({ action: 'create', branch: 'fix', conversation_id: 'a' });
+  api.branch({ action: 'create', branch: 'fix', goal: 'fix', problem: 'P', conversation_id: 'a' });
   assert.match(api.list(), /- login-fix — [^\n]+ \(열린 작업 브랜치 1개\)/);
 });
 

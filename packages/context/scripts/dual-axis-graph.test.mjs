@@ -298,17 +298,20 @@ const project = () => {
   const read = (args, id) => call('read', { branch: null, ...args }, id);
   call('create', { name: 'one', context: '# one\n\n방향' }, 'a');
   call('create', { name: 'two', context: '# two\n\n방향' }, 'ab');
-  return { dir, s, call, save, read };
+  const open = (id, branch, goal = branch) => call('branch', { action: 'create', branch, goal, problem: 'P' }, id);
+  return { dir, s, call, open, save, read };
 };
 
 test('read conversation: this one exactly, another by ID or its beginning, over every session or one', () => {
-  const { dir, save, read, call } = project();
+  const { dir, open, save, read, call } = project();
   save('ab', null, 'ab메인');
   // Before its first save, this conversation is not another one its ID begins.
   for (const args of [{}, { id: 'current' }, { id: '' }, { name: 'two' }])
     assert.equal(read({ action: 'conversation', ...args }, 'a'), '# 대화: claude:a\n(저장한 기록 없음)');
   assert.throws(() => read({ action: 'conversation' }), /이 대화의 ID를 알 수 없습니다/);
-  save('a', 'A', 'A1', { goal: 'A 목표' });
+  open('a', 'A', 'A 목표');
+  save('a', 'A', 'A1');
+  open('a', 'B');
   save('a', 'B', 'B1');
   save('a', 'B', 'B끝', { recap: 'B 결론' });
   call('load', { name: 'two' }, 'a');
@@ -347,12 +350,13 @@ test('read conversation: this one exactly, another by ID or its beginning, over 
 });
 
 test('read branch: a branch or main with who worked on it, and refusals', () => {
-  const { dir, save, read, call } = project();
-  save('a', 'A', 'A1', { goal: 'A 목표' });
+  const { dir, open, save, read, call } = project();
+  open('a', 'A', 'A 목표');
+  save('a', 'A', 'A1');
   call('load', { name: 'one', branch: 'A' }, 'ab');
   save('ab', 'A', 'A2');
   save('a', 'A', 'A3');
-  call('branch', { action: 'create', branch: 'empty', parent: 'main' }, 'a');
+  call('branch', { action: 'create', branch: 'empty', goal: 'empty', problem: 'P', parent: 'main' }, 'a');
   // Another conversation, on main, drops the empty branch: the entry is main's and its own.
   call('load', { name: 'one', branch: 'main' }, 'ab');
   call('branch', { action: 'abandon', branch: 'empty', reason: '필요 없음' }, 'ab');
@@ -387,9 +391,11 @@ test('read branch: a branch or main with who worked on it, and refusals', () => 
 });
 
 test('read branch without a branch: one session, or the whole project without a connection', () => {
-  const { dir, save, read } = project();
+  const { dir, open, save, read } = project();
   session(dir, 'none');
+  open('a', 'A');
   save('a', 'A', 'A1');
+  open('a', 'B');
   save('a', 'B', 'B1');
   save('a', 'B', 'B끝', { recap: 'r' });
   save('ab', null, 'two1');
@@ -542,12 +548,13 @@ test('a session not converted: its index lines are left out of every count, one 
 });
 
 test('moves: no step writes it, and a connection that has it loses it at the next one', () => {
-  const { dir, s, call, save } = project();
+  const { dir, s, call, open, save } = project();
+  open('a', 'A');
   const file = path.join(dir, '.head/state/conversations/claude-a.json');
   const steps = [
     () => call('load', { name: 'one' }, 'a'),
     () => save('a', 'A', 'A1'),
-    () => call('branch', { action: 'create', branch: 'B' }, 'a'),
+    () => call('branch', { action: 'create', branch: 'B', goal: 'B', problem: 'P' }, 'a'),
     () => save('a', 'B', 'B1'),
     () => call('branch', { action: 'abandon', reason: 'r' }, 'a'),
     () => save('a', 'A', 'A끝', { recap: 'r' }),

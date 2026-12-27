@@ -66,7 +66,7 @@ function project() {
 const connect = (dir, host, id, name = 's1') => {
   const s = sessions(dir, { host });
   s.load({ name, conversation_id: id });
-  s.branch({ action: 'create', branch: `${host}-${id}`, conversation_id: id });
+  s.branch({ action: 'create', branch: `${host}-${id}`, goal: 'G', problem: 'P', conversation_id: id });
 };
 // A member's line from before tracks: no work branch, its conversation on main. It may be 끝남 and is told by its role.
 const oldLine = (dir, role, address) => {
@@ -304,7 +304,7 @@ test('T7 a spawned place is filled by the first start hook (HEAD_CONTEXT_TF_SLOT
   assert.equal(first.stderr, '');
   assert.match(
     first.text,
-    /^# 관리 TF 구성원\n이 대화는 관리 TF '하나'의 구성원이고 맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 이 대화는 아직 자기 작업 브랜치가 없다\. 다음 저장 때 branch에 새 이름을 주어 연다\. 그러면 관리자의 명단에 적힌다\.\n- 관리자는 s1\/메인의 대화다\. 지금 관리자 주소: claude:m1 \(바뀌었을 수 있으면 `node [^`]+\/scripts\/tf\.mjs address 관리자`로 다시 받는다\)\.\n- 결과·막힘·질문은 관리자에게 보고한다\. 주소는 대화 목록의 보낼 곳\(uds:…\)과 claude:<id> 꼴 둘 다 된다\. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다\(목록에 없으면 위 주소\)\./,
+    /^# 관리 TF 구성원\n이 대화는 관리 TF '하나'의 구성원이고 맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 이 대화는 아직 자기 작업 브랜치가 없다\. 맡은 일의 목표로 새 브랜치를 선언한다\(branch create\)\. 그러면 관리자의 명단에 적힌다\.\n- 관리자는 s1\/메인의 대화다\. 지금 관리자 주소: claude:m1 \(바뀌었을 수 있으면 `node [^`]+\/scripts\/tf\.mjs address 관리자`로 다시 받는다\)\.\n- 결과·막힘·질문은 관리자에게 보고한다\. 주소는 대화 목록의 보낼 곳\(uds:…\)과 claude:<id> 꼴 둘 다 된다\. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다\(목록에 없으면 위 주소\)\./,
   );
   const filled = read(dir, 'tf1');
   assert.equal(filled.members[0].id, 'new-x');
@@ -529,7 +529,7 @@ test('T10 spawn refused: first-run questions left (E12), session and prompt (E13
   deps.startNew = () => new Error('시험 실패');
   try {
     assert.throws(
-      () => actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '작업', session: 's1', branch: 'w20', prompt: '해 줘' }),
+      () => actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '작업', session: 's1', branch: 'w20', goal: 'G', problem: 'P', prompt: '해 줘' }),
       (e) => e.code === 'E15' && e.message === '띄우지 못했습니다: 시험 실패. 줄은 막힘으로 남겼습니다. 고친 뒤 spawn --role로 다시 붙이세요.',
     );
   } finally {
@@ -1296,14 +1296,14 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
     assert.equal(
       actions.spawn(
         { host: 'claude', id: 'm1', project: dir },
-        { role: '가벼운 일', session: 's1', branch: 'w22', prompt: '해 줘', model: 'haiku', effort: 'low' },
+        { role: '가벼운 일', session: 's1', branch: 'w22', goal: 'G', problem: 'P', prompt: '해 줘', model: 'haiku', effort: 'low' },
       ),
       "띄우는 중: '가벼운 일'(모델 haiku · 추론 low). 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다. 그 앱이 이 이름을 모르면 첫 턴이 실패해 줄이 막힘으로 남고 이 대화로 까닭이 옵니다.",
     );
-    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', branch: 'w23', prompt: '해 줘' });
+    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', branch: 'w23', goal: 'G', problem: 'P', prompt: '해 줘' });
     actions.spawn(
       { host: 'claude', id: 'm1', project: dir },
-      { role: '강도만', session: 's1', branch: 'w24', prompt: '해 줘', effort: 'high' },
+      { role: '강도만', session: 's1', branch: 'w24', goal: 'G', problem: 'P', prompt: '해 줘', effort: 'high' },
     );
   } finally {
     deps.startNew = was;
@@ -1356,7 +1356,7 @@ test('after a compact or /clear the first steps lead a manager, and only a manag
 test('0.10.5 the skill: one broad line on choosing a model, no model named there or in the manager instructions', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(skill, /`spawn --session <work session> --branch <work branch> \[--role <role>\] .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
+  assert.match(skill, /`spawn --session <work session> --branch <work branch> \(--goal <[^>]+> \| --ongoing <[^>]+>\) --problem <[^>]+> .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
   assert.match(
     skill,
     /^- Choose the model and reasoning effort to match the weight of the work; if the user named a model, follow it as stated; if you cannot judge, give neither \(it starts with the app's default\)\./m,

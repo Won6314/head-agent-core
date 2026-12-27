@@ -31,20 +31,31 @@ const setup = () => {
       },
       id,
     );
+  const open = (branch, goal = branch, id = 'c') =>
+    call('branch', { action: 'create', branch, goal, problem: 'P' }, id);
   const text = () => fs.readFileSync(path.join(dir, '.head/sessions/demo/history.md'), 'utf8');
   const header = (name) => branchHeader(branchBlocks(text()).find((b) => b.name === name).body);
-  return { dir, s, call, save, text, header, at: (id = 'c') => s.connection(id).branch };
+  return { dir, s, call, open, save, text, header, at: (id = 'c') => s.connection(id).branch };
 };
 const trailPart = (text) => /## 이 대화가 거쳐 온 작업 브랜치[\s\S]*?(?=\n\n|$)/.exec(text)?.[0] || '';
 
-test('save opens, moves and closes: a chain of branches merges upward into the nearest open one, and the conversation follows', () => {
-  const { dir, s, call, save, text, header, at } = setup();
+test('a save moves and closes, a name not declared is refused: a chain of branches merges upward into the nearest open one, and the conversation follows', () => {
+  const { dir, call, open, save, text, header, at } = setup();
   save(null, '시작');
-  assert.match(
-    save('A', 'A1', { goal: '로그인 오류를 없앤다' }),
-    /^작업 세션 'demo': 새 작업 브랜치 'A'을 열어\(상위: 메인\) 기록했습니다\.\n요약: A1\n다음: A1 다음$/,
+  const start = text();
+  assert.throws(
+    () => save('A', 'A1'),
+    /작업 브랜치 'A'이 없어 기록하지 않았습니다\. 작업 브랜치는 선언으로만 열립니다\. branch\(action: "create", branch: "A"/,
   );
-  assert.match(save('B', 'B1'), /새 작업 브랜치 'B'을 열어\(상위: A\)/);
+  assert.equal(text(), start);
+  assert.match(
+    open('A', '로그인 오류를 없앤다'),
+    /^작업 브랜치 'A'를 열었습니다\(상위: 메인\)\. 이 대화는 이제 여기에 있습니다\.\n\n/,
+  );
+  assert.match(save('A', 'A1'), /^작업 세션 'demo': 작업 브랜치 'A'에 기록했습니다\.\n요약: A1\n다음: A1 다음$/);
+  assert.match(open('B'), /^작업 브랜치 'B'를 열었습니다\(상위: A\)/);
+  save('B', 'B1');
+  open('C');
   save('C', 'C1');
   assert.deepEqual([header('A').parent, header('B').parent, header('C').parent], ['main', 'A', 'B']);
   assert.deepEqual([header('A').label, header('B').label], ['로그인 오류를 없앤다', 'B']);
@@ -84,12 +95,11 @@ test('save opens, moves and closes: a chain of branches merges upward into the n
     /\n\| \| \* [0-9a-f]{5} [^\n]+ Merge branch 'C'\n\| \| \|\\\n\| \| \| \* [0-9a-f]{5} [^\n]+ C끝 \(C\)\n/,
   );
   for (const summary of ['A1', 'B1', 'C1', '시작']) assert.match(map, new RegExp(` ${summary}`));
-  // A closed branch opens again with a record; a new branch may be opened and closed at once.
+  // A closed branch opens again with a record.
   assert.match(save('A', 'A다시'), /닫힌 작업 브랜치 'A'을 다시 열어 기록했습니다/);
   assert.equal(header('A').status, '열림');
-  assert.match(save('Q', 'Q만', { recap: 'Q 결론' }), /새 작업 브랜치 'Q'[\s\S]*작업 브랜치 'A'에 합쳤습니다/);
-  assert.deepEqual([header('Q').status, header('Q').recap, header('Q').parent], ['끝남', 'Q 결론', 'A']);
   // Dropping a branch goes back up too; only the branch it is on moves the conversation.
+  open('E');
   save('E', 'E1');
   assert.match(
     call('branch', { action: 'abandon', reason: '필요 없음' }),
@@ -104,7 +114,7 @@ test('save opens, moves and closes: a chain of branches merges upward into the n
 });
 
 test('save contract: branch and files are required, null alone is main, and nothing is written on a refusal', () => {
-  const { dir, s, call, save, text, at } = setup();
+  const { dir, s, call, open, save, text, at } = setup();
   save(null, '메인');
   const before = text();
   const base = { summary: 'x', history: 'y' };
@@ -124,20 +134,26 @@ test('save contract: branch and files are required, null alone is main, and noth
   refuse({ ...base, branch: 'N', files: [] }, /recap으로 주세요/);
   refuse({ ...base, branch: 'N', next: 'n', recap: 'r', files: [] }, /recap을 받지 않습니다/);
   refuse({ ...base, branch: null, recap: 'r', files: [] }, /메인 기록에는 recap/);
-  refuse({ ...base, branch: 'N', next: 'n', goal: '두\n줄', files: [] }, /goal는 비어 있지 않은 한 줄/);
+  refuse(
+    { ...base, branch: 'N', next: 'n', goal: '한 줄', files: [] },
+    /^Error: save는 goal을 받지 않습니다\. 기록하지 않았습니다\./,
+  );
   refuse({ ...base, branch: 'N', recap: '상태: 열림', files: [] }, /예약 줄/);
   const marker = '<!-- head-context branch:1 -->';
   refuse({ ...base, history: `a\n${marker}\n# Z`, branch: null, files: [] }, /표지 줄/);
   refuse({ ...base, branch: 'N', recap: `a\n${marker}`, files: [] }, /표지 줄/);
   // A month is an ordinary name now that a branch makes no folder.
+  open('2026-12');
   save('2026-12', 'month');
   assert.equal(at(), '2026-12');
   // create: the same names, and a parent given by name must be open.
-  const create = (args) => () => call('branch', { action: 'create', ...args });
+  const create = (args) => () => call('branch', { action: 'create', goal: 'G', problem: 'P', ...args });
+  assert.throws(create({ goal: '두\n줄', branch: 'K' }), /goal는 비어 있지 않은 한 줄/);
   assert.throws(create({ branch: ' ' }), /이름\(branch\)이 필요합니다/);
   assert.throws(create({ branch: 'null' }), /문자열 'null'은 작업 브랜치 이름으로/);
   assert.throws(create({ branch: 'K', parent: 'null' }), /부모 작업 브랜치 이름으로 쓸 수 없습니다/);
   assert.throws(create({ branch: 'K', parent: 'none' }), /부모 작업 브랜치가 없습니다/);
+  open('P');
   save('P', 'P', { recap: 'P 결론' });
   assert.throws(create({ branch: 'K', parent: 'P' }), /부모 작업 브랜치 'P'은 닫혀 있습니다\(상태: 끝남\)/);
   create({ branch: 'K', parent: 'main', goal: '나란한 일' })();
@@ -149,8 +165,10 @@ test('save contract: branch and files are required, null alone is main, and noth
 });
 
 test('a repeated save writes nothing; a changed recap, or the same close after reopening, does', () => {
-  const { call, save, text, header, at } = setup();
+  const { call, open, save, text, header, at } = setup();
+  open('A');
   save('A', 'A1');
+  open('B');
   save('B', 'B1');
   let before = text();
   assert.match(
@@ -189,12 +207,15 @@ test('a repeated save writes nothing; a changed recap, or the same close after r
 });
 
 test("places: a conversation left on a closed branch goes on at the nearest open one above; the way it went is what its records say, and an older plugin's moves are dropped", () => {
-  const { dir, s, call, save, at } = setup();
+  const { dir, s, call, open, save, at } = setup();
+  open('A');
   save('A', 'A1');
+  open('B');
   save('B', 'B1');
   call('load', { name: 'demo', branch: 'B' }, 'd');
   save('B', 'B끝', { recap: 'r' });
   assert.match(call('read', { action: 'recent', branch: 'A', count: 1 }, 'd'), /A1|B끝/);
+  open('D', 'D', 'd');
   save('D', 'D1', {}, 'd');
   assert.equal(
     withGraph(dir, (g) => g.header('demo', 'D').parent),
@@ -215,21 +236,27 @@ test("places: a conversation left on a closed branch goes on at the nearest open
   assert.match(trailPart(call('load', {})), /이동: A → B → A\n/);
   call('load', { branch: 'D' });
   assert.match(trailPart(call('load', { branch: 'A' })), /이동: A → B → A\n/);
+  open('F');
   save('F', 'F1');
   assert.match(trailPart(call('load', {})), /이동: A → B → A → F\n/);
   assert.equal(at(), 'F');
 });
 
 test('twelve and more branches: one line each at load, start, /clear and compaction, within the hook budget', () => {
-  const { dir, call, save, s } = setup();
-  save('A', 'A1', { goal: '로그인 오류를 없앤다' });
-  save('B', 'B1', { goal: '토큰 갱신' });
+  const { dir, call, open, save, s } = setup();
+  open('A', '로그인 오류를 없앤다');
+  save('A', 'A1');
+  open('B', '토큰 갱신');
+  save('B', 'B1');
   save('B', 'B끝', { recap: 'B 결론: 캐시가 원인\n둘째 줄' });
   save('A', 'A끝', { recap: 'A 결론' });
+  open('D');
   save('D', 'D1');
+  open('E');
   save('E', 'E1');
   call('branch', { action: 'abandon', reason: '필요 없음' });
   for (const name of 'FGHIJKLMN') {
+    open(name);
     save(name, `${name}1`, { history: '긴 본문 '.repeat(300) });
     save(name, `${name}끝`, { recap: `${name} 결론 ${'설명 '.repeat(200)}` });
   }
@@ -267,8 +294,10 @@ test('twelve and more branches: one line each at load, start, /clear and compact
   assert.doesNotMatch(call('read', { action: 'map', name: 'demo', branch: 'D', limit: 0 }, 'stranger'), / B1/);
   // Forty long ones still fit.
   const long = '긴 문장 '.repeat(60).trim();
-  for (let i = 0; i < 28; i++)
-    save(`작업-브랜치-긴-이름-${i}`, `요약 ${i} ${long}`, { goal: long, next: long, history: long });
+  for (let i = 0; i < 28; i++) {
+    open(`작업-브랜치-긴-이름-${i}`, long);
+    save(`작업-브랜치-긴-이름-${i}`, `요약 ${i} ${long}`, { next: long, history: long });
+  }
   const place = { session: 'demo', stem: s.connection('c').branch };
   const { context } = s.parts(place, { budget: HOOK_BUDGET, conversation_id: 'c' });
   assert.ok(context.length <= HOOK_BUDGET, String(context.length));

@@ -12,8 +12,8 @@ Work Session
 - When: an unconnected conversation proposes one when the work looks continuing (start-job), not on a one-off question. The user decides whether to keep it; update working status in context.md in place, and change settled criteria only after user agreement.
 
 Work Branch
-- What: one piece of work opened and closed inside a work session. Several can be open at the same time; closing merges it into the branch it was opened from (main if none) and returns this conversation there.
-- When: open one when starting aligned work that is to be continued (start-job): \`save\` with a new \`branch\` name. If the loaded working context has a work branch to continue, pick it and continue.
+- What: one piece of work with its own goal, inside a work session. Closing it merges it into the branch it was opened from (main if none) and returns this conversation there. Its document has the goal, problem and constraints.
+- When: declare one (\`branch\` \`create\`) when starting aligned work that is to be continued (start-job), or continue one in the loaded context. Goal reached: close it. Work outside the goal: declare another.
 
 Save
 - What: one record on a work branch or main, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
@@ -42,9 +42,10 @@ export const APP_INSTRUCTIONS = {
 - Record tools live on MCP server head-context_session via call_mcp_tool. Core calls:
   - read: {action: "find"|"recent"|"entry"|"map"|"overview"|"files"|"conversation"|"branch", query?, file?, id?, branch: "<name>"|null, name?, count?, limit?, all?}
   - list: {all?}
-  - save: {summary, history, branch: "<name>"|null, files: ["~/..."], goal?, next?, recap?}
+  - save: {summary, history, branch: "<name>"|null, files: ["~/..."], next?, recap?}
+  - branch: {action: "create", branch, goal | ongoing, problem, constraints?}
   - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?, branch?}
-- Sending: send(threadId: <recipient>, prompt). Delivery is started (waking ACP client or registered terminal) or queued (unregistered terminal, desktop app, or no waking client).
+- Sending: send(threadId: <recipient>, prompt).
 - Agent (new context): invoke_subagent (default delegation; returns via send_message).
 - Fork (this whole context): fork_run, where installed, only when needed; starts after this turn, returns as a new input.`,
   claude: `Tools in this app (Claude Code)
@@ -77,9 +78,15 @@ const missing = {
   },
   save: {
     branch:
-      '필수 인자: branch. 기록할 작업 브랜치 이름을 주세요(없는 이름이면 새로 열립니다). 작업 브랜치 없이 메인에 남길 기록만 branch: null입니다. 기록하지 않았습니다.',
+      '필수 인자: branch. 기록할 작업 브랜치 이름을 주세요(없는 이름은 먼저 branch create로 선언합니다). 작업 브랜치 없이 메인에 남길 기록만 branch: null입니다. 기록하지 않았습니다.',
     files:
       '필수 인자: files. 이 기록이 참조하거나 고친 파일을 ~/ 전체 경로로 주세요. 없을 때만 []입니다. 기록하지 않았습니다.',
+  },
+};
+// An argument a tool no longer takes, said with what to do instead.
+const refused = {
+  save: {
+    goal: 'save는 goal을 받지 않습니다. 기록하지 않았습니다. 새 작업 브랜치는 branch(action: "create")로 선언하고, 이미 있는 브랜치면 goal을 빼고 다시 부르세요.',
   },
 };
 // Whether a value is of one JSON Schema type the tools use (arrays are lists of strings).
@@ -140,16 +147,14 @@ export const DEFINITIONS = [
   ],
   [
     'save',
-    'Leaves one record. The conversation that continues this work next reads it. `branch` says where, on every save: a work branch name, or null only when the record belongs to no work branch (main). This conversation moves there. A new name opens that work branch with this record, under the work branch this conversation is on (main if none); give its aim in one line as `goal`. An existing name continues that branch (a closed one is reopened, an abandoned one is refused). `summary` is a one-line summary, and only this line appears in the flow map. `history` is the body. Give `next` as one line only when there is work to continue. `files` is required: every file this record depends on or changed, as full paths starting with `~/`; [] only when there is none. The plugin writes them into the record as a referenced-files line (참조파일), rewriting absolute paths under home and paths relative to the work session folder as `~/` paths. A path that is not found is left as written and reported in the answer. When writing a file in the body too, write the full `~/` path as a link ([name](path)) or in backticks (`path`). `read` find and files follow the referenced files and the files written this way. When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save so long-running work keeps it in view, and note changed sections in `history`. The working context shows the 3 most recent records of the current work branch with their bodies, the other work branches this conversation went through as one line each, and older records only in the flow map. Saving on a work branch without `next` requires `recap` (an overall summary of what was done on that work branch); that save closes the branch, merges it into the branch it was opened from (the nearest open one above, or main), and returns this conversation there. `next` and `recap` cannot be given together.',
+    'Leaves one record. The conversation that continues this work next reads it. `branch` says where, on every save: a work branch name, or null only when the record belongs to no work branch (main). This conversation moves there. The branch must be declared already (`branch` `create`): an unknown name is refused and nothing is written. A closed branch is reopened, an abandoned one is refused. `summary` is a one-line summary, and only this line appears in the flow map. `history` is the body. Give `next` as one line only when there is work to continue. `files` is required: every file this record depends on or changed, as full paths starting with `~/`; [] only when there is none. The plugin writes them into the record as a referenced-files line (참조파일), rewriting absolute paths under home and paths relative to the work session folder as `~/` paths. A path that is not found is left as written and reported in the answer. When writing a file in the body too, write the full `~/` path as a link ([name](path)) or in backticks (`path`). `read` find and files follow the referenced files and the files written this way. When the work maintains a living outline, update and reorganize that outline first, pass its `~/` path in `files` on every save so long-running work keeps it in view, and note changed sections in `history`. The working context shows the 3 most recent records of the current work branch with their bodies, the other work branches this conversation went through as one line each, and older records only in the flow map. Saving on a work branch without `next` requires `recap` (an overall summary of what was done on that work branch); that save closes the branch, merges it into the branch it was opened from (the nearest open one above, or main), and returns this conversation there. `next` and `recap` cannot be given together.',
     {
       summary: string,
       history: string,
       branch: {
         type: ['string', 'null'],
-        description:
-          'Work branch name (a new name opens it). null only when the record belongs to no work branch (main).',
+        description: 'Name of a declared work branch. null only when the record belongs to no work branch (main).',
       },
-      goal: { type: 'string', description: 'Only when `branch` is a new name: its aim in one line.' },
       next: string,
       recap: {
         type: 'string',
@@ -166,12 +171,27 @@ export const DEFINITIONS = [
   ],
   [
     'branch',
-    'Handles work branches without leaving a record; opening or switching with a record is `save` with `branch`. `create` opens a new work branch under the `branch` name (a short name that stands for the work; `goal` is its aim in one line) and places this conversation on it: use it when it must start under another `parent` (`main` for main) than the work branch of this conversation. `attach` continues an existing work branch (another conversation may be on the same one). `abandon` stops, with `reason`, a work branch the user has given up, and leaves that on the branch it was opened from. Moving to another work branch leaves the branch you left open.',
+    'Handles work branches without leaving a record. `create` declares a work branch, and is the only way to open one: give `branch` (a short name that stands for the work), `problem`, and either `goal` or `ongoing`. It writes the document of the branch (branches/<name>.md in the work session folder), places this conversation on the branch, and returns the document. The branch opens under the work branch of this conversation; `parent` (`main` for main) names another. Until the first save on it, the same call again replaces the declaration. After that the goal stays: work with a different goal is a different branch, so close this one (`save` with `recap`) or `abandon` it and declare the new one. The problem and constraints are edited in the document itself, as agreed with the user. An open branch without a document gets one by the same call from a conversation on it. A goal may be sent back with a reason; nothing is opened then, so rewrite it and call again. `attach` continues an existing work branch (another conversation may be on the same one). `abandon` stops, with `reason`, a work branch the user has given up, and leaves that on the branch it was opened from. Moving to another work branch leaves the branch you left open.',
     {
       action: { type: 'string', enum: ['create', 'attach', 'abandon'] },
       branch: string,
       parent: string,
-      goal: { type: 'string', description: 'Only for create: the aim of the new work branch in one line.' },
+      goal: {
+        type: 'string',
+        description:
+          'The one event that ends this work, in one line: who will have done, decided or confirmed what (for example "the user settles which of the two payment flows to build"). Once it has happened it stays true. The line is read by itself, so it says what it is about without the other fields, and it names people and conversations by role ("the manager"). Addresses, what must be kept and what comes after the goal go in `constraints`.',
+      },
+      problem: { type: 'string', description: 'What does not work or is lacking now, in two or three lines.' },
+      constraints: {
+        type: 'string',
+        description:
+          'The scope to keep and what is already settled, a few lines: what is left to other work, what comes after the goal, the address to report to. Steps, findings and file lists go in the records (`save`).',
+      },
+      ongoing: {
+        type: 'string',
+        description:
+          'Instead of `goal`, only for a standing duty the user has assigned with no end: what it keeps taking care of, quoting the user. Each piece of it that has an end is declared as its own branch under this one.',
+      },
       reason: string,
     },
     ['action'],
@@ -302,7 +322,7 @@ export function callTool(store, name, args, conversation_id, project, readOnly =
       (schema.enum && !schema.enum.includes(value)) ||
       (schema.minimum !== undefined && value < schema.minimum)
     )
-      throw new Error(`유효하지 않은 인자: ${key}`);
+      throw new Error(refused[name]?.[key] || `유효하지 않은 인자: ${key}`);
   }
   for (const key of tool.inputSchema.required)
     if (!(key in args)) throw new Error(missing[name]?.[key] || `필수 인자: ${key}`);

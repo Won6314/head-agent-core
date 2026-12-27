@@ -21,7 +21,10 @@ test('a roster from before tracks keeps every current member: marked, on its bra
   s.create({ name: 's1', context: '# s1\n\n시험', conversation_id: 'mgr' });
   const on = (id, branch) => {
     s.load({ name: 's1', conversation_id: id });
-    if (branch) s.save({ branch, next: 'n', files: [], summary: '일', history: 'x', conversation_id: id });
+    if (!branch) return;
+    if (!s.view('s1').branches.some((b) => b.name === branch))
+      s.branch({ action: 'create', branch, goal: branch, problem: 'P', conversation_id: id });
+    s.save({ branch, next: 'n', files: [], summary: '일', history: 'x', conversation_id: id });
   };
   on('mgr', 'managed');
   on('own', 'own-work');
@@ -106,6 +109,7 @@ function team(host = 'claude', me = 'w') {
     tick,
     row: () => T.seated(T.allTfs(dir)[0])[0],
     recent: () => T.allTfs(dir)[0].recent,
+    open: (branch) => (tick(), store(host).branch({ action: 'create', branch, goal: branch, problem: 'P', conversation_id: me })),
     save: (branch, extra = { next: '다음 일' }, [h, id] = [host, me]) => {
       tick();
       if (h !== host || id !== me) store(h).load({ name: 's1', conversation_id: id });
@@ -124,6 +128,7 @@ function team(host = 'claude', me = 'w') {
     letGo: () => actions.wait({ host: 'claude', id: 'mgr', project: dir }, { role: 'job' }),
     close: () => closeLine(dir, 'tf1', t.row().closing.key),
   };
+  t.open('job');
   t.save('job');
   t.record(call.claude(clock, 'Read', {}));
   T.withTf(dir, (ctx) => {
@@ -171,6 +176,7 @@ test('a conversation that must stay is not closed: a manager, one working elsewh
   assert.equal(t.row(), undefined);
   // It went to another branch without saving there.
   t = team();
+  t.open('aside');
   t.save('aside');
   t.load('job');
   t.end();

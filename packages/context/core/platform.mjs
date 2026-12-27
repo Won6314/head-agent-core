@@ -261,3 +261,27 @@ export function runtimeProblem() {
     return error.message;
   }
 }
+// What a process we start must not inherit from whoever started it: who the starter is, which
+// conversation and work session it had, its place in a TF, its app's own markers.
+const DROP = [
+  'HEAD_CONTEXT_PARENT',
+  'HEAD_CONTEXT_SESSION',
+  'HEAD_CONTEXT_TF_SLOT',
+  'HEAD_CONTEXT_PERSON',
+  'HEAD_CONTEXT_CLIENT',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDECODE',
+  'CLAUDE_CODE_SESSION_ID',
+  'CLAUDE_PID',
+  'CLAUDE_CODE_MESSAGING_SOCKET',
+  'CLAUDE_CODE_MESSAGING_TOKEN',
+  'CLAUDE_CODE_SSE_PORT',
+  'CLAUDE_CODE_CHILD_SESSION',
+  'CODEX_THREAD_ID',
+  'CODEX_SESSION_ID',
+];
+export function childEnv(extra = {}, env = process.env) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) if (!DROP.includes(k) && !k.startsWith('ANTIGRAVITY_')) out[k] = v;
+  return { ...out, ...extra };
+}

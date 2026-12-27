@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BRANCH_MARKER, stemSuffix } from './history.mjs';
@@ -58,6 +59,12 @@ export function readState(file, fallback) {
     setAside(file, e);
     return fallback;
   }
+}
+// A path under the home folder as `~/…`, the one form a record's files are written in: it
+// reads the same from any folder and on any computer with the same home layout.
+export function tilde(file) {
+  const rel = path.relative(os.homedir(), file);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join('/')}` : file;
 }
 // The last bytes of a file (all of it when smaller), as text: an app's records grow long and
 // only their end is wanted. Its first line may be cut. null when the file cannot be read.

@@ -185,7 +185,7 @@ for (const host of ['claude', 'codex', 'antigravity'])
     const { dir, s, main } = fixture(host);
     save(s, 'A', 'main', { history: '대화: claude:zzz' });
     assert.equal(parseHistory(fs.readFileSync(main, 'utf8'))[0].conversation, `${host}:A`);
-    s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
+    s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'A' });
     save(s, 'A', 'job', { next: 'continue' });
     save(s, 'A', 'closed', { recap: 'all work' });
     const rows = parseHistory(fs.readFileSync(main, 'utf8'));
@@ -194,7 +194,7 @@ for (const host of ['claude', 'codex', 'antigravity'])
       [['main', 'job', `${host}:A`]],
     );
     assert.ok(rows.filter((r) => r.stem === 'job').every((r) => r.conversation === `${host}:A`));
-    s.branch({ action: 'create', branch: 'drop', conversation_id: 'A' });
+    s.branch({ action: 'create', branch: 'drop', goal: 'drop', problem: 'P', conversation_id: 'A' });
     save(s, 'A', 'drop', { next: 'later' });
     s.branch({ action: 'abandon', reason: 'stop', conversation_id: 'A' });
     assert.equal(parseHistory(fs.readFileSync(main, 'utf8')).at(-1).conversation, `${host}:A`);
@@ -211,7 +211,7 @@ test('alternating conversations: A owns four records, B two, newest first with t
     ['A', 'A3'],
   ])
     save(s, id, summary);
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'A' });
   save(s, 'A', 'A4', { next: 'continue' });
   const a = mapLines(claude(dir, 'A')),
     b = mapLines(claude(dir, 'B'));
@@ -379,9 +379,9 @@ test('chain breadth-first traversal: cycles, 32 cap, transcript precedence, and 
 test('map rendering: latest 15, summary/line caps, cross-session labels, closed and abandoned branches, empty maps', () => {
   const { dir, s } = fixture();
   for (let i = 0; i < 14; i++) save(s, 'A', `record-${i}`);
-  s.branch({ action: 'create', branch: 'closed', conversation_id: 'A' });
+  s.branch({ action: 'create', branch: 'closed', goal: 'closed', problem: 'P', conversation_id: 'A' });
   save(s, 'A', 'closed-save', { recap: 'done' });
-  s.branch({ action: 'create', branch: 'dropped', conversation_id: 'A' });
+  s.branch({ action: 'create', branch: 'dropped', goal: 'dropped', problem: 'P', conversation_id: 'A' });
   save(s, 'A', 'dropped-save', { next: 'more' });
   s.branch({ action: 'abandon', reason: 'stop', conversation_id: 'A' });
   s.create({ name: 'other', context: 'other', conversation_id: 'A' });
@@ -426,7 +426,7 @@ test('recovery blocks: literal compact/clear main and branch, none when unconnec
     assert.equal(blockOf(claude(dir, 'A', source)), `${source === 'clear' ? clearHead : compactHead}\n${mainBody}`);
   assert.equal(claude(dir, 'loose'), '');
   assert.equal(claude(dir, 'loose', 'clear'), '');
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'A' });
   save(s, 'A', 'purpose', { next: 'do this' });
   const branchBody = `${goalStep}\n${recentStep}\n3. 지금 할 일: 마지막 기록의 다음 — do this. 사용자가 정한 일인지 최근 대화에서 확인한다.`;
   for (const source of ['compact', 'clear'])
@@ -546,7 +546,7 @@ test('old record matching never takes a merge or abandon entry: a retried save c
   for (const scenario of ['retry-close', 'abandon-by-B']) {
     const { dir, s } = fixture();
     s.load({ name: 'demo', conversation_id: 'B' });
-    s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
+    s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'A' });
     const summary = scenario === 'retry-close' ? '마무리' : '중간';
     const file = jsonl(path.join(dir, `${scenario}.jsonl`), [tool('A', summary, at), tool('A', summary, at + 1)]);
     if (scenario === 'retry-close') save(s, 'A', summary, { recap: '정리' });
@@ -581,7 +581,7 @@ const startFile = (dir, host, id, value) =>
 
 test('Antigravity start file previous: takes the replaced conversation\'s place, records previous, clear block and its exchanges', () => {
   const { dir, s } = fixture('antigravity');
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'A' });
   save(s, 'A', 'job-first', { next: '이어서 할 일' });
   const before = jsonl(path.join(dir, 'A.jsonl'), [
     { type: 'USER_INPUT', source: 'USER_EXPLICIT', created_at: stamp, content: '<USER_REQUEST>\nASK-BEFORE-MOBILE-CLEAR\n</USER_REQUEST>' },
@@ -605,7 +605,7 @@ test('Antigravity start file previous: takes the replaced conversation\'s place,
   agy(dir, 'N2', 'SessionStart', path.join(dir, 'N2.jsonl'));
   assert.equal(s.connection('N2').branch, 'job');
   s.create({ name: 'other', context: 'other', conversation_id: 'other-seed' });
-  s.branch({ action: 'create', branch: 'side', conversation_id: 'other-seed' });
+  s.branch({ action: 'create', branch: 'side', goal: 'side', problem: 'P', conversation_id: 'other-seed' });
   startFile(dir, 'antigravity', 'N3', { session: 'other', branch: 'side', previous: 'ghost' });
   const ghost = agy(dir, 'N3', 'SessionStart', path.join(dir, 'N3.jsonl'));
   assert.equal(s.connection('N3').session, 'other');
@@ -652,7 +652,7 @@ const codexItem = (type, text, time = stamp) => ({
 
 test('Codex start file previous: every part finds the same place in any order; clear block and the replaced conversation\'s exchanges', () => {
   const { dir, s } = fixture('codex');
-  s.branch({ action: 'create', branch: 'job', conversation_id: 'A' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'A' });
   save(s, 'A', 'job-first', { next: '이어서 할 일' });
   const rollout = jsonl(path.join(dir, 'rollout-A.jsonl'), [
     { type: 'session_meta', payload: { id: 'A' } },
