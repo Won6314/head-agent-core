@@ -237,6 +237,14 @@ const draftOf = (o) =>
       return [key, values.length > 1 ? values.map((v) => `- ${v}`).join('\n') : values[0] || ''];
     }),
   );
+// The board is drawn with the roster; a contract written after that is drawn once more.
+const redraw = (who, name) =>
+  T.quietly(() =>
+    T.withTf(who.project, (ctx) => {
+      const tf = ctx.get(name);
+      if (tf) ctx.render(tf);
+    }),
+  );
 // The contract of a line just made, written once the roster has it (checkSeat's plan); the line goes again when that
 // fails.
 function sealSeat(who, store, { tf, member, undo }, { plan, draft }) {
@@ -249,6 +257,7 @@ function sealSeat(who, store, { tf, member, undo }, { plan, draft }) {
     });
     throw new T.TfError('E0', `계약을 쓰지 못해 묶지 않았습니다(명단은 되돌렸습니다): ${error.message}`);
   }
+  redraw(who, tf.name);
 }
 // The output a member's own track is to reach: of its last merged contract, else what its document says.
 function upperOutput(project, member) {
@@ -433,7 +442,10 @@ export const actions = {
         ? [
             `대화를 남긴 구성원(스스로 도는 대화로 돌아감): ${kept.map((m) => `'${m.role}'`).join(', ')}. 아래 안내를 각 주소로 보내세요.`,
             T.releasedText(done),
-            ...kept.filter((m) => m.id).map((m) => `주소: ${addressOf(m)}`),
+            ...kept
+              .filter((m) => m.id)
+              .flatMap((m) => [`주소: ${addressOf(m)}`, T.releasedNote(who.project, m) && `이 주소에만 덧붙일 글: ${T.releasedNote(who.project, m)}`])
+              .filter(Boolean),
           ]
         : []),
       `현황판: ${T.boardFile(who.project, done.name)}`,
@@ -509,7 +521,7 @@ export const actions = {
     if (T.vacant(member)) return `'${role}'을 명단에서 뺐습니다.${open}`;
     if (gone) {
       const note = `'${role}'을 명단에서만 풀었습니다. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다.${open}`;
-      const text = T.releasedText(was);
+      const text = [T.releasedText(was), T.releasedNote(who.project, member)].filter(Boolean).join('\n');
       return member.id ? `${note}\n\n${text}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.` : `${note}\n\n${text}`;
     }
     const r = closeConversation(who.project, tf.name, member, deps);
@@ -618,6 +630,7 @@ export const actions = {
       onTf(undo);
       T.E.E15(error.message);
     }
+    redraw(who, tf.name);
     // The project may start members its own way (an environment holding the conversations, e.g. mobile chat):
     // its starter gets the request with where and how the conversation starts. Without one: the app's command line.
     const command = tfSpawnCommand(who.project, who.host),
@@ -718,6 +731,7 @@ export const actions = {
       ...more,
     });
     if (act === 'read') return said;
+    redraw(who, tf.name);
     const to = T.vacant(member)
       ? `지금 대화가 없습니다. 이어 가려면 spawn --role ${role} --prompt <첫 지시>입니다.`
       : member.id

@@ -240,3 +240,42 @@ test('a conversation let go before the agreement saves and ends; a resting line 
   t.save('C', 'C', { recap: '끝' });
   assert.equal(t.has('C'), false);
 });
+
+test('nothing shows what the one who subcontracted wrote before the other side is in, nor the member\'s side to a manager that has not written its own', () => {
+  const t = team();
+  t.open('J', 'J', { output: '보이는 아웃풋' });
+  t.open('A', 'A', { output: '보이는 아웃풋' });
+  const { id, said } = t.spawn('T', NEW),
+    old = t.spawn('A', { ...THREE });
+  t.do('J', 'join', { name: 'up' });
+  t.branch('J', 'create', 'J', TAKEN);
+  const files = fs
+    .readdirSync(path.join(t.dir, '.head'), { recursive: true })
+    .filter((f) => !f.includes('contracts') && fs.statSync(path.join(t.dir, '.head', f)).isFile())
+    .map((f) => [f, fs.readFileSync(path.join(t.dir, '.head', f), 'latin1')]);
+  assert.ok(files.some(([f]) => /state[/\\]turn[/\\]new-/.test(f)) && files.some(([f]) => f.endsWith('board.js')));
+  const shown = [
+    said,
+    old.said,
+    ...[id, old.id].flatMap((who) => [
+      T.hookText(t.dir, { host: 'claude', id: who }),
+      t.s.load({ name: 's1', conversation_id: who }),
+      t.branch(who, 'attach', who === id ? 'T' : 'A'),
+      t.branch(who, 'contract', who === id ? 'T' : 'A'),
+      t.do(who, 'status'),
+      t.s.inspect({ action: 'find', query: '비밀', branch: null, conversation_id: who }),
+    ]),
+    T.radarText(T.radarRows(t.dir, T.allTfs(t.dir)[0])),
+    t.do('mgr', 'status'),
+  ];
+  const secret = Buffer.from('비밀').toString('latin1');
+  for (const [f, text] of files) assert.ok(!text.includes(secret), f);
+  for (const text of shown) assert.doesNotMatch(text, /비밀/);
+  // The member's side, before the manager wrote its own: kept from the manager, also one that goes on the branch.
+  t.s.load({ name: 's1', branch: 'J', conversation_id: 'mgr' });
+  for (const text of [t.do('mgr', 'contract', { role: 'J' }), t.branch('mgr', 'contract', 'J'), t.do('mgr', 'status'), t.doc('J')])
+    assert.doesNotMatch(text, /맡은 쪽의 (아웃풋|말씀)|맡은 쪽이 (모르는|뺀) 것/);
+  assert.match(t.do('mgr', 'contract', { role: 'J', ...THREE }), /이제 두 글이 모두 보입니다/);
+  assert.match(t.do('mgr', 'contract', { role: 'J' }), /맡은 쪽의 아웃풋/);
+  assert.match(t.branch('J', 'contract', 'J'), /비밀 말씀/);
+});

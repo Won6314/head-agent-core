@@ -1,4 +1,4 @@
-import { COURSE, DRAFT, DRAFTED } from './test-env.mjs';
+import { COURSE, DRAFT, DRAFTED, beforeContracts } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -273,6 +273,7 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
   ok(tf(dir, 'claude', 'm2', ['promote', '--name', 'tf2']));
   ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:x1']));
+  beforeContracts(dir);
   assert.match(
     refused(tf(dir, 'claude', 'm2', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:x1'])),
     /^그 대화는 관리 TF '하나'에 속해 있습니다/,
@@ -281,11 +282,13 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
   assert.match(released, /^'작업'을 명단에서만 풀었습니다\. 대화는 그대로 두었고/);
   assert.match(released, /관리 TF '하나'에서 풀렸습니다\. 이제 관리자에게 보고하지 않아도 됩니다\.\n\n주소: claude:x1/);
   const added = ok(tf(dir, 'claude', 'm2', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:x1']));
-  assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 이 대화의 트랙은 작업 브랜치 's1\/claude-x1'다\.[^]*\n- .*지금 관리자 주소: claude:m2 /);
+  assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\.\n- 이 대화의 트랙은 작업 브랜치 's1\/claude-x1'다\.[^]*\n- .*지금 관리자 주소: claude:m2 /);
   assert.match(added, /주소: claude:x1\n이 주소로 위 안내를 보내세요\./);
   assert.match(added, /\n- 이 트랙은 이 대화가 전담한다\.[^\n]+\n- 트랙 안에서 단계가 이어지며 [^\n]+하청을 준다\./);
   assert.match(added, /\n- 관리자는 여러 일을 함께 본다\. 과정은 스스로 정하고 결과를 바꾸는 것만 올린다\./);
-  // The line on writing the course is there only while the track's document still waits for it.
+  // Of a track without a contract: its own work goes on, and the line on writing the course is there only while the
+  // document still waits for it.
+  beforeContracts(dir);
   const doc = path.join(dir, '.head/sessions/s1/branches/claude-x1.md'),
     notice = () => T.memberText(dir, read(dir, 'tf2'), read(dir, 'tf2').members[0]),
     unwritten = /'과정'이 비어 있다\./;
@@ -293,6 +296,7 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
   fs.mkdirSync(path.dirname(doc), { recursive: true });
   fs.writeFileSync(doc, '# claude-x1\n\n## 일하는 예상 과정\n**아웃풋**\n가\n**인풋**\n나\n**과정**\n(아직 쓰지 않음)\n');
   assert.match(notice(), unwritten);
+  assert.match(notice(), /맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n/);
   fs.writeFileSync(doc, '# claude-x1\n\n## 일하는 예상 과정\n**아웃풋**\n가\n**인풋**\n나\n**과정**\n조사하고 만든다\n');
   assert.doesNotMatch(notice(), unwritten);
   assert.deepEqual(read(dir, 'tf1').members, []);
@@ -690,6 +694,7 @@ test('status and address: a member reads the status; the manager reaches a membe
   connect(dir, 'codex', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나', '--goal', '목표']));
   ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'codex:b1']));
+  beforeContracts(dir);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'k', '--title', '물음', '--recommend', '예', ...SAID]));
   // A result line of a command-line turn shows in the status.
   fs.mkdirSync(path.join(dir, '.head/state/turn'), { recursive: true });
@@ -1336,9 +1341,9 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
   const bare = JSON.parse(fs.readFileSync(path.join(dir, '.head/state/turn', `new-${plain.slot}.json`), 'utf8'));
   assert.equal('model' in bare || 'effort' in bare, false);
   const status = ok(tf(dir, 'claude', 'm1', ['status']));
-  assert.match(status, /^- 가벼운 일 · s1\/\S+ · 진행 · 띄우는 중 · 작업 todo 0건 · 모델 haiku · 추론 low$/m);
-  assert.match(status, /^- 기본 · s1\/\S+ · 진행 · 띄우는 중 · 작업 todo 0건$/m);
-  assert.match(status, /^- 강도만 · s1\/\S+ · 진행 · 띄우는 중 · 작업 todo 0건 · 추론 high$/m);
+  assert.match(status, /^- 가벼운 일 · s1\/\S+ · 진행 · 띄우는 중 · 계약: 합의 전 · 각자 적는 중 · 작업 todo 0건 · 모델 haiku · 추론 low$/m);
+  assert.match(status, /^- 기본 · s1\/\S+ · 진행 · 띄우는 중 · 계약: 합의 전 · 각자 적는 중 · 작업 todo 0건$/m);
+  assert.match(status, /^- 강도만 · s1\/\S+ · 진행 · 띄우는 중 · 계약: 합의 전 · 각자 적는 중 · 작업 todo 0건 · 추론 high$/m);
   const board = fs.readFileSync(path.join(dir, '.head/tf/tf1/board.js'), 'utf8');
   const rows = JSON.parse(board.slice('tfBoard('.length, board.lastIndexOf(');'))).rows;
   assert.deepEqual(

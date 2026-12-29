@@ -748,7 +748,7 @@ export function sessions(
     if (done.learned) return `합의한 글 ${done.n}에서 아직 모르는 것만 고쳤습니다. 합의는 그대로입니다.`;
     const lower = done.moved ? tracksBelow(project, { host, id: conversation_id }) : [];
     return [
-      `합친 글 ${done.n}을 썼습니다. ${tellManager(line, branch, `합친 글 ${done.n}에 답해 달라고`)}\n답이 없는 것은 합의가 아닙니다. 그때까지 읽고 조사하되 ${done.again ? '바뀐 부분은 ' : ''}만들지 않습니다.`,
+      `합친 글 ${done.n}번을 썼습니다. ${tellManager(line, branch, `합친 글 ${done.n}에 답해 달라고`)}\n답이 없는 것은 합의가 아닙니다. 그때까지 읽고 조사하되 ${done.again ? '바뀐 부분은 ' : ''}만들지 않습니다.`,
       ...(lower.length
         ? [
             `이 트랙의 아웃풋이 바뀌었습니다. 아래 트랙도 다시 맞출지 정하세요: ${lower.map((role) => `'${role}'`).join(', ')} — contract --role <줄> --reopen <까닭>`,
@@ -765,7 +765,7 @@ export function sessions(
       const next = C.goOn(C.ask(c, { question, holds, by, at: nowIso() }));
       return { doc: { questions: next.questions }, next, result: next.questions.at(-1).n };
     });
-    return `물음 ${n}을 문서에 남겼습니다. ${tellManager(line, branch, `물음 ${n}이 있다고`, ` --answer ${n} --text <답>`)}\n걸린 부분은 답이 올 때까지 만들지 않습니다. 물음이 남아 있으면 마감되지 않습니다.`;
+    return `물음 ${n}번을 문서에 남겼습니다. ${tellManager(line, branch, `물음 ${n}이 있다고`, ` --answer ${n} --text <답>`)}\n걸린 부분은 답이 올 때까지 만들지 않습니다. 물음이 남아 있으면 마감되지 않습니다.`;
   };
   const readsContract = ({ branch, conversation_id }) => {
     const { session } = onContract(branch, conversation_id, { writes: false });

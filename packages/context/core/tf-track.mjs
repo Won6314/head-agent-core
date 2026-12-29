@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseHistory, branchBlocks } from './history.mjs';
 import { branchHeader } from './branch-format.mjs';
+import { brief, contractState } from './contract.mjs';
 import { ABANDONED, isMerge, isOpen, openAt } from './lifecycle.mjs';
 import { openTodos, overdue, today } from './todo.mjs';
 import { locations, noSymlink, optionalRead, readError, readLoose, recordFile, validName } from './storage.mjs';
@@ -38,7 +39,8 @@ export function sessionFacts(project, session) {
     return { error: readError(error) };
   }
 }
-// One track: {status, next, last: {at, conversation} | null, recap, todo: {open, due, overdue}}, or {error}. next and
+// One track: {status, next, last: {at, conversation} | null, recap, todo: {open, due, overdue}, contract: {stage, turn,
+// questions: how many wait} | null (core/contract.mjs; never what either side wrote)}, or {error}. next and
 // last are of the newest record on the branch itself (a branch merged into it is none); todo counts the open items
 // tagged with the branch: how many, the earliest date ('' for none), how many are past theirs.
 export function trackFacts(project, { session, branch }) {
@@ -49,7 +51,9 @@ export function trackFacts(project, { session, branch }) {
   try {
     const last = facts.entries.findLast((e) => e.stem === branch && !isMerge(e)),
       todos = facts.todos.filter((t) => t.branch === branch),
-      day = today(locations(project).timezone);
+      { topics, timezone } = locations(project),
+      day = today(timezone),
+      contract = contractState({ dir: path.join(topics, session), branch });
     return {
       status: header.status,
       next: last?.next || '',
@@ -60,6 +64,7 @@ export function trackFacts(project, { session, branch }) {
         due: todos.map((t) => t.due).filter(Boolean).sort()[0] || '',
         overdue: todos.filter((t) => overdue(t, day)).length,
       },
+      contract: contract && brief(contract.state),
     };
   } catch (error) {
     return { error: readError(error) };

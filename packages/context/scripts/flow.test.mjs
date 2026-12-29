@@ -143,7 +143,7 @@ test('Claude start hook: each part is its own output; the work context over the 
   for (const text of Object.values(long)) assert.ok(text.length <= 9000);
   assert.match(
     long.session,
-    /## context\.md \(일부\)\nFLOW DIRECTION [^\n]+\n…\(context\.md 뒷부분 생략 — 전문: [^\n]+\/context\.md\)\n\n## 이 대화의 작업 브랜치: big\n[\s\S]*\n### 목표\nBIG-GOAL\n[\s\S]*\n…\(문서 뒷부분 생략 — 전문: [^\n]+\/branches\/big\.md\)$/,
+    /## context\.md \(일부\)\nFLOW DIRECTION [^\n]+\n…\(context\.md 뒷부분 생략 — 전문: [^\n]+\/context\.md\)\n\n## 이 대화의 작업 브랜치: big\n[\s\S]*\n### 목표\nBIG-GOAL\n[\s\S]*\n…\(문서 뒷부분 생략\. 일하기 전에 전문을 읽는다: [^\n]+\/branches\/big\.md\)$/,
   );
   assert.match(long.context, /\n목표: BIG-GOAL\n/);
 });

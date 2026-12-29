@@ -15,6 +15,7 @@ import {
   today as dayIn,
   STUCK_COUNT,
 } from './todo.mjs';
+import { contractState, onRoster, stateLine } from './contract.mjs';
 import { locations, optionalRead, tilde } from './storage.mjs';
 import { withGraphRead } from './graph.mjs';
 import { contextHash, fixedDocs, parseContext } from './context-file.mjs';
@@ -74,7 +75,8 @@ export function openBranches(g, name) {
 //     branch: its goal, its recap and newest saves.
 // Data only — what the parts mean is in the server instructions. load returns
 // both, the start hook sends them as separate outputs.
-// budget: over it the document gives way first, to its first DOC_CHARS characters, then context.md.
+// budget: over it the document gives way first, to its first DOC_CHARS characters (of one with a contract, what must not be
+// lost put first), then context.md.
 export function sessionPart(g, { name, stem, conversation = true, budget = Infinity }) {
   const folder = path.join(g.topics, name),
     context = g.session(name).context.trim(),
@@ -89,7 +91,7 @@ export function sessionPart(g, { name, stem, conversation = true, budget = Infin
   if (text.length <= budget) return text;
   const place =
       whole.length > DOC_CHARS
-        ? `${whole.slice(0, DOC_CHARS)}\n…(문서 뒷부분 생략 — 전문: ${tilde(docFile(folder, stem))})`
+        ? `${placeBlock(g, name, stem, { first: true }).slice(0, DOC_CHARS)}\n…(문서 뒷부분 생략. 일하기 전에 전문을 읽는다: ${tilde(docFile(folder, stem))})`
         : whole,
     shorter = render('전체', context, place);
   if (shorter.length <= budget) return shorter;
@@ -98,12 +100,22 @@ export function sessionPart(g, { name, stem, conversation = true, budget = Infin
   return render('일부', context.slice(0, room) + tail, place);
 }
 // The work branch a conversation is on, as it is told: its document, or one line for main and a branch without one.
-export function placeBlock(g, name, stem) {
+// first: of a document with a contract that is to be cut, what must not be lost first.
+export function placeBlock(g, name, stem, { first = false } = {}) {
   if (stem === 'main') return '이 대화의 작업 브랜치: 없음(메인)';
   const header = g.header(name, stem),
     title = `${branchTitle({ name: stem, ...header })}${isOpen(header.status) ? '' : ` (${header.status})`}`;
-  if (header.kind)
-    return docBlock({ title, header, file: docFile(path.join(g.topics, name), stem), time: clock(g.timezone) });
+  if (header.kind) {
+    const dir = path.join(g.topics, name),
+      found = contractState({ dir, branch: stem }),
+      contract = found
+        ? stateLine(found.state, {
+            held: Boolean(onRoster(g.root, { session: name, branch: stem })),
+            day: (at) => dayIn(g.timezone, Date.parse(at)),
+          })
+        : '';
+    return docBlock({ title, header, file: docFile(dir, stem), time: clock(g.timezone), contract, first: first && Boolean(contract) });
+  }
   return [`이 대화의 작업 브랜치: ${title}`, aimLine(stem, header)].filter(Boolean).join('\n');
 }
 // The document of a place as a conversation has seen it (core/turn-tail.mjs seen.doc); null where there is none.

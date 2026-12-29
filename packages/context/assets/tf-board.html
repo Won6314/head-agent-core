@@ -456,12 +456,15 @@
       r.todo && r.todo.due ? '기한 ' + md(r.todo.due) : ''
     ].filter(Boolean).join(' · ');
   }
-  // What a line is about: its work session and branch, its to-dos, and what is off about it. A board.js of an older core
+  // What a line is about: its work session and branch, its contract, its to-dos, and what is off about it. A board.js of an older core
   // has none of these.
   function trackTags(r) {
     var todo = r.todo && r.todo.open ? '작업 todo ' + r.todo.open + (r.todo.overdue ? ' · 기한 지남 ' + r.todo.overdue : '') : '';
+    var contract = r.contract || {};
     return [
       r.place ? [r.place, ''] : null,
+      contract.stage === 'unread' ? ['계약을 읽지 못함', ' bad'] : contract.stage && contract.stage !== 'agreed' ? ['합의 전', ''] : null,
+      contract.questions ? ['물음 ' + contract.questions, ''] : null,
       todo ? [todo, r.todo.overdue ? ' bad' : ''] : null,
       r.worker === 'none' && r.place ? ['대화 없음', ''] : null,
       r.worker === 'away' ? ['대화가 다른 브랜치에 있음', ' bad'] : null,
