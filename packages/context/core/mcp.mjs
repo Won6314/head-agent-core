@@ -18,7 +18,7 @@ Work Branch
 Save
 - What: one record on a work branch or main, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
 - When: leave one when a result or decision arises. Write file paths anywhere in a record as full paths starting with \`~/\`. Every save names its \`branch\` (null only for main) and \`files\` ([] only when none). \`next\`, \`recap\` and the living outline follow the save tool.
-- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. When delegating to a fork or agent, set the result file path by this rule.
+- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. When handing off, set the result file path by this rule.
 
 Read
 - When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`find\` with one or two words from the question, then \`recent\` if nothing matches. \`branch\`: this work branch (its line), or null for the whole session. A living outline that the context links is read first (start-job).

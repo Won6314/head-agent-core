@@ -3,7 +3,7 @@
 작업 세션마다 메인과 작업 브랜치로 기록과 할 일을 남기고, 시작·/clear·압축 때 작업 맥락을 다시 불러온다.
 살아 있는 대화를 작업 세션·작업 브랜치와 묶어 보여 준다. 포크·새 대화·대화 사이 메시지는 호스트(Claude Code) 기능을 그대로 쓴다.
 기준 환경은 이 플러그인만 붙은 Claude Code, Codex(데스크톱 앱 포함), Antigravity CLI·ACP다. 한 패키지에 세 앱의 포장이 있다(`.claude-plugin`, `.codex-plugin`, 루트 `plugin.json`). Codex는 이 패키지에서 Codex가 쓰는 파일만 뽑아 만든 설치 폴더 `packages/context-codex/`를 설치한다(아래 Codex 포장). 세 앱은 프로젝트의 같은 기록을 같이 읽고 쓴다. 플러그인이 따로 띄우는 상주 프로세스는 없다. 사용자가 직접 치는 명령(스킬)은 두지 않는다: 모든 것은 자연어로 하고 모델이 도구를 부른다.
-스킬은 모델이 부르는 셋이다. `start-job`(`skills/start-job`, 호스트 목록에는 `head-context:start-job`)은 일을 시작할 때, `research`(`skills/research`, `head-context:research`)는 판단에 쓸 사실을 모으거나 만드는 법·해결책을 찾기 시작할 때 부른다. start-job을 부르라는 지침은 서버 안내문 첫 줄에, research는 코어 지침의 'Use separate contexts for detailed work' 문단과 start-job 2·4절에서 가리킨다. 조사 스킬은 찾을 것이 정해진 조사는 직접 읽는 것을 기본으로, 무엇이 나올지 모르는 탐색은 서로 모르는 여럿에게 따로, 결과는 항목마다 출처를 달아 원본과 대조하게 한다(0.9.19). `tf-manager`(`skills/tf-manager`, `head-context:tf-manager`, 0.10.0)는 관리 TF를 만들거나 관리자·구성원으로 일할 때 읽는 안내서다(아래 관리 TF).
+스킬은 모델이 부르는 셋이다. `start-job`(`skills/start-job`, 호스트 목록에는 `head-context:start-job`)은 일을 시작할 때, `research`(`skills/research`, `head-context:research`)는 판단에 쓸 사실을 모으거나 만드는 법·해결책을 찾기 시작할 때 부른다. start-job을 부르라는 지침은 서버 안내문 첫 줄에, research는 start-job 2·4절에서 가리킨다. 조사 스킬은 찾을 것이 정해진 조사는 직접 읽는 것을 기본으로, 무엇이 나올지 모르는 탐색은 서로 모르는 여럿에게 따로, 결과는 항목마다 출처를 달아 원본과 대조하게 한다(0.9.19). `tf-manager`(`skills/tf-manager`, `head-context:tf-manager`, 0.10.0)는 관리 TF를 만들거나 관리자·구성원으로 일할 때 읽는 안내서다(아래 관리 TF).
 첫 실행 초기설정은 프로젝트 `.claude/settings.json`에 `env.CLAUDE_CODE_FORK_SUBAGENT="1"`도 넣는다(기본 포크 켜기, 다른 설정은 그대로, 이미 값이 있거나 JSON이 깨졌으면 손대지 않고 알린다).
 첫 실행은 프로젝트마다 한 번씩 묻는 단계들이다(`.head/config.json`의 `first_run.setup·method·survey`, 각각 `done`이나 `never_ask`). 쓰기는 모두 `setup` 도구가 하고 모델은 파일을 직접 쓰지 않는다. 아니오면 "다시는 묻지 않을까요?"를 물어 예일 때만 `never_ask`를 적고, 아니면 다음 시작(시작·/clear)에 다시 묻는다.
 
@@ -71,7 +71,7 @@ Claude Code에서는 `mcp__plugin_head-context_session__<도구>`, Codex에서�
 
 데이터만 담는다. 무슨 뜻인지는 서버 안내문(`core/mcp.mjs` instructions)에 한 번만 있다.
 
-서버 안내문은 공용 부분과 앱별 부분으로 나뉜다. 공용 부분(`instructions`)과 `start-job` 스킬, 도구 설명은 앱의 도구 이름을 쓰지 않고 "이 앱의 보내기 도구", "하위 에이전트를 이 대화의 컨텍스트를 이어받게 부르기(기본 포크)", "하위 에이전트를 새 컨텍스트로 부르기(에이전트)"처럼 쓴다. 앱별 부분(`APP_INSTRUCTIONS`의 "Tools in this app")이 그 앱에서 실제로 부르는 도구를 적는다: Claude Code는 SendMessage(to)·Agent 도구 subagent_type "fork"·다른 subagent_type(브리프는 prompt), Codex는 이 플러그인의 send(threadId, prompt)·spawn_agent fork_turns "all"·"none"(브리프는 message). 각 앱은 공용 부분 뒤에 자기 앱 부분만 받는다(`instructionsFor`; Claude Code는 서버 안내문, Codex는 시작 훅). load는 두 부분을 이어서 돌려준다. Claude Code(2.1.352 실측)는 서버 안내문을 UTF-16 4,096단위 뒤에서 자르므로, 공용 부분은 도구 설명·start-job에 이미 있는 규칙을 되풀이하지 않고 그쪽을 가리킨다(0.10.12). `scripts/instructions.test.mjs`가 앱마다 `instructionsFor(앱)`이 3,800자(JS 길이 = UTF-16 단위)를 넘으면 실패한다.
+서버 안내문은 공용 부분과 앱별 부분으로 나뉜다. 공용 부분(`instructions`)과 `start-job` 스킬, 도구 설명은 앱의 도구 이름을 쓰지 않고 "이 앱의 보내기 도구", 포크(이 대화의 컨텍스트를 이어받음), 위임(문서만 받은 새 에이전트), 하청(트랙을 여는 전담 대화)처럼 쓴다. 앱별 부분(`APP_INSTRUCTIONS`의 "Tools in this app")이 그 앱에서 실제로 부르는 도구를 적는다: Claude Code는 SendMessage(to)·Agent 도구 subagent_type "fork"·다른 subagent_type(브리프는 prompt), Codex는 이 플러그인의 send(threadId, prompt)·spawn_agent fork_turns "all"·"none"(브리프는 message). 각 앱은 공용 부분 뒤에 자기 앱 부분만 받는다(`instructionsFor`; Claude Code는 서버 안내문, Codex는 시작 훅). load는 두 부분을 이어서 돌려준다. Claude Code(2.1.352 실측)는 서버 안내문을 UTF-16 4,096단위 뒤에서 자르므로, 공용 부분은 도구 설명·start-job에 이미 있는 규칙을 되풀이하지 않고 그쪽을 가리킨다(0.10.12). `scripts/instructions.test.mjs`가 앱마다 `instructionsFor(앱)`이 3,800자(JS 길이 = UTF-16 단위)를 넘으면 실패한다.
 
 ```
 # 작업 세션: <이름>                    ← 작업 세션 부분: 반드시 들어온다

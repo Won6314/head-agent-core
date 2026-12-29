@@ -20,7 +20,7 @@ Sweeping multiple files, long codebases, or raw logs inside the main conversatio
 
 **Scope**
 - Used for: when HEAD looks in the primary sources for facts to use in a judgment, a plan, or an answer.
-- Not used for: exploration where no one knows what will turn up (Section 2). Implementation, review, and producing a set deliverable (whether to delegate those follows the execution mode in start-job, Section 4).
+- Not used for: exploration where no one knows what will turn up (Section 2). Implementation, review, and producing a set deliverable (who does those follows start-job, Section 4).
 
 ## 2. Exploration Where No One Knows What Will Turn Up Is Delegated Separately to Several
 
