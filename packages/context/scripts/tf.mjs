@@ -338,7 +338,10 @@ export const actions = {
       if (left?.member) T.E.E69(tf, left);
       if (other) T.E.E2(other.tf, other.member, true);
       const place = placeOf(who.project, who.host, who.id);
-      const onNew = (track) => (plan = store.checkSeat({ ...track, join: true }));
+      const onNew = (track) => {
+        T.requireAgreed(who.project, ctx.tfs, tf, { joining: true });
+        plan = store.checkSeat({ ...track, join: true });
+      };
       return { tf, ...T.seat(ctx, tf, { role, host: who.host, id: who.id, place, how: 'joined', onNew }) };
     });
     const { tf, member, fresh } = placed;
@@ -446,14 +449,18 @@ export const actions = {
     if (!bound) T.E.E8(o.conversation);
     if (!bound.session || !store.names().includes(bound.session)) T.E.E25();
     const draft = draftOf(o);
-    let plan;
+    let plan,
+      reopened = '';
     const placed = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
       if (to.host === who.host && to.id === who.id) T.E.E9();
       const other = T.otherSeat(ctx.tfs, tf, to.host, to.id);
       if (other) T.E.E10(other.tf);
       const place = placeOf(who.project, to.host, to.id);
-      const onNew = (track) => (plan = store.checkSeat({ ...track, ...draft }));
+      const onNew = (track) => {
+        reopened = T.requireAgreed(who.project, ctx.tfs, tf);
+        plan = store.checkSeat({ ...track, ...draft });
+      };
       return { tf, ...T.seat(ctx, tf, { role, host: to.host, id: to.id, place, how: 'bound', move: true, onNew }) };
     });
     const { tf, member, fresh } = placed;
@@ -473,6 +480,7 @@ export const actions = {
             ? DRAFT_UNUSED(unused, member.role).trim()
             : `${unused.map((key) => `--${key}`).join('·')}은 쓰지 않았습니다. 이미 있는 줄이고 계약이 없습니다.`
           : '',
+        reopened,
       ].filter(Boolean);
     return [`${seatedText(who, tf, member)}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.`, ...after].join('\n\n');
   },
@@ -552,7 +560,7 @@ export const actions = {
   },
   // A new track (--session and --branch), or a new conversation for one there already (--role alone).
   spawn(who, o) {
-    const { seat: own } = T.withTf(who.project, (ctx) => mine(ctx, who, PROMOTE_FIRST));
+    const { tf: into, seat: own } = T.withTf(who.project, (ctx) => mine(ctx, who, PROMOTE_FIRST));
     if (guide(who.project, { host: who.host })) T.E.E12();
     const prompt = o.prompt;
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 100000) T.E.E14();
@@ -563,6 +571,7 @@ export const actions = {
     const resume = !given(o.session) && !given(o.branch);
     if (resume ? !given(o.role) : !given(o.session) || !given(o.branch)) T.E.E47();
     if (Object.hasOwn(o, 'input')) T.E.E73();
+    const reopened = resume ? '' : T.requireAgreed(who.project, T.allTfs(who.project), into);
     const store = sessions(who.project, { host: who.host });
     const track = resume ? null : { session: String(o.session), branch: validName(String(o.branch).trim()) };
     if (track && !store.names().includes(track.session)) T.E.E13(track.session);
@@ -653,6 +662,7 @@ export const actions = {
         ? ` 작업 브랜치 '${session}/${branch}'은 이미 있어 ${unused.map((key) => `--${key}`).join('·')}를 쓰지 않았습니다.`
         : '',
       goesOn && drafted.length ? DRAFT_UNUSED(drafted, role) : '',
+      reopened && ` ${reopened}`,
     ].join('');
     const asked = T.modelLine(chosen);
     if (command) {

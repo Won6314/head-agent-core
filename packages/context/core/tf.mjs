@@ -17,7 +17,7 @@ import {
 import { locked, hold, heldBy } from './lock.mjs';
 import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
 import { courseMissing, docFile } from './branch-doc.mjs';
-import { FIELD_NAME, contractState } from './contract.mjs';
+import { FIELD_NAME, contractState, nextStep, stageText } from './contract.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
@@ -310,6 +310,12 @@ export const E = {
       'E73',
       '--input은 받지 않습니다. 띄우지 않았습니다. 설명(--prompt)에는 무슨 일이 있었는지, 사용자 말씀 원문, 볼 자료를 적습니다. 그 가운데 이 계약의 근거로 삼은 말씀은 --words에도 적습니다. --words는 맡은 대화가 자기 글을 낼 때까지 보이지 않습니다.',
     ),
+  // role: the track whose contract is not agreed on; joining: the TF asked for is its manager's, not this conversation's.
+  E74: ({ role, stage, next, joining }) =>
+    fail(
+      'E74',
+      `${joining ? '이 TF의 관리자가 맡은 트랙' : '이 트랙'} '${role}'의 계약이 합의 전(${stage})이라 새 하청을 받지 않았습니다. ${next}.`,
+    ),
   E75: (role) => fail('E75', `'${role}'에는 계약이 없습니다. 계약이 들어오기 전에 맡긴 일입니다.`),
   E76: (agreed) =>
     fail(
@@ -477,6 +483,22 @@ export const tracksBelow = (project, { host, id }) =>
 // The contract of a line, {contract, state, text}, or null.
 export const contractOf = (project, { session, branch }) =>
   branch ? contractState({ dir: path.join(locations(project).topics, validName(session)), branch }) : null;
+// A new line in a TF below a track: refused while the contract of that track was never agreed on (E74). Returns what is
+// said when it was and has been reopened since ('' else).
+export function requireAgreed(project, tfs, tf, { joining = false } = {}) {
+  const above = lineAbove(tfs, tf),
+    state = above?.member ? contractOf(project, above.member)?.state : null;
+  if (!state) return '';
+  const { role } = above.member;
+  if (state.error) fail('E74', `${state.error}. 새 하청을 받지 않았습니다.`);
+  if (!state.everAgreed) {
+    const next = joining ? '그 계약이 합의된 뒤 다시 하세요' : nextStep(state, address(managerNow(tfs, above.tf)));
+    E.E74({ role, stage: stageText(state), next, joining });
+  }
+  return state.stage === 'agreed'
+    ? ''
+    : `트랙 '${role}'의 계약은 풀려 있습니다: ${state.why}. 바뀐 부분에 걸린 하청이면 주지 마세요.`;
+}
 export const trackDocument = (project, { session, branch }) =>
   optionalRead(docFile(path.join(locations(project).topics, validName(session)), branch));
 // Whether one of these conversations ({host, id}: one and those it replaced) manages an open TF. A TF that cannot be

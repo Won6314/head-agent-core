@@ -70,9 +70,11 @@ function team({ lower = true } = {}) {
   t.on('W', 'S');
   t.do('mgr', 'promote', { name: 'upper' });
   t.do('mgr', 'add', { conversation: 'claude:M', ...DRAFT });
+  beforeContracts(dir);
   if (lower) {
     t.do('M', 'promote', { name: 'lower' });
     t.do('M', 'add', { conversation: 'claude:W', ...DRAFT });
+    beforeContracts(dir);
   }
   return t;
 }
@@ -131,7 +133,7 @@ test('a line taken off by an older core: the same branch opened again takes the 
   const t = team();
   t.put('upper', (tf) => (tf.members = []));
   assert.equal(t.manager(), null);
-  const next = t.spawn({ session: 's1', branch: 'T' });
+  const next = t.spawn({ session: 's1', branch: 'T', ...DRAFT });
   next.land();
   assert.equal(t.read('lower').manager.id, next.id);
   const k = team();

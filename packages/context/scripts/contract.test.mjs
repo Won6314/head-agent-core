@@ -165,3 +165,78 @@ test('only the last merged contract is agreed on, by its number; reopened, the s
   t.do('mgr', 'contract', { role: 'T', agree: '3' });
   assert.deepEqual([t.contract('T').reopened, t.contract('T').merged.length], [null, 3]);
 });
+
+test('at each stage: what a save, the closing save and a new subcontract come to, and a refusal writes nothing', () => {
+  const t = team();
+  t.open('other', 'other');
+  const { id } = t.spawn('T', NEW);
+  t.do(id, 'promote', { name: 'low' });
+  const below = () => {
+    t.refuse(() => t.do(id, 'spawn', { session: 's1', branch: 'S', prompt: 'x', ...NEW }), code('E74'));
+    t.refuse(() => t.do(id, 'add', { conversation: 'claude:other', ...THREE }), code('E74'));
+    t.refuse(() => t.do('other', 'join', { name: 'low' }), code('E74'));
+  };
+  const stage = (re) => {
+    t.refuse(() => t.save(id, 'T', { recap: '끝' }), re);
+    below();
+  };
+  t.refuse(() => t.save(id, 'T'), /글도 물음도 없어 기록하지 않았습니다/);
+  stage(/합의 전\(각자 적는 중\)이라 마감하지/);
+  t.branch(id, 'ask', 'T', { question: '무엇?', holds: '그것' });
+  t.save(id, 'T');
+  t.branch(id, 'create', 'T', { ...TAKEN, course: '과정' });
+  t.save(id, 'T');
+  stage(/맡은 쪽이 합칠 차례[^]*merge를 부르세요/);
+  t.merge(id, 'T');
+  t.save(id, 'T');
+  stage(/맡긴 쪽이 답할 차례[^]*관리자\(claude:mgr\)의 답을 기다립니다/);
+  t.do('mgr', 'contract', { role: 'T', disagree: '아니다' });
+  stage(/맡은 쪽이 합칠 차례/);
+  t.merge(id, 'T');
+  t.do('mgr', 'contract', { role: 'T', agree: '2' });
+  t.refuse(() => t.save(id, 'T', { recap: '끝' }), /물음이 1개 있어 마감하지 않았습니다: 1\. 무엇\?/);
+  // Reopened, a new subcontract goes on and the closing save waits.
+  t.do('mgr', 'contract', { role: 'T', reopen: '바뀐 것' });
+  assert.match(t.do(id, 'add', { conversation: 'claude:other', ...THREE }), /풀려 있습니다: 바뀐 것\. 바뀐 부분에 걸린 하청이면 주지 마세요/);
+  t.refuse(() => t.save(id, 'T', { recap: '끝' }), /합의 전/);
+  t.do(id, 'close', { all: 'keep' });
+  t.merge(id, 'T');
+  t.do('mgr', 'contract', { role: 'T', agree: '3' });
+  t.do('mgr', 'contract', { role: 'T', answer: '1', text: '이것' });
+  t.save(id, 'T', { recap: '끝' });
+  assert.equal(t.contract('T').ended.by, `claude:${id}`);
+});
+
+test('another manager and another conversation on the track go on with the contract as it stands', () => {
+  const t = team(),
+    { id } = t.spawn('T', NEW);
+  t.branch(id, 'create', 'T', { ...TAKEN, course: '과정' });
+  T.hookText(t.dir, { host: 'claude', id: 'mgr2', previous: ['mgr'] });
+  t.do('mgr2', 'wait', { role: 'T', discard: true });
+  const next = t.start('T', { role: 'T', prompt: '이어' }, 'mgr2').id;
+  t.refuse(() => t.merge(id, 'T'), new RegExp(`다른 대화\\(claude:${next}\\)가 맡고`));
+  t.merge(next, 'T');
+  t.do('mgr2', 'contract', { role: 'T', agree: '1' });
+  t.save(next, 'T', { recap: '끝' });
+  assert.deepEqual([t.contract('T').taken.by, t.contract('T').merged[0].answer.by], [`claude:${id}`, 'claude:mgr2']);
+});
+
+test('a conversation let go before the agreement saves and ends; a resting line is still held to its contract', () => {
+  const t = team();
+  for (const id of ['A', 'B']) {
+    t.open(id, id);
+    t.do('mgr', 'add', { conversation: `claude:${id}`, ...THREE });
+  }
+  t.do('mgr', 'remove', { keep: 'A' });
+  t.save('A', 'A');
+  t.save('A', 'A', { recap: '끝' });
+  t.do('mgr', 'wait', { role: 'B', discard: true });
+  t.refuse(() => t.save('B', 'B'), /글도 물음도 없어/);
+  // One from before contracts, still on its line.
+  t.open('C', 'C');
+  t.do('mgr', 'add', { conversation: 'claude:C', ...THREE });
+  fs.rmSync(t.file('contracts', 'C'), { recursive: true });
+  t.save('C', 'C');
+  t.save('C', 'C', { recap: '끝' });
+  assert.equal(t.has('C'), false);
+});

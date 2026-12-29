@@ -838,6 +838,33 @@ export function sessions(
       };
     });
   };
+  // What a save on a branch with a contract comes to: refused, or {files: contract.json when it changes, unread: why it
+  // cannot be read}. Only a branch with a line is held to its contract; one that was let go is not.
+  const contractAtSave = ({ contract, state, session, branch, closes, by, at }) => {
+    const line = lineOf(session, branch);
+    if (contract.error) {
+      if (line && closes) throw new Error(`${contract.error}. 마감하지 않았습니다. 관리자에게 알리세요.`);
+      return { unread: contract.error };
+    }
+    const file = (next) => ({ files: [contractJson(whereOf(session, branch), next)] });
+    if (!closes) {
+      if (!line) return {};
+      if (!contract.taken && !contract.questions.length)
+        throw new Error(
+          `이 트랙의 계약에 이 대화의 글도 물음도 없어 기록하지 않았습니다. branch(action: "create", branch: "${branch}", output, words, unknown, exclusions, course)로 글을 내거나 branch(action: "ask", branch: "${branch}", question, holds)로 물음을 남긴 뒤 같은 save를 다시 부르세요.`,
+        );
+      return contract.ended ? file(C.goOn(contract)) : {};
+    }
+    if (line && state.stage !== 'agreed')
+      throw new Error(
+        `이 트랙의 계약이 합의 전(${C.stageText(state)})이라 마감하지 않았습니다. ${C.nextStep(state, managerOfLine(line))}. 이어 갈 일이면 next를 주어 저장하고, 그만두려면 branch(action: "abandon")입니다.`,
+      );
+    if (line && state.open.length)
+      throw new Error(
+        `답을 기다리는 물음이 ${state.open.length}개 있어 마감하지 않았습니다: ${state.open.map((q) => `${q.n}. ${q.text}`).join(' / ')}. 관리자의 답을 받은 뒤 같은 save를 다시 부르세요.`,
+      );
+    return file(C.finish(contract, { by, at }));
+  };
   const shownContract = (session, branch, id) => {
     const { contract, state } = C.contractState(whereOf(session, branch)),
       line = lineOf(session, branch),
@@ -997,7 +1024,8 @@ export function sessions(
         throw new Error(
           `'${stem}'은 중단한 작업 브랜치입니다. 기록은 read로 읽고, 이어 갈 일이면 새 이름으로 선언하세요(branch create).`,
         );
-      if (header && courseMissing(directory(session), stem))
+      const contract = header ? C.contractState(whereOf(session, stem)) : null;
+      if (header && !contract && courseMissing(directory(session), stem))
         throw new Error(
           `이 브랜치의 일하는 예상 과정에서 과정이 비어 있어 기록하지 않았습니다. branch(action: "create", branch: "${stem}", course: 어떤 순서로 하고 무엇을 누구에게 맡길지)를 부른 뒤 같은 save를 다시 부르세요. 더할 자료나 아직 모르는 것은 input으로 줍니다.`,
         );
@@ -1005,6 +1033,8 @@ export function sessions(
         own = entry({ summary, history, next, files: refs.files, conversation, stem, timestamp });
       const same = repeated(doc, { stem, header, own, conversation, closes, recap: wrap });
       if (same) return { result: { same, to: closes ? doc.openAt(header.parent) : stem } };
+      const { files: contracted = [], unread = '' } =
+        contract ? contractAtSave({ ...contract, session, branch: stem, closes, by: conversation, at: timestamp }) : {};
       const lower = closes && belowTrack(project, { session, branch: stem });
       if (lower)
         TF_REFUSED.E67(
@@ -1018,7 +1048,8 @@ export function sessions(
         return {
           edits: header && header.status !== OPEN ? [[stem, (block) => withStatus(block, OPEN)]] : [],
           add: [own],
-          result: { reopened: header?.status === CLOSED, to: stem, undocumented: Boolean(header && !header.kind) },
+          files: contracted,
+          result: { reopened: header?.status === CLOSED, to: stem, undocumented: Boolean(header && !header.kind), unread },
         };
       const to = doc.openAt(header.parent),
         close = (block) => withStatus(withRecap(block, wrap), CLOSED),
@@ -1031,7 +1062,7 @@ export function sessions(
           stem: to,
           timestamp: doc.stamp(),
         });
-      return { edits: [[stem, close]], add: [own, merged], result: { to } };
+      return { edits: [[stem, close]], add: [own, merged], files: contracted, result: { to, unread } };
     });
     // Repeating a save writes nothing; the place is put right if it was not moved then.
     bind(session, done.to, conversation_id);
@@ -1046,6 +1077,7 @@ export function sessions(
       : `${placeName(stem)}에 기록했습니다.`;
     const lines = [`작업 세션 '${session}': ${how}`, `요약: ${oneLine(summary)}`];
     if (going) lines.push(`다음: ${going}`);
+    if (done.unread) lines.push(`${done.unread}. 기록은 남겼습니다.`);
     if (closes) {
       lines.push(
         `다음이 없어 작업 브랜치를 닫아 ${placeName(done.to)}에 합쳤습니다. 이 대화는 이제 ${placeName(done.to)}에 있습니다.`,
