@@ -1173,6 +1173,11 @@ export function sessions(
       const header = doc.headers.get(name);
       if (!header) throw new Error('작업 브랜치가 없습니다.');
       if (!isOpen(header.status)) throw new Error(`작업 브랜치 '${name}'은 이미 닫혀 있습니다.`);
+      const other = C.readContract(whereOf(bound.session, name)) && otherOnLine(lineOf(bound.session, name), conversation_id);
+      if (other)
+        throw new Error(
+          `이 트랙은 다른 대화(${other})가 맡고 있어 중단하지 않았습니다. 그 대화가 중단하거나, 관리자가 명단에서 뺀 뒤 중단합니다.`,
+        );
       const lower = belowTrack(project, { session: bound.session, branch: name });
       if (lower)
         TF_REFUSED.E67(lower, '중단하지', '먼저 그 TF의 관리자 대화에서 close --all close로 닫은 뒤 다시 하세요.');
