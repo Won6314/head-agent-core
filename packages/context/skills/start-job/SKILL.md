@@ -64,6 +64,7 @@ A conversation with the user, a manager, and a conversation on a track decide by
 
 **Does it come back in one output, or go on in stages and gather context of its own?** One agent given several stages fills up before the end, and leaves no records to resume from.
 - Work in which one stage decides the next is **subcontracted**: open a track, and a dedicated conversation carries it from start to end (`tf-manager` skill).
+- Every subcontract has a contract: output, input and exclusions, written by each side alone and then merged, so that a difference in understanding comes out before the work does (`tf-manager` skill, 「The Contract」). A fork, a new agent, and the user's work with this conversation have none.
 - When everything this context was given is one such line, this context is the dedicated one. It forks or delegates each stage.
 - A context that has subcontracted two or more pieces is their manager. It becomes one without waiting for permission, says in one line how the work was divided, and keeps to the overview.
 

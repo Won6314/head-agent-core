@@ -632,7 +632,7 @@ test('T12 the skill, the manager instructions and the board page carry no absolu
   );
   assert.match(
     skill,
-    /\n- A conversation becomes a member when the manager attaches it \(add\) or spawns it \(spawn\), and it can also enter by itself with `join --name <TF> --role <role>`\. If it enters by itself, it tells the manager at the address printed\.\n/,
+    /\n- A conversation becomes a member when the manager attaches it \(add\) or spawns it \(spawn\), and it can also enter by itself with `join --name <TF> --role <role>`\. If it enters by itself, it tells the manager at the address printed\. The manager then writes its draft \(`contract --role <role>`\); the one that entered can hand in its own without waiting for it\.\n/,
   );
   const html = fs.readFileSync(path.resolve('assets/tf-board.html'), 'utf8');
   for (const needed of [
@@ -1375,7 +1375,7 @@ test('after a compact or /clear the first steps lead a manager, and only a manag
 test('0.10.5 the skill: one broad line on choosing a model, no model named there or in the manager instructions', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(skill, /`spawn --session <work session> --branch <work branch> \(--goal <[^>]+> \| --ongoing <[^>]+>\) --problem <[^>]+> --output <[^>]+> --input <[^>]+> .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
+  assert.match(skill, /`spawn --session <work session> --branch <work branch> \(--goal <[^>]+> \| --ongoing <[^>]+>\) --problem <[^>]+> --output <[^>]+> --words <[^>]+> --unknown <[^>]+> --exclusions <[^>]+> .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
   assert.match(
     skill,
     /^- Choose the model and reasoning effort to match the weight of the work; if the user named a model, follow it as stated; if you cannot judge, give neither \(it starts with the app's default\)\./m,
