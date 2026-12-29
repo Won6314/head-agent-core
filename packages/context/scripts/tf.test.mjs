@@ -195,20 +195,19 @@ test('T3 the calling conversation: the nearest app among the ancestors and its s
   assert.match(refused(tf(dir, 'claude', null, ['status'])), /이 대화를 알아내지 못했습니다/);
 });
 
-test('T4 one TF per conversation: E2, E3, E4', () => {
+test('T4 one TF managed per conversation: E2, E3, E4', () => {
   const dir = project();
   connect(dir, 'claude', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
   assert.match(
     refused(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf2'])),
-    /^이 대화는 이미 관리 TF '하나'의 관리자입니다\. 한 대화는 관리 TF 하나에만 속합니다\.$/,
+    /^이 대화는 이미 관리 TF '하나'의 관리자입니다\. 한 대화가 관리하는 TF는 하나입니다\.$/,
   );
   assert.match(
     refused(tf(dir, 'claude', 'b1', ['promote', '--name', 'tf1'])),
     /^관리 TF 'tf1'에는 이미 관리자\(claude:m1\)가 있습니다\.$/,
   );
   ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
-  assert.match(refused(tf(dir, 'claude', 'b1', ['promote', '--name', 'tf3'])), /관리 TF '하나'의 구성원 '작업'입니다/);
   connect(dir, 'claude', 'c1');
   assert.match(
     refused(tf(dir, 'claude', 'b1', ['add', '--role', '둘', '--conversation', 'claude:c1'])),

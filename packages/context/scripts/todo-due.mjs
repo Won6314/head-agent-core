@@ -10,7 +10,7 @@ import path from 'node:path';
 import { locations, validName, noSymlink } from '../core/storage.mjs';
 import { kindOf, openTodos, today, elapsedDays, stuck, todoState } from '../core/todo.mjs';
 import { sessionFacts } from '../core/tf-track.mjs';
-import { allTfs, current, vacant, dueSeen } from '../core/tf.mjs';
+import { address, allTfs, current, managerNow, vacant, dueSeen } from '../core/tf.mjs';
 
 try {
   const args = process.argv.slice(2),
@@ -36,7 +36,7 @@ try {
         return {
           tf: tf.name,
           role: m.role,
-          manager: `${tf.manager.host}:${tf.manager.id}`,
+          manager: address(managerNow(tfs, tf)),
           vacant: vacant(m),
           seen: dueSeen(path.resolve(project), tf, m),
         };
