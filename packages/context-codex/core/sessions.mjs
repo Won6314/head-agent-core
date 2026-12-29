@@ -618,11 +618,15 @@ export function sessions(
         `이 대화는 지금 '${session}/${here === 'main' ? '메인' : here}'에 있습니다. branch(action: "attach", branch: "${branch}")로 옮긴 뒤 다시 부르세요. 쓰지 않았습니다.`,
       );
   };
+  // The address of the conversation on the line when it is another one than id; '' when it is this one or none is there (one
+  // still being started is not there yet).
+  const otherOnLine = (line, id) =>
+    line?.id && !line.slot && !(line.host === host && line.id === id) ? `${line.host}:${line.id}` : '';
   // The side of the one who took the track is written by the conversation on its line; with none there, by one that is on
   // the branch.
   const requireSeated = (line, id) => {
-    if (line?.id && !line.slot && !(line.host === host && line.id === id))
-      throw new Error(`이 트랙은 다른 대화(${line.host}:${line.id})가 맡고 있어 쓰지 않았습니다. 그 대화가 계약을 냅니다.`);
+    const other = otherOnLine(line, id);
+    if (other) throw new Error(`이 트랙은 다른 대화(${other})가 맡고 있어 쓰지 않았습니다. 그 대화가 계약을 냅니다.`);
   };
   const released = (file) =>
     `이 브랜치는 관리 TF에서 풀려 합의할 상대가 없습니다. 쓰지 않았습니다. 문서를 직접 고치세요: ${tilde(file)}`;
@@ -745,7 +749,7 @@ export function sessions(
       };
     });
     if (done.same) return `합의한 글 ${done.same}과 같아 바뀐 것이 없습니다. 쓰지 않았습니다.`;
-    if (done.learned) return `합의한 글 ${done.n}에서 아직 모르는 것만 고쳤습니다. 합의는 그대로입니다.`;
+    if (done.learned) return `합의한 글 ${done.n}에서 아직 모르는 것만 고쳤습니다. 합의는 그대로입니다. 함께 준 differences는 쓰지 않았습니다(합의한 글의 것 그대로입니다).`;
     const lower = done.moved ? tracksBelow(project, { host, id: conversation_id }) : [];
     return [
       `합친 글 ${done.n}번을 썼습니다. ${tellManager(line, branch, `합친 글 ${done.n}에 답해 달라고`)}\n답이 없는 것은 합의가 아닙니다. 그때까지 읽고 조사하되 ${done.again ? '바뀐 부분은 ' : ''}만들지 않습니다.`,
@@ -840,7 +844,7 @@ export function sessions(
   };
   // What a save on a branch with a contract comes to: refused, or {files: contract.json when it changes, unread: why it
   // cannot be read}. Only a branch with a line is held to its contract; one that was let go is not.
-  const contractAtSave = ({ contract, state, session, branch, closes, by, at }) => {
+  const contractAtSave = ({ contract, state, session, branch, closes, conversation_id, by, at }) => {
     const line = lineOf(session, branch);
     if (contract.error) {
       if (line && closes) throw new Error(`${contract.error}. 마감하지 않았습니다. 관리자에게 알리세요.`);
@@ -855,6 +859,11 @@ export function sessions(
         );
       return contract.ended ? file(C.goOn(contract)) : {};
     }
+    const other = otherOnLine(line, conversation_id);
+    if (other)
+      throw new Error(
+        `이 트랙은 다른 대화(${other})가 맡고 있어 마감하지 않았습니다. 남길 기록이면 next를 주어 저장하세요.`,
+      );
     if (line && state.stage !== 'agreed')
       throw new Error(
         `이 트랙의 계약이 합의 전(${C.stageText(state)})이라 마감하지 않았습니다. ${C.nextStep(state, managerOfLine(line))}. 이어 갈 일이면 next를 주어 저장하고, 그만두려면 branch(action: "abandon")입니다.`,
@@ -1034,7 +1043,7 @@ export function sessions(
       const same = repeated(doc, { stem, header, own, conversation, closes, recap: wrap });
       if (same) return { result: { same, to: closes ? doc.openAt(header.parent) : stem } };
       const { files: contracted = [], unread = '' } =
-        contract ? contractAtSave({ ...contract, session, branch: stem, closes, by: conversation, at: timestamp }) : {};
+        contract ? contractAtSave({ ...contract, session, branch: stem, closes, conversation_id, by: conversation, at: timestamp }) : {};
       const lower = closes && belowTrack(project, { session, branch: stem });
       if (lower)
         TF_REFUSED.E67(
