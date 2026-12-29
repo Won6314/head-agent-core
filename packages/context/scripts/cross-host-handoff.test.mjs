@@ -409,7 +409,7 @@ function team(dir, manager, worker) {
     });
     Object.assign(member, { model: 'some-model', effort: 'high' });
     T.addMember(ctx, tf, { role: 'other', host: 'codex', id: 'other-1', session: 'demo', how: 'joined' });
-    T.boardLine(ctx, tf, 'ask', { key: 'k1', title: 'ASK', recommend: 'yes' });
+    T.boardLine(ctx, tf, 'ask', { key: 'k1', title: 'ASK', recommend: 'yes', settles: 'S', unknown: '없음' });
     T.boardLine(ctx, tf, 'done', { text: 'DONE' });
     T.boardLine(ctx, tf, 'checkpoint', { member: ['worker'] });
   });

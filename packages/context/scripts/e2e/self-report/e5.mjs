@@ -61,7 +61,7 @@ for (let i = 0; i < 30 && !report()?.running; i++) await pause(1000);
 note('member running', { report: report() });
 await pause(3000);
 await turn(mgr, 'manager', 7, 'Reply with exactly: ok7');
-outside('정할 것 q1 올림', `(T, ctx, tf) => T.boardLine(ctx, tf, 'ask', { key: 'q1', title: '물음', recommend: 'A', waiting: '가 나' })`);
+outside('정할 것 q1 올림', `(T, ctx, tf) => T.boardLine(ctx, tf, 'ask', { key: 'q1', title: '물음', recommend: 'A', settles: '추천대로 한다', unknown: '없음', waiting: '가 나' })`);
 await turn(mgr, 'manager', 8, 'Reply with exactly: ok8');
 await turn(mgr, 'manager', 9, 'Reply with exactly: ok9');
 note('member still running?', { report: report() });

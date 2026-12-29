@@ -31,7 +31,7 @@ const standin = (...args) => { const r = spawnSync(path.join(bins, 'claude'), ar
 const outside = (what, fn) => { const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const T = await import(${JSON.stringify(path.join(core, 'core/tf.mjs'))}); T.withTf(${JSON.stringify(project)}, (ctx) => { const tf = ctx.get('tfe'); (${fn})(T, ctx, tf); });`], { encoding: 'utf8' }); note('outside', { what, status: r.status, err: r.stderr.trim() }); };
 standin('promote', '--name', 'tfe', '--title', '시작 안내 E2E', '--goal', '지침과 레이더 확인');
 standin('add', '--role', '가 나', '--conversation', `claude:${MEMBER}`);
-outside('정할 것 q1 올림(본문 있음)', `(T, ctx, tf) => T.boardLine(ctx, tf, 'ask', { key: 'q1', title: '배포 시점', recommend: '금요일', text: 'BODY-MARK-7319: 배포를 금요일 오후에 할지 월요일 오전에 할지', waiting: '가 나' })`);
+outside('정할 것 q1 올림(본문 있음)', `(T, ctx, tf) => T.boardLine(ctx, tf, 'ask', { key: 'q1', title: '배포 시점', recommend: '금요일', settles: '추천대로 한다', unknown: '없음', text: 'BODY-MARK-7319: 배포를 금요일 오후에 할지 월요일 오전에 할지', waiting: '가 나' })`);
 // What promote marked seen is gone: only the start notice can keep the first turn's radar out.
 fs.rmSync(path.join(project, '.head/state/tf-seen'), { recursive: true, force: true });
 const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--session-id', M, '--model', model,

@@ -26,8 +26,8 @@ import { today } from './todo.mjs';
 //   tf.json   — {version, name, title, goal, status:'open'|'closed', permission:'full'|'project',
 //                manager:{host,id,since,previous}, members:[{role,host,id,previous,session,branch,how,
 //                slot?,slot_at?,status,next,detail?,refs?,waiting?,failed?,closing?,legacy?,added_at,updated_at}],
-//                asks:[{key,title,recommend,text?,options?,items?,refs?,waiting?,at,since?,must?}] (in the order the
-//                board shows), recent:[{kind,text,at,track?,record?,must?}],
+//                asks:[{key,title,recommend,text?,settles?,targets?,options?,items?,unknown?,refs?,waiting?,at,since?,must?}]
+//                (in the order the board shows), recent:[{kind,text,at,track?,record?,must?,ask?}],
 //                checkpoint?, created_at, updated_at, closed_at?}. A closed TF stays closed.
 //                A member line is a track: the work branch `branch` of the work session `session`. host and id are the
 //                conversation on it now, id null when there is none; the ones that left are in previous. slot: a
@@ -50,6 +50,11 @@ import { today } from './todo.mjs';
 //                options: [{label, note?, rec: recommended or not}] (one thing to choose) or items: [{name, why ('' when
 //                none was given), rec, alt?}] (several things decided together), never both; refs: [{label?, path: a
 //                file or a URL}], the grounds, on an ask or a member line.
+//                settles: [what becomes settled if the recommendation is taken], unknown: [what is not known], targets:
+//                [like refs, what the person approves by looking at it]. An ask with no settles is from before them.
+//                recent: ask, on the line of an answer, names the file the ask is kept in.
+//   answered/<time>-<key>.js — tfAnswered(<JSON>): {version, id (the file's name), key, answer, answered_at, ask: the
+//                ask as it was}, one for each answer; the board page loads it when its line is opened.
 //   board.js  — tfBoard(<JSON>); the board page (board.html, a copy of assets/tf-board.html)
 //                loads it again every 2 seconds.
 // This module is the only writer of these files, always under .head/tf/.all.lock (withTf). While that lock is held no
@@ -266,6 +271,11 @@ export const E = {
       'E65',
       '--output과 --input이 있어야 합니다. 띄우지 않았습니다. 끝나면 나와 있을 것(끝없이 맡기는 일이면 늘 지켜져야 하는 상태와 그때그때 나오는 것)과, 사용자가 이 일에 대해 한 말의 원문을 주세요. 과정은 맡은 대화가 적습니다.',
     ),
+  E70: (empty) =>
+    fail(
+      'E70',
+      `정할 것을 올리지 않았습니다. 빈 칸: ${empty.join(' · ')}. 하나에 한 가지씩 여러 번 줄 수 있습니다.`,
+    ),
   E60: (role) =>
     fail(
       'E60',
@@ -277,6 +287,7 @@ const FORMS = {
   option: '[* ]선택지[ | 짧은 영향]',
   item: '항목 | 핵심 이유 | 추천안[ | 대안]',
   ref: '[라벨|]경로 또는 URL',
+  target: '[라벨|]경로 또는 URL',
 };
 const CHOICES =
   "remove --close <맡은 일>: 명단에서 풀고 그 대화를 닫음(돌고 있는 대화는 닫지 않고 알림) · remove --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠(스스로 도는 대화로 돌아감).";
@@ -427,12 +438,23 @@ const itemsOf = (values) =>
     const [name, why, rec, alt] = cells;
     return (cells.length === 3 || cells.length === 4) && name && rec ? { name, why, rec, ...(alt ? { alt } : {}) } : null;
   });
-const refsOf = (values) =>
-  each(values, 'ref', (value) => {
+// What the user decides from beside the recommendation: every ask says both (E70), one thing in each value.
+const SAID = {
+  settles: '--settles(추천대로 하면 정해지는 것)',
+  unknown: '--unknown(모르는 것 가운데 선택을 바꿀 수 있는 것. 없으면 "없음")',
+};
+const saidOf = (o) => {
+  const said = Object.keys(SAID).map((flag) => [flag, [o[flag]].flat().map((v) => flat(String(v ?? '').trim()))]);
+  const empty = said.filter(([, values]) => values.some((v) => !v)).map(([flag]) => SAID[flag]);
+  if (empty.length) E.E70(empty);
+  return Object.fromEntries(said);
+};
+const refsOf = (values, flag = 'ref') =>
+  each(values, flag, (value) => {
     const [a, b] = halves(value);
     const label = b === undefined ? '' : a,
       path = b === undefined ? a : b;
-    return path ? { ...(label ? { label: line(label, 'ref') } : {}), path: line(path, 'ref') } : null;
+    return path ? { ...(label ? { label: line(label, flag) } : {}), path: line(path, flag) } : null;
   });
 const given = (value) => value !== undefined && value !== null && String(value).trim() !== '';
 
@@ -1221,6 +1243,16 @@ export function checkpointState(tf) {
     ...(c.early ? { early: c.early } : {}),
   };
 }
+// An answered ask as the person saw it, with the answer: its file, and the file's name as its id.
+const answeredFile = (project, tf, id) => path.join(tfDir(project, tf.name), 'answered', `${id}.js`);
+function keepAnswered(project, tf, ask, answer) {
+  const at = nowIso(),
+    id = `${at.replace(/[-:.]/g, '')}-${ask.key}`,
+    file = noSymlink(answeredFile(project, tf, id));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  atomicText(file, `tfAnswered(${JSON.stringify({ version: 1, id, key: ask.key, answer, answered_at: at, ask })});\n`);
+  return id;
+}
 // ②-6 board: one line of the board. Returns what it says it did.
 export function boardLine(ctx, tf, part, o) {
   const key = () => {
@@ -1239,13 +1271,17 @@ export function boardLine(ctx, tf, part, o) {
     const must = o.must !== undefined ? mustOf(o.must, o['check-at'], '--must') : was?.must;
     if (o.must === undefined && given(o['check-at'])) E.E39('--must');
     if (o.option !== undefined && o.item !== undefined) E.E44();
+    const { settles, unknown } = saidOf(o);
     const ask = {
       key: k,
       title: short(o.title, 'title', 'text'),
       recommend: short(o.recommend, 'recommend', 'text'),
       ...(o.text !== undefined ? { text: prose(o.text, 'text') } : {}),
+      settles,
+      ...(o.target !== undefined ? { targets: refsOf(o.target, 'target') } : {}),
       ...(o.option !== undefined ? { options: optionsOf(o.option) } : {}),
       ...(o.item !== undefined ? { items: itemsOf(o.item) } : {}),
+      unknown,
       ...(o.ref !== undefined ? { refs: refsOf(o.ref) } : {}),
       ...(o.waiting !== undefined ? { waiting: oneLine(o.waiting, 'waiting') } : {}),
       at,
@@ -1258,8 +1294,10 @@ export function boardLine(ctx, tf, part, o) {
     const text = line(String(o.text ?? ''), 'text');
     const ask = (tf.asks || []).find((a) => a.key === k);
     if (!ask) E.E21(k);
+    // Kept first: cut off here, the ask is still on the board.
+    const id = keepAnswered(ctx.project, tf, ask, text);
     tf.asks = tf.asks.filter((a) => a.key !== k);
-    pushRecent(ctx, tf, '결정', `${ask.title || ask.text} → ${text}`);
+    pushRecent(ctx, tf, '결정', `${ask.title || ask.text} → ${text}`, { ask: id });
   } else if (part === 'move') {
     // An ask to place `to` (1 is the top, past the end is the last); its key and words stay.
     const k = key();
@@ -1591,16 +1629,19 @@ const refLines = (refs) => refs?.map((r) => (r.label ? `${r.label}|${r.path}` : 
 function askLine(a) {
   const head = `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}`;
   const must = a.must ? markLine(a.must, a.since || a.at) : '';
-  if (!a.options && !a.items && !a.refs && !several(a.text))
+  if (!a.settles && !a.options && !a.items && !a.refs && !several(a.text))
     return `${head}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${must ? ` · ${must}` : ''}`;
   return [
     head,
     ...(must ? [`  ${must}`] : []),
     ...block('내용', a.title && a.text ? a.text.split('\n') : []),
+    ...block('추천대로 하면 정해지는 것', a.settles?.map((s) => `- ${s}`)),
+    ...block('승인할 것', refLines(a.targets)),
     ...block('선택지', a.options?.map((p) => `${p.rec ? '* ' : ''}${p.label}${p.note ? ` | ${p.note}` : ''}`)),
     ...block('항목', a.items?.map((t) => `${t.name} | ${t.why || ''} | ${t.rec}${t.alt ? ` | ${t.alt}` : ''}`)),
+    ...block('모르는 것', a.unknown?.map((s) => `- ${s}`)),
     ...(a.waiting ? [`  기다리는 일: ${a.waiting}`] : []),
-    ...block('근거', refLines(a.refs)),
+    ...block(a.settles ? '세부 (승인 범위 밖)' : '근거', refLines(a.refs)),
   ].join('\n');
 }
 const todoLine = ({ open, due, overdue }) =>
@@ -1650,7 +1691,7 @@ function statusLines(project, tf) {
   const home = homeOf(project, tf);
   const members = current(tf).map((m) => `- ${memberLine(project, m, home)}`);
   const recent = (tf.recent || []).map(
-    (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}, branch: null` : ''}`,
+    (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}, branch: null` : ''}${r.ask ? ` · 안건 전체 ${answeredFile(project, tf, r.ask)}` : ''}`,
   );
   const closing = unclosed(tf).map((m) => `- ${trackOf(m)} · 대화 ${address(m)} · ${m.closing.why} · 시도 ${m.closing.tried_at}`);
   return { head, asks, members, recent, closing };

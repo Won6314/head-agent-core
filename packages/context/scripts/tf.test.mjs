@@ -42,6 +42,8 @@ function tf(dir, host, id, args, env = {}) {
   });
   return { status: r.status, out: r.stdout, err: r.stderr.trim() };
 }
+// What every ask says beside its recommendation.
+const SAID = ['--settles', '정해지는 것', '--unknown', '없음'];
 const ok = (r) => {
   assert.equal(r.status, 0, r.err);
   return r.out;
@@ -239,7 +241,7 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
   connect(dir, 'claude', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
   ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '물음', '--recommend', '예']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '물음', '--recommend', '예', ...SAID]));
   assert.match(ok(tf(dir, 'claude', 'm1', ['close', '--keep', '작업', '--reason', '다 함'])), /닫았습니다/);
   const closed = read(dir, 'tf1');
   assert.equal(closed.status, 'closed');
@@ -466,12 +468,18 @@ test('T9 board: ask, answer, row ended twice — the asks empty, one decision an
       '긴 물음과 근거',
       '--waiting',
       '작업',
+      ...SAID,
     ]),
   );
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '어느 쪽으로?', '--recommend', 'A']));
-  assert.deepEqual(read(dir, 'tf1').asks.map(({ at, since, ...a }) => a), [{ key: 'q1', title: '어느 쪽으로?', recommend: 'A' }]);
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '어느 쪽으로?', '--recommend', 'A', ...SAID]));
+  assert.deepEqual(read(dir, 'tf1').asks.map(({ at, since, ...a }) => a), [{ key: 'q1', title: '어느 쪽으로?', recommend: 'A', settles: ['정해지는 것'], unknown: ['없음'] }]);
   assert.match(fs.readFileSync(path.join(dir, '.head/tf/tf1/board.js'), 'utf8'), /어느 쪽으로\?/);
+  const put = read(dir, 'tf1').asks[0];
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', 'A로']));
+  // The answered ask is kept as it was, with the answer, where its line in recent says.
+  const keptId = read(dir, 'tf1').recent[0].ask;
+  const kept = JSON.parse(/^tfAnswered\((.*)\);\n$/s.exec(fs.readFileSync(path.join(dir, '.head/tf/tf1/answered', `${keptId}.js`), 'utf8'))[1]);
+  assert.deepEqual([kept.id, kept.key, kept.answer, kept.ask], [keptId, 'q1', 'A로', put]);
   assert.match(
     ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '작업', '--status', '끝남', '--next', '없음'])),
     /^ok\(row\) \[tf:tf1 \| 0ask \| 1done\]\n$/,
@@ -498,7 +506,7 @@ test('T9 board: ask, answer, row ended twice — the asks empty, one decision an
     /^현황판에 'q9' 정할 것이 없습니다\.$/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'a b', '--title', 'x', '--recommend', 'y'])),
+    refused(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'a b', '--title', 'x', '--recommend', 'y', ...SAID])),
     /^key는 영문·숫자·한글·\._- 20자 이하입니다\.$/,
   );
   assert.match(
@@ -683,7 +691,7 @@ test('status and address: a member reads the status; the manager reaches a membe
   connect(dir, 'codex', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나', '--goal', '목표']));
   ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'codex:b1']));
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'k', '--title', '물음', '--recommend', '예']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'k', '--title', '물음', '--recommend', '예', ...SAID]));
   // A result line of a command-line turn shows in the status.
   fs.mkdirSync(path.join(dir, '.head/state/turn'), { recursive: true });
   fs.writeFileSync(
@@ -693,7 +701,7 @@ test('status and address: a member reads the status; the manager reaches a membe
   const s = ok(tf(dir, 'codex', 'b1', ['status']));
   assert.match(
     s,
-    /## 정할 것 \(1\)\n- \[k\] 물음 \(추천: 예\)\n## 구성원 \(1\)\n- 작업 · s1\/codex-b1 · 진행 · 대화 codex:b1 · 작업 todo 0건 · 마지막 턴: ok 2026-12-10T00:00:00Z\n## 최근\n$/,
+    /## 정할 것 \(1\)\n- \[k\] 물음 \(추천: 예\)\n  추천대로 하면 정해지는 것:\n    - 정해지는 것\n  모르는 것:\n    - 없음\n## 구성원 \(1\)\n- 작업 · s1\/codex-b1 · 진행 · 대화 codex:b1 · 작업 todo 0건 · 마지막 턴: ok 2026-12-10T00:00:00Z\n## 최근\n$/,
   );
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '작업'])).trim(), 'codex:b1');
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '관리자'])).trim(), 'claude:m1');
@@ -707,7 +715,7 @@ test('0.10.1 board caps: short fields within their caps or refused with the cap;
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
   oldLine(dir, '작업', 'claude:b1');
   const before = read(dir, 'tf1');
-  const ask = (...more) => tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', ...more]);
+  const ask = (...more) => tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', ...SAID, ...more]);
   // No short title or recommendation (the 0.10.0 form): E28 names both fields and the detail fields.
   assert.equal(
     refused(ask('--text', '긴 물음', '--recommend', '승인')),
@@ -736,7 +744,7 @@ test('0.10.1 board caps: short fields within their caps or refused with the cap;
   assert.equal(data.rows[0].detail, '바뀐 설명');
   assert.equal(data.asks[0].title, '가'.repeat(20));
   assert.equal('manager' in data || 'permission' in data, false);
-  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- \[q1\] 가{20} \(추천: 나{12}\) — 물음과 근거.* \(기다리는 일: 작업\)\n.*- 작업 · 진행 · 대화 claude:b1 · 현황판: 다{30} · 상세: 바뀐 설명/s);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- \[q1\] 가{20} \(추천: 나{12}\)\n  내용:\n    물음과 근거.*\n  기다리는 일: 작업\n.*- 작업 · 진행 · 대화 claude:b1 · 현황판: 다{30} · 상세: 바뀐 설명/s);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', '승인']));
   assert.deepEqual(read(dir, 'tf1').recent[0], { ...read(dir, 'tf1').recent[0], kind: '결정', text: `${'가'.repeat(20)} → 승인` });
 });
@@ -868,7 +876,7 @@ test('0.10.3 board --part move: an ask to a place (default the top), its key and
   const dir = project();
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfm']));
   for (const k of ['a', 'b', 'c'])
-    ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', k, '--title', `물음 ${k}`, '--recommend', 'x']));
+    ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', k, '--title', `물음 ${k}`, '--recommend', 'x', ...SAID]));
   const keys = () => read(dir, 'tfm').asks.map((a) => a.key);
   assert.deepEqual(keys(), ['a', 'b', 'c']);
   assert.equal(ok(tf(dir, 'claude', 'm1', ['board', '--part', 'move', '--key', 'c'])), 'ok(move) [tf:tfm | 3ask]\n');
@@ -1221,7 +1229,7 @@ test('0.10.4 must-check (필수 확인): the person\'s words kept with when it w
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfk', '--title', '모아 올리기 시험']));
   oldLine(dir, '배포', 'claude:k1');
   const ask = (key, ...more) =>
-    tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', key, '--title', `물음 ${key}`, '--recommend', 'A', ...more]);
+    tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', key, '--title', `물음 ${key}`, '--recommend', 'A', ...SAID, ...more]);
   ok(ask('q1', '--must', '오늘 3시 반까지 답 없으면 알려줘', '--check-at', '2026-12-11 15:30'));
   ok(ask('q2'));
   const q1 = () => read(dir, 'tfk').asks.find((a) => a.key === 'q1');
@@ -1266,7 +1274,7 @@ test('0.10.4 must-check (필수 확인): the person\'s words kept with when it w
   assert.match(board, /"must":\{"text":"오늘 3시 반까지 답 없으면 알려줘"/);
   assert.match(board, /"must":\{"text":"배포 전에 꼭 물어봐"/);
   const status = ok(tf(dir, 'claude', 'm1', ['status']));
-  assert.match(status, /- \[q1\] 물음 q1 .* · 필수 확인: '오늘 3시 반까지 답 없으면 알려줘'\(붙인 때 [^)]+\) · 확인 시각 [^ ]+ · 기다린 시간 [^·]+ · 아직 알리지 않음\n/);
+  assert.match(status, /- \[q1\] 물음 q1 .*\n  필수 확인: '오늘 3시 반까지 답 없으면 알려줘'\(붙인 때 [^)]+\) · 확인 시각 [^ ]+ · 기다린 시간 [^·]+ · 아직 알리지 않음\n/);
   assert.match(status, /- 배포 · 진행 .* · 필수 확인: '배포 전에 꼭 물어봐'.* · 조건 됨 [^ ]+\(배포 창이 열림\) · 아직 알리지 않음/);
   // A conversation outside the TF (the one that tells the person) reads the marks and says it told, once.
   const listed = ok(tf(dir, 'claude', 'sec', ['marks']));
@@ -1395,9 +1403,9 @@ function radarTf() {
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '잘림', '--status', '막힘']));
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '태그', '--status', '끝남']));
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'must', '--role', '잘림', '--text', '막히면 알려 줘']));
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', '16-검색', '--title', '검색', '--recommend', 'A', '--waiting', '결제']));
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', '17-기억', '--title', '기억', '--recommend', 'B']));
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', '28-앨범', '--title', '앨범', '--recommend', 'C', '--waiting', '태그', '--must', '오늘 안']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', '16-검색', '--title', '검색', '--recommend', 'A', ...SAID, '--waiting', '결제']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', '17-기억', '--title', '기억', '--recommend', 'B', ...SAID]));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', '28-앨범', '--title', '앨범', '--recommend', 'C', ...SAID, '--waiting', '태그', '--must', '오늘 안']));
   // Two still being started: one whose start lock lives, one whose start stopped.
   T.withTf(dir, (ctx) => {
     const t = ctx.get('tfr');
@@ -1422,7 +1430,7 @@ test('radar: one token per ask and member line — states, > running, err!, a st
         'mem: 무료_압박_실험=wait 결제=run> 잘림=block!must 태그=done 실패=err! 뜨는_중=run> 멈춤=run!',
       ].join('\n'),
     );
-    assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--key', '16-검색'])), /^\[16-검색\] 검색 \(추천: A\) \(기다리는 일: 결제\)\n$/);
+    assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--key', '16-검색'])), /^\[16-검색\] 검색 \(추천: A\)\n[\s\S]*\n  기다리는 일: 결제\n$/);
   } finally {
     release();
   }
@@ -1466,7 +1474,7 @@ test('radar seen: the turn gets the radar once per change, * on changed lines an
   // Changed from outside (another writer of tf.json, a member's turn): the changed line marked, once.
   T.withTf(dir, (ctx) => {
     const t = ctx.get('tfs');
-    T.boardLine(ctx, t, 'ask', { key: 'q1', title: '물음', recommend: 'A' });
+    T.boardLine(ctx, t, 'ask', { key: 'q1', title: '물음', recommend: 'A', settles: 'S', unknown: '없음' });
   });
   oldLine(dir, '다', 'claude:c2');
   assert.equal(turn(), '[tf:tfs]\nask: *q1\nmem: 가_나=wait *다=run');
@@ -1560,10 +1568,10 @@ test('status --key / --role: one ask or one member line, whole (text, waiting, d
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfk']));
   oldLine(dir, '조사 일', 'claude:c1');
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'row', '--role', '조사 일', '--status', '막힘', '--next', '권한', '--detail', '긴 상세 설명']));
-  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '물음', '--recommend', 'A', '--text', '긴 물음 본문', '--waiting', '조사 일', '--must', '오늘']));
+  ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '물음', '--recommend', 'A', ...SAID, '--text', '긴 물음 본문', '--waiting', '조사 일', '--must', '오늘']));
   assert.match(
     ok(tf(dir, 'claude', 'm1', ['status', '--key', 'q1'])),
-    /^\[q1\] 물음 \(추천: A\) — 긴 물음 본문 \(기다리는 일: 조사 일\) · 필수 확인: '오늘'/,
+    /^\[q1\] 물음 \(추천: A\)\n  필수 확인: '오늘'.*\n  내용:\n    긴 물음 본문\n[\s\S]*\n  기다리는 일: 조사 일\n/,
   );
   assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '조사_일'])), /^조사 일 · 막힘 · 대화 claude:c1 · 현황판: 권한 · 상세: 긴 상세 설명\n$/);
   assert.match(ok(tf(dir, 'claude', 'c1', ['status', '--role', '조사 일'])), /^조사 일 · 막힘/);
@@ -1582,7 +1590,7 @@ test('start text of a big TF: the instructions whole and the radar with every as
       T.boardLine(ctx, t, 'row', { role: `일 ${i}`, status: '기다림', next: '다음', detail: '상세 '.repeat(150) });
     }
     for (let i = 0; i < 9; i++)
-      T.boardLine(ctx, t, 'ask', { key: `k${i}`, title: '물음', recommend: 'A', text: '본문 '.repeat(150), waiting: '일' });
+      T.boardLine(ctx, t, 'ask', { key: `k${i}`, title: '물음', recommend: 'A', settles: 'S', unknown: '없음', text: '본문 '.repeat(150), waiting: '일' });
     for (let i = 0; i < 10; i++) T.boardLine(ctx, t, 'done', { text: `끝난 일 ${i}` });
   });
   assert.ok(T.statusText(dir, read(dir, 'tff')).length > HOOK_BUDGET);
@@ -1708,7 +1716,7 @@ const withMember = (name) => {
   return {
     dir,
     board,
-    ask: (...more) => board('ask', '--key', 'q1', '--title', '제목', '--recommend', 'A', ...more),
+    ask: (...more) => board('ask', '--key', 'q1', '--title', '제목', '--recommend', 'A', ...SAID, ...more),
     row: (...more) => board('row', '--role', '작업', '--status', '진행', ...more),
     status: (...more) => ok(tf(dir, 'claude', 'm1', ['status', ...more])),
   };
@@ -1735,8 +1743,8 @@ test('a structured ask and long texts: from the flags to tf.json, board.js and s
   assert.equal(first.waiting, long);
   assert.deepEqual(boardOf(dir, 'tfs').asks, [first]);
   const shown = status('--key', 'q1');
-  assert.match(shown, /^\[q1\] 제목 \(추천: A\)\n  필수 확인: '오늘 안에'.*\n  내용:\n    첫 줄\n\n    - 하나\n    - 둘\n  선택지:\n    \* 지금 반영 \| 5분 \| 멈춤 없음\n    미룬다\n/);
-  assert.ok(shown.endsWith(`\n  기다리는 일: ${long}\n  근거:\n    계획|work/a/plan.md\n    https://example.com/x\n    ~/b.md\n`));
+  assert.match(shown, /^\[q1\] 제목 \(추천: A\)\n  필수 확인: '오늘 안에'.*\n  내용:\n    첫 줄\n\n    - 하나\n    - 둘\n  추천대로 하면 정해지는 것:\n    - 정해지는 것\n  선택지:\n    \* 지금 반영 \| 5분 \| 멈춤 없음\n    미룬다\n/);
+  assert.ok(shown.endsWith(`\n  모르는 것:\n    - 없음\n  기다리는 일: ${long}\n  세부 (승인 범위 밖):\n    계획|work/a/plan.md\n    https://example.com/x\n    ~/b.md\n`));
   assert.ok(status().includes(`- ${shown.trimEnd()}\n## 구성원`));
 
   // Written again: the new one takes its place whole; when it was first put up and its mark stay.
@@ -1767,7 +1775,7 @@ test('a structured ask and long texts: from the flags to tf.json, board.js and s
   assert.deepEqual(member().refs, [{ path: 'work/t.md' }]);
   assert.deepEqual(boardOf(dir, 'tfs').rows[0].refs, [{ path: 'work/t.md' }]);
   assert.equal(status('--role', '작업'), '작업 · 진행 · 대화 claude:c1 · 현황판: 검증\n  상세:\n    한 일\n    - 가\n    - 나\n  근거:\n    work/t.md\n');
-  assert.match(ok(board('ask', '--key', 'q2', '--title', '둘', '--recommend', 'B', '--text', long)), /^ok\(ask\)/);
+  assert.match(ok(board('ask', '--key', 'q2', '--title', '둘', '--recommend', 'B', ...SAID, '--text', long)), /^ok\(ask\)/);
 });
 
 test('a value out of its form is refused in one line (E44-E46) and writes nothing; a tf.json without the new fields reads as before', () => {
@@ -1787,8 +1795,15 @@ test('a value out of its form is refused in one line (E44-E46) and writes nothin
   }
   assert.equal(refused(ask('--text', ' \n ')), '--text은 비워 둘 수 없습니다.');
   assert.equal(refused(row('--detail', '')), '--detail은 비워 둘 수 없습니다.');
+  for (const [flag, bad] of [['--settles', ' '], ['--unknown', '']])
+    assert.match(refused(ask(flag, bad)), new RegExp(`^정할 것을 올리지 않았습니다\\. 빈 칸: ${flag}\\(`));
   assert.deepEqual(files(), before);
   // One line each, as before the new fields.
+  T.withTf(dir, (ctx) => {
+    const t = ctx.get('tfs');
+    for (const k of ['settles', 'unknown']) delete t.asks[0][k];
+    ctx.save(t);
+  });
   assert.equal(status('--key', 'q1'), '[q1] 제목 (추천: A) — 물음 본문 (기다리는 일: 작업)\n');
   assert.equal(status('--role', '작업'), '작업 · 진행 · 대화 claude:c1 · 현황판: 구현 · 상세: 상세 한 줄\n');
   const { asks, rows } = boardOf(dir, 'tfs');
