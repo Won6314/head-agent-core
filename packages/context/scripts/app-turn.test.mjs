@@ -550,8 +550,7 @@ test('spawn: the first turn runs in the work session with the TF slot; the place
     'exec',
     '--skip-git-repo-check',
     '--json',
-    '-s',
-    'danger-full-access',
+    '--dangerously-bypass-approvals-and-sandbox',
     'OK라고만 답하고 관리자에게 보고해',
   ]);
   assert.equal(first.session, 's1');

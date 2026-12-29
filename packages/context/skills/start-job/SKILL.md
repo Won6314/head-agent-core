@@ -89,6 +89,6 @@ A conversation with the user, a manager, and a conversation on a track decide by
   Could overturn this: <facts, constraints, exceptions, deviations from what was agreed>
   How counted: <for each number above>
   ```
-- A worker that gets no start notice from this plugin (`quick_task`) is also told in the command: plan first by the output asked for and the input you have, settle how to do it, and do the work yourself.
+- A worker that gets no start notice from this plugin (`quick_task`) is also told in the command: plan first by the output asked for and the input you have, settle how to do it, and do the work yourself (unless the tool says that worker may hand work on).
 - Check returned work against the output that was asked for, by reading the evidence it points to. If the evidence is missing or does not match, ask the same fork or agent again. For product code, the `development` runtime-evidence and pre-deploy gates still apply.
 - To learn more about how a finished fork reached its result, ask that fork again (fork the finished child with the question, where the host supports it).

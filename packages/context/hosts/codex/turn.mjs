@@ -162,11 +162,13 @@ const chosen = ({ model, effort }) => [
   ...(model ? ['-m', model] : []),
   ...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
 ];
+const FULL = ['--dangerously-bypass-approvals-and-sandbox'];
 export const newArgs = ({ prompt, permission, model, effort }) => [
   'exec',
   '--skip-git-repo-check',
   '--json',
-  ...(permission === 'project' ? [] : ['-s', 'danger-full-access']),
+  // `-s danger-full-access` alone leaves the approval policy: exec then cancels every tool call that writes.
+  ...(permission === 'project' ? [] : FULL),
   ...chosen({ model, effort }),
   prompt,
 ];
@@ -176,7 +178,7 @@ export const resumeArgs = ({ id, message, full, model, effort }) => [
   'resume',
   '--skip-git-repo-check',
   '--json',
-  ...(full ? ['--dangerously-bypass-approvals-and-sandbox'] : []),
+  ...(full ? FULL : []),
   ...chosen({ model, effort }),
   id,
   message,

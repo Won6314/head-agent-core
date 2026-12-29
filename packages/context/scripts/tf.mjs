@@ -293,7 +293,9 @@ export const actions = {
       const tf = ctx.get(name);
       if (!tf) T.E.E26(name);
       if (tf.status !== 'open') T.E.E5(tf);
-      const other = T.otherSeat(ctx.tfs, tf, who.host, who.id);
+      const other = T.otherSeat(ctx.tfs, tf, who.host, who.id),
+        left = other?.tf === tf && !T.managerOf(ctx.tfs, tf) && T.lineAbove(ctx.tfs, tf);
+      if (left?.member) T.E.E69(tf, left);
       if (other) T.E.E2(other.tf, other.member, true);
       const place = placeOf(who.project, who.host, who.id);
       const member = T.seat(ctx, tf, { role, host: who.host, id: who.id, place, how: 'joined' });
@@ -464,11 +466,12 @@ export const actions = {
     if (track.error || place?.error)
       throw new T.TfError('E0', `작업 세션 기록을 읽지 못해 쉬지 않았습니다: ${track.error || place.error}`);
     // The TF below waits with this track: its earliest date is to be one of this track's.
-    const [first] = (lower ? T.current(lower) : [])
-      .map((m) => ({ m, due: m.branch && trackFacts(who.project, m).todo?.due }))
-      .filter(({ due }) => due)
-      .sort((a, b) => a.due.localeCompare(b.due));
-    if (first && !(track.todo.due && track.todo.due <= first.due)) T.E.E71(lower, first.m, first.due);
+    const dated = (lower ? T.current(lower) : [])
+        .map(({ role, session, branch }) => ({ role, session, branch, ...(branch && trackFacts(who.project, { session, branch }).todo) }))
+        .filter(({ due }) => due)
+        .sort((a, b) => a.due.localeCompare(b.due)),
+      [first] = dated;
+    if (first && !(track.todo.due && track.todo.due <= first.due)) T.E.E71(lower, first, dated.filter((l) => l.overdue));
     if (!onTrack(facts.headers, place, member))
       T.E.E54(place ? `${place.session}/${place.branch || '메인'}` : '작업 세션 없음', member);
     if (track.last?.conversation !== addressOf(who) || !track.next) T.E.E55(member);

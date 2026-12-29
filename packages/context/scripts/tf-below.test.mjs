@@ -195,3 +195,33 @@ test('a message to one that rests, or to the one before it, goes to the manager 
   t.put('upper', (tf) => (tf.members = []));
   assert.match(to('M2').lead, /spawn --session s1 --branch T의/);
 });
+
+test('a manager does not become a member of its own TF: on the branch of an empty track of it, managing or waiting', () => {
+  const t = team();
+  t.rest('S', 'M');
+  t.s.load({ name: 's1', branch: 'S', conversation_id: 'M' });
+  t.refused(() => t.do('M', 'join', { name: 'lower' }), 'E2');
+  t.s.load({ name: 's1', branch: 'T', conversation_id: 'M' });
+  t.on('M', 'T');
+  t.rest();
+  t.s.load({ name: 's1', branch: 'T', conversation_id: 'mgr' });
+  t.refused(() => t.do('mgr', 'join', { name: 'upper' }), 'E2');
+  t.s.load({ name: 's1', branch: 'S', conversation_id: 'M' });
+  t.refused(() => t.do('M', 'join', { name: 'lower' }), 'E69');
+});
+
+test('a TF a member opens again keeps the narrower of its own permission and the one above', () => {
+  for (const [above, own] of [['full', 'project'], ['project', 'full']]) {
+    const t = team();
+    t.do('M', 'close', { all: 'keep' });
+    t.put('lower', (tf) => (tf.permission = own));
+    t.put('upper', (tf) => (tf.permission = above));
+    t.do('M', 'promote', { name: 'lower' });
+    assert.equal(t.read('lower').permission, 'project');
+  }
+  const t = team();
+  t.do('M', 'close', { all: 'keep' });
+  t.put('lower', (tf) => (tf.permission = 'project'));
+  t.do('M', 'promote', { name: 'lower', permission: 'full' });
+  assert.equal(t.read('lower').permission, 'full');
+});
