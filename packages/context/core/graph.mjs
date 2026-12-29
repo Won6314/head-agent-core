@@ -278,7 +278,7 @@ export function withGraph(project, fn, changedFiles = []) {
         db.exec('COMMIT');
       }
       db.exec('BEGIN IMMEDIATE');
-      const g = new Graph(db, topics, timezone);
+      const g = new Graph(db, topics, timezone, root);
       g.sync(forced);
       const result = fn(g);
       db.exec('COMMIT');
@@ -322,10 +322,12 @@ export function memoryGraph(topics, sources) {
   }
 }
 class Graph {
-  constructor(db, topics, timezone) {
+  // root: the .head folder ('' for a graph in memory).
+  constructor(db, topics, timezone, root = '') {
     this.db = db;
     this.topics = topics;
     this.timezone = timezone;
+    this.root = root;
     this.errors = [];
     this.reindexed = [];
     this.short = new Map();

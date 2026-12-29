@@ -1,4 +1,4 @@
-import { COURSE } from './test-env.mjs';
+import { COURSE, DRAFT, beforeContracts } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -238,10 +238,11 @@ test('spawn: a new track is declared with its document; another goal than the de
   const was = deps.startNew;
   deps.startNew = () => null;
   try {
-    const plan = { output: 'O', input: '"사용자의 말"' };
-    // Without its output and input nothing is started: no line, no branch, no conversation.
-    for (const o of [{}, { goal: 'G', problem: 'P' }, { goal: 'G', problem: 'P', output: 'O' }, { ongoing: 'D', problem: 'P', input: ' ', output: 'O' }])
-      refuse(() => spawn('T', o), (e) => e.code === 'E65');
+    const plan = { ...DRAFT, words: '"사용자의 말"' },
+      three = { words: 'W', unknown: '없음', exclusions: '없음' };
+    // Without its side of the contract nothing is started: no line, no branch, no conversation.
+    for (const o of [{}, { goal: 'G', problem: 'P' }, { goal: 'G', problem: 'P', output: 'O' }, { ongoing: 'D', problem: 'P', ...plan, words: ' ' }])
+      refuse(() => spawn('T', o), (e) => e.code === 'E79');
     assert.deepEqual(members(), []);
     no(() => spawn('T', plan), /정확히 하나/);
     no(() => spawn('T', { goal: 'G', ...plan }), /problem/);
@@ -249,26 +250,27 @@ test('spawn: a new track is declared with its document; another goal than the de
     no(() => spawn('T', { goal: 'G', problem: 'P', ...plan }), /되돌려받았습니다: 흐리다/);
     delete process.env.NO_GOAL;
     assert.doesNotMatch(spawn('T', { goal: 'G', problem: 'P', constraints: 'C', ...plan }), /쓰지 않았습니다/);
-    assert.match(doc('T'), /## 목표\nG\n\n## 문제\nP\n\n## 제약\nC\n\n## 일하는 예상 과정\n\*\*아웃풋\*\*\nO\n\*\*인풋\*\*\n"사용자의 말"\n\*\*과정\*\*\n\(아직 쓰지 않음\)\n$/);
+    refuse(() => spawn('T2', { goal: 'G', problem: 'P', ...plan, input: 'I' }), (e) => e.code === 'E73');
+    assert.match(doc('T'), /## 목표\nG\n\n## 문제\nP\n\n## 제약\nC\n\n## 일하는 예상 과정\n\*\*아웃풋\*\*\n\(각자 적는 중\)\n\*\*인풋\*\*\n사용자 말씀:\n\(각자 적는 중\)\n아직 모르는 것:\n\(각자 적는 중\)\n\*\*하지 않을 것\*\*\n\(각자 적는 중\)\n\*\*과정\*\*\n\(아직 쓰지 않음\)\n\n처음 받은 설명: .+\/contracts\/T\/briefing\.md\n$/);
     // A declared branch is taken as it is, opened again when closed; its goal is not replaced.
     create('U', { goal: 'U 목표' });
     save('U', { recap: 'r' });
     no(() => spawn('U', { goal: '다른 목표', problem: 'P' }), /다른 목표로 이미 선언/);
     no(() => spawn('U', { ongoing: 'U 목표', problem: 'P' }), /다른 목표로 이미 선언/);
-    assert.match(spawn('U', { goal: 'U 목표', problem: '새 문제', output: '새 것' }), /이미 있어 --problem·--output를 쓰지 않았습니다/);
+    assert.match(spawn('U', { goal: 'U 목표', problem: '새 문제', ...three }), /이미 있어 --problem를 쓰지 않았습니다/);
     assert.equal(header('U').status, '열림');
     assert.doesNotMatch(doc('U'), /새 문제/);
-    // One without a document gets it, or goes on without when no field is given.
+    // One without a document gets it, and is not started without.
     old('V');
     old('W');
     spawn('V', { ongoing: '계속 맡는다', problem: 'P', ...plan });
     assert.deepEqual([header('V').kind, header('V').label], ['계속 감', '계속 맡는다']);
-    spawn('W');
-    assert.deepEqual([header('W').kind, header('W').label], ['', '옛 목표']);
+    refuse(() => spawn('W'), (e) => e.code === 'E79');
+    no(() => spawn('W', plan), /정확히 하나/);
     create('X');
     s.branch({ action: 'abandon', reason: 'r', conversation_id: 'c' });
     no(() => spawn('X', { goal: 'G', problem: 'P', ...plan }), /중단한 작업 브랜치/);
-    assert.deepEqual(members(), ['T', 'U', 'V', 'W']);
+    assert.deepEqual(members(), ['T', 'U', 'V']);
   } finally {
     deps.startNew = was;
     delete process.env.NO_GOAL;
@@ -282,10 +284,15 @@ test('the expected course: an empty one opens nothing; a track opened for anothe
     refuse(() => course('A', { ...aim, problem: 'P' }), /빈 칸: 아웃풋\(output\)·인풋\(input\)·과정\(course\)\./);
     refuse(() => create('A', { ...aim, input: ' \n' }), /빈 칸: 인풋\(input\)\./);
   }
-  // A track as spawn leaves it: declared, with a document that waits for its course.
+  // A track without a contract whose document waits for its course.
   const track = (branch) => {
-    const given = { session: 'demo', branch, goal: 'G', problem: 'P', constraints: '지킬 것', output: 'O', input: 'I' };
+    const given = { session: 'demo', branch, goal: 'G', problem: 'P', constraints: '지킬 것', ...DRAFT };
     s.openTrack({ ...given, plan: s.checkTrack(given) });
+    beforeContracts(dir);
+    fs.writeFileSync(
+      path.join(dir, `.head/sessions/demo/branches/${branch}.md`),
+      `# ${branch}\n종류: 목표 있음\n\n## 목표\nG\n\n## 문제\nP\n\n## 제약\n지킬 것\n\n## 일하는 예상 과정\n**아웃풋**\nO\n**인풋**\nI\n**과정**\n(아직 쓰지 않음)\n`,
+    );
     s.branch({ action: 'attach', branch, conversation_id: 'c' });
   };
   track('T');

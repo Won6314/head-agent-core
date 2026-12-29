@@ -32,21 +32,23 @@ import {
   legacyBranches,
 } from './branch-format.mjs';
 import {
-  COURSE_UNWRITTEN,
   GOAL,
   NO_DOCUMENT,
   courseMissing,
   courseUnwritten,
   courseWritten,
+  contractDoc,
   declared,
   docFile,
   docText,
   emptyPlan,
   fillCourse,
   filled,
+  readCourse,
   reminder,
   sameAim,
 } from './branch-doc.mjs';
+import * as C from './contract.mjs';
 import { takeBranchNotices } from './branch-notice.mjs';
 import { checkGoal } from './branch-check.mjs';
 import { isOpen, isMerge, openAt, lineageOf, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
@@ -84,7 +86,7 @@ import {
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { beginTurn, markSaved, markSeen, quietInput, startWiki } from './turn-tail.mjs';
-import { E as TF_REFUSED, belowTrack, managesOpen, syncTracks } from './tf.mjs';
+import { E as TF_REFUSED, PLUGIN_ROOT, belowTrack, managerAddress, managesOpen, syncTracks } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
@@ -479,10 +481,10 @@ export function sessions(
     const refusal = otherParent(name, header, parent);
     return refusal ? { refusal } : { mode: 'attach', parent: header.parent };
   };
-  // What a declaration writes: its document and the declaration itself.
-  const declare = (doc, { session, name, mode, parent, aim }) => {
-    const files = [{ file: docFile(directory(session), name), text: docText(name, aim) }],
-      { label, kind } = aim,
+  // What a declaration writes: its document (files, when it has more than that) and the declaration itself.
+  const declare = (doc, { session, name, mode, parent, aim, files }) => {
+    files ??= [{ file: docFile(directory(session), name), text: docText(name, aim) }];
+    const { label, kind } = aim,
       header = doc.headers.get(name);
     if (mode === 'open')
       return { files, add: [declaration(doc, { session, name, label, kind, parent, started: doc.stamp() })] };
@@ -510,13 +512,13 @@ export function sessions(
     const { ok, reason } = kind === GOAL ? checkGoal(project, { session, branch: name, goal: aim }) : { ok: true };
     return ok ? null : reason;
   };
+  const COURSE_ONLY = (branch) =>
+    `작업 브랜치 '${branch}'은 과정(course)만 비어 있습니다. 쓰지 않았습니다. branch(action: "create", branch: "${branch}", course: 어떤 순서로 하고 무엇을 누구에게 맡길지)로 다시 부르세요. 더할 자료나 아직 모르는 것은 input으로 줍니다.`;
   // A branch opened for the conversation on it, whose document waits for its course: the course (and more input) goes in,
   // the rest of the document stays as it is. What else was given is not used, and the answer says so.
   const fillIn = ({ session, branch, file, given, conversation_id }) => {
     if (emptyPlan(given, ['course']).length)
-      throw new Error(
-        `작업 브랜치 '${branch}'은 과정(course)만 비어 있습니다. 쓰지 않았습니다. branch(action: "create", branch: "${branch}", course: 어떤 순서로 하고 무엇을 누구에게 맡길지)로 다시 부르세요. 더할 자료나 아직 모르는 것은 input으로 줍니다.`,
-      );
+      throw new Error(COURSE_ONLY(branch));
     const more = filled(given);
     write(session, () => {
       const text = optionalRead(file);
@@ -528,6 +530,183 @@ export function sessions(
       note = unused.length ? ` ${unused.join('·')}은 쓰지 않았습니다(문서에 있는 그대로입니다).` : '';
     return `과정을 적었습니다.${note}\n\n${withGraphRead(project, (g) => placeBlock(g, session, branch))}`;
   };
+
+  // ── The contract of a subcontracted track (core/contract.mjs) ──
+  // Decided and written here, under the lock of the session's history.md. A write puts the document first and contract.json
+  // after it: cut off between the two, the call was not made, and the same call goes in again. Only a contract that
+  // begins is written before its document, so that no branch is left without one.
+  const whereOf = (session, branch) => ({ dir: directory(session), branch });
+  const nowIso = () => new Date(now()).toISOString();
+  const dayOf = (iso) => today(timezone, Date.parse(iso));
+  const lineOf = (session, branch) => C.onRoster(root, { session, branch });
+  const stateText = (state, held = true) => C.stateLine(state, { held, day: dayOf });
+  // The document of a branch, or for one whose file is gone what its declaration says.
+  const docOf = (session, branch, header) =>
+    optionalRead(docFile(directory(session), branch)) ||
+    docText(branch, { kind: header.kind || GOAL, aim: header.label || branch, contract: true });
+  const contractJson = (where, contract) => ({ file: C.contractFile(where), text: `${JSON.stringify(contract, null, 2)}\n` });
+  const briefing = (where, prompt, fresh) => {
+    const file = C.briefingFile(where);
+    return { file, text: C.briefed(fresh ? '' : optionalRead(file), prompt, dayOf(nowIso())) };
+  };
+  // What subcontracting a branch comes to: {kind: 'new' (a contract begins) | 'goOn' (it has one that has not ended),
+  // from, existing: as core/contract.mjs begin, output: the document's, empty: the fields still needed}, or {refusal}.
+  // Reads only: asked with the roster held, and again inside write.
+  const contractPlan = (session, branch, header, draft) => {
+    const plan = { kind: 'new', from: null, existing: false, output: '', empty: C.blanksOf(draft) };
+    if (!header || header.status === ABANDONED) return { ...plan, fresh: true };
+    const c = C.readContract(whereOf(session, branch));
+    if (c?.error) return { refusal: `${c.error}. 새 하청을 받지 않았습니다.` };
+    if (c && !c.ended && isOpen(header.status)) return { ...plan, kind: 'goOn', empty: [] };
+    const text = header.kind ? optionalRead(docFile(directory(session), branch)) : '',
+      output = readCourse(text).output || '',
+      own = C.blanksOf(draft, ['output']).length > 0;
+    return {
+      ...plan,
+      existing: Boolean(text),
+      output,
+      from: output && own ? 'document' : null,
+      empty: plan.empty.filter((key) => key !== 'output' || !output),
+    };
+  };
+  const requireSameContract = (was, now) => {
+    if (now.refusal || ['kind', 'from', 'existing'].some((key) => now[key] !== was[key])) throw new Error(DECLARE_CHANGED);
+  };
+  const requireNoMark = (given) => {
+    const row = C.badLine(given);
+    if (row !== null) throw new Error(C.BAD_LINE(row));
+  };
+  // The files of a contract that begins: the one before kept, contract.json, the description, the document. aim: of a
+  // branch declared with it.
+  const beginContract = ({ session, branch, header, plan, draft, prompt, by, aim }) => {
+    const where = whereOf(session, branch),
+      was = plan.fresh ? '' : optionalRead(C.contractFile(where)),
+      contract = C.begin({ given: draft, document: plan.output, existing: plan.existing, by, at: nowIso() }),
+      said = prompt && briefing(where, prompt, plan.fresh),
+      text = aim ? docText(branch, aim) : docOf(session, branch, header),
+      line = stateText(C.stateOf(contract, text));
+    return [
+      ...(was ? [{ file: C.keptFile(where, was), text: was }] : []),
+      contractJson(where, contract),
+      ...(said ? [said] : []),
+      { file: docFile(where.dir, branch), text: contractDoc(text, { line, questions: [], briefing: said?.file }) },
+    ];
+  };
+  // The files of a contract gone on with: nothing once it is agreed on.
+  const goOnContract = ({ session, branch, header, contract, prompt }) => {
+    const where = whereOf(session, branch),
+      text = docOf(session, branch, header),
+      state = C.stateOf(contract, text);
+    if (state.stage === 'agreed') return [];
+    const said = prompt && briefing(where, prompt);
+    return [
+      ...(said ? [said] : []),
+      { file: docFile(where.dir, branch), text: contractDoc(text, { line: stateText(state), briefing: said?.file }) },
+    ];
+  };
+  // What the manager is to be told, with the command it runs: this copy's script by its path, so that a manager of an
+  // older version can run it too. line: the track's line (onRoster).
+  const managerOfLine = (line) => (line?.tf && managerAddress(project, line.tf)) || '주소는 관리 스크립트 address 관리자';
+  const contractCommand = (line, branch, rest = '') =>
+    `\`node ${path.join(PLUGIN_ROOT, 'scripts', 'tf.mjs')} contract --role ${/\s/.test(line?.role) ? JSON.stringify(line.role) : line?.role || branch}${rest}\``;
+  const tellManager = (line, branch, what, rest) =>
+    `관리자(${managerOfLine(line)})에게 ${what} 알리고, 부를 명령도 함께 보내세요: ${contractCommand(line, branch, rest)}`;
+  const requireHere = (session, stem, branch) => {
+    const here = historyNow(session).openAt(stem);
+    if (here !== branch)
+      throw new Error(
+        `이 대화는 지금 '${session}/${here === 'main' ? '메인' : here}'에 있습니다. branch(action: "attach", branch: "${branch}")로 옮긴 뒤 다시 부르세요. 쓰지 않았습니다.`,
+      );
+  };
+  // The side of the one who took the track is written by the conversation on its line; with none there, by one that is on
+  // the branch.
+  const requireSeated = (line, id) => {
+    if (line?.id && !line.slot && !(line.host === host && line.id === id))
+      throw new Error(`이 트랙은 다른 대화(${line.host}:${line.id})가 맡고 있어 쓰지 않았습니다. 그 대화가 계약을 냅니다.`);
+  };
+  const released = (file) =>
+    `이 브랜치는 관리 TF에서 풀려 합의할 상대가 없습니다. 쓰지 않았습니다. 문서를 직접 고치세요: ${tilde(file)}`;
+  const names = (keys) => keys.map((key) => `${C.FIELD_NAME[key]}(${key})`).join('·');
+  // One write of a side: make(contract, state, text) → {doc: what changes in the document (without its state line), next:
+  // the contract after it, result}; nothing is written without next. What it decides on is read inside the lock.
+  const changeContract = (session, branch, make) =>
+    write(session, (doc) => {
+      const where = whereOf(session, branch),
+        contract = C.readContract(where);
+      if (!contract) throw new Error(DECLARE_CHANGED);
+      if (contract.error) throw new Error(`${contract.error}. 쓰지 않았습니다.`);
+      const text = docOf(session, branch, doc.headers.get(branch)),
+        { doc: change, next, result } = make(contract, C.stateOf(contract, text), text);
+      if (!next) return { result };
+      if (!change) return { files: [contractJson(where, next)], result };
+      const file = docFile(where.dir, branch),
+        edited = contractDoc(text, change),
+        line = stateText(C.stateOf(next, edited));
+      return { files: [{ file, text: contractDoc(edited, { line }) }, contractJson(where, next)], result };
+    });
+  // The one who took the track hands in its side and the course (branch create on a track with a contract). Of a track let
+  // go only the course and the material are taken, as for a branch without a contract.
+  const handIn = ({ session, stem, branch, contract, given, conversation_id }) => {
+    requireHere(session, stem, branch);
+    const file = docFile(directory(session), branch),
+      by = conversationKey(host, conversation_id);
+    if (contract.error) throw new Error(`${contract.error}. 쓰지 않았습니다. 관리자에게 알리세요.`);
+    const line = lineOf(session, branch),
+      ignored = (keys) => {
+        const unused = keys.filter((key) => given[key] !== undefined);
+        return unused.length ? ` ${unused.join('·')}은 쓰지 않았습니다(문서에 있는 그대로입니다).` : '';
+      },
+      aims = ['goal', 'ongoing', 'problem', 'constraints', 'parent'];
+    if (!line) {
+      if (['words', 'unknown', 'exclusions'].some((key) => given[key] !== undefined)) throw new Error(released(file));
+      if (readCourse(docOf(session, branch, { label: '' })).course)
+        throw new Error(
+          `작업 브랜치 '${branch}'의 과정은 이미 적혀 있어 쓰지 않았습니다. 고치려면 문서를 직접 고치세요: ${tilde(file)}`,
+        );
+      if (emptyPlan(given, ['course']).length) throw new Error(COURSE_ONLY(branch));
+      const more = filled(given);
+      requireNoMark({ course: more.course, input: more.input });
+      write(session, (doc) => ({
+        files: [{ file, text: contractDoc(docOf(session, branch, doc.headers.get(branch)), { course: more.course, material: more.input }) }],
+      }));
+      markDoc(conversation_id);
+      return `과정을 적었습니다.${ignored([...aims, 'output'])}\n\n${withGraphRead(project, (g) => placeBlock(g, session, branch))}`;
+    }
+    requireSeated(line, conversation_id);
+    const done = changeContract(session, branch, (c, state, text) => {
+      if (c.taken)
+        throw new Error(
+          `이 대화 쪽의 글은 이미 냈습니다. 바꾸지 않았습니다. 달라진 것은 merge로 합친 글에 적으세요. 과정은 문서를 직접 고칩니다: ${tilde(file)}`,
+        );
+      const empty = C.blanksOf(given, [...C.FIELDS, ...(readCourse(text).course ? [] : ['course'])]);
+      if (empty.length)
+        throw new Error(
+          `이 트랙의 계약에 빈 칸이 있어 내지 않았습니다. 빈 칸: ${names(empty)}. 이해한 대로 적고, 없으면 "없음"이라고 적습니다. 모르는 것이 있으면 먼저 관리자에게 묻거나 ask로 남기세요.`,
+        );
+      requireNoMark(given);
+      const next = C.take(c, { given, by, at: nowIso() });
+      return {
+        doc: { course: given.course?.trim(), material: given.input?.trim() },
+        next,
+        result: { contract: next, waits: state.blanks.length > 0 },
+      };
+    });
+    const note = ignored(aims);
+    if (done.waits)
+      return `이 대화의 글을 냈습니다.${note} 관리자는 아직 자기 글을 적지 않아 두 글을 보이지 않습니다. ${tellManager(line, branch, '냈다고', ' --output <…> --words <…> --unknown <…> --exclusions <…>')}\n그때까지 읽고 조사하되 만들지 않습니다. 관리자가 적었다고 알리면 branch(action: "contract", branch: "${branch}")로 두 글을 읽고 합칩니다.`;
+    return `이 대화의 글을 냈습니다.${note} 이제 두 글이 모두 보입니다. 견주어 branch(action: "merge", branch: "${branch}", output, words, unknown, exclusions, differences)로 합친 글을 쓰세요. 다른 곳과 한쪽에만 있던 것은 differences에 짚습니다. 합의 전에는 읽고 조사하되 만들지 않습니다.\n\n${shownContract(session, branch, conversation_id)}`;
+  };
+  const shownContract = (session, branch, id) => {
+    const { contract, state } = C.contractState(whereOf(session, branch)),
+      line = lineOf(session, branch),
+      held = Boolean(line);
+    return C.forTaker(contract, state, {
+      line: stateText(state, held),
+      held,
+      seated: Boolean(line?.id && line.host === host && line.id === id),
+    });
+  };
+
   const historyNow = (session) => readHistory(path.join(directory(session), 'history.md')).doc;
   const todos = (name) => openTodos(directory(name));
   // Those of them this conversation is shown where it works (todoScope); all when that cannot be read.
@@ -1275,35 +1454,82 @@ export function sessions(
     // A work branch for a conversation still to come (a managed TF's track), no conversation moved: declared when there
     // is none (under parent, main when left out), given its document when it has none and fields are given, else taken
     // as it is; opened again when closed. checkTrack decides that and has the goal checked, writing nothing; openTrack
-    // writes it (plan: what checkTrack returned; without one, a branch there already). Both return the decision;
-    // planless: the document it needs was given no output or no input, and the track is not to be opened.
-    checkTrack({ session, branch, parent, ...given }) {
+    // writes it (plan: what checkTrack returned; without one, a branch there already, whose line goes on). Both return
+    // the decision. A new track begins a contract with the one who subcontracts it (output, words, unknown,
+    // exclusions), or goes on with the one its branch has: contract is contractPlan's; when its `empty` names fields,
+    // the track is not to be opened. prompt: the description, by: that conversation.
+    checkTrack({ session, branch, parent, output, words, unknown, exclusions, ...given }) {
       newBranchName(branch);
-      const above = namedParent(parent);
+      const above = namedParent(parent),
+        draft = { output, words, unknown, exclusions };
       requireConverted(session);
-      const { refusal, ...found } = decideTrack(historyNow(session), { name: branch, parent: above, given });
+      const doc = historyNow(session),
+        header = doc.headers.get(branch),
+        { refusal, ...found } = decideTrack(doc, { name: branch, parent: above, given });
       if (refusal) throw new Error(refusal);
-      if (found.mode === 'use') return found;
-      // The one who takes the track writes its course: the document gets the mark for an unwritten one.
-      if (emptyPlan(given, ['output', 'input']).length) return { ...found, planless: true };
-      const aim = declared({ ...given, course: COURSE_UNWRITTEN }),
+      const contract = contractPlan(session, branch, header, draft);
+      if (contract.refusal) throw new Error(contract.refusal);
+      if (contract.empty.length) return { ...found, contract };
+      if (contract.kind === 'new') requireNoMark(draft);
+      if (found.mode === 'use' && header.kind) return { ...found, contract };
+      const aim = declared(given, { contract: true }),
         why = sentBack(session, branch, aim);
       if (why) throw new Error(`목표를 되돌려받았습니다: ${why} 목표를 고쳐 다시 띄우세요.`);
-      return { ...found, aim };
+      return { ...found, contract, aim };
     },
-    openTrack({ session, branch, parent, plan, ...given }) {
+    openTrack({ session, branch, parent, plan, prompt, by, output, words, unknown, exclusions, ...given }) {
       return write(session, (doc) => {
-        const found = decideTrack(doc, { name: branch, parent: namedParent(parent), given });
+        const header = doc.headers.get(branch),
+          draft = { output, words, unknown, exclusions },
+          found = decideTrack(doc, { name: branch, parent: namedParent(parent), given });
         if (plan) requireSame(plan, found);
         else if (found.mode !== 'use') throw new Error(found.refusal || `작업 브랜치 '${branch}'이 없습니다.`);
+        const contract = plan ? contractPlan(session, branch, header, draft) : { kind: 'goOn' };
+        if (plan) requireSameContract(plan.contract, contract);
+        const there = contract.kind === 'goOn' && C.readContract(whereOf(session, branch));
+        const files =
+          contract.kind === 'new'
+            ? beginContract({ session, branch, header, plan: contract, draft, prompt, by, aim: plan.aim })
+            : there && !there.error
+              ? goOnContract({ session, branch, header, contract: there, prompt })
+              : [];
         if (found.mode === 'use')
           return {
-            edits: doc.headers.get(branch).status === OPEN ? [] : [[branch, (block) => withStatus(block, OPEN)]],
+            files,
+            edits: header.status === OPEN ? [] : [[branch, (block) => withStatus(block, OPEN)]],
             result: found,
           };
-        return { ...declare(doc, { session, name: branch, ...found, aim: plan.aim }), result: found };
+        return { ...declare(doc, { session, name: branch, ...found, aim: plan.aim, files }), result: found };
       });
     },
+    // The same for a conversation put on a new line for the branch it is on (add, join): checkSeat decides, reading
+    // only, and seatContract writes. join: the one who subcontracts writes its side later. contractOf: what a branch
+    // has now, {contract, state, text} or null.
+    checkSeat({ session, branch, join = false, ...draft }) {
+      requireConverted(session);
+      const contract = contractPlan(session, branch, historyNow(session).headers.get(branch), draft);
+      if (contract.refusal) throw new Error(contract.refusal);
+      if (contract.kind === 'goOn') return contract;
+      if (!contract.existing) TF_REFUSED.E80({ session, branch });
+      if (join) return contract;
+      if (contract.empty.length) TF_REFUSED.E79(contract.empty, '묶지');
+      requireNoMark(draft);
+      return contract;
+    },
+    seatContract({ session, branch, plan, by, ...draft }) {
+      write(session, (doc) => {
+        const header = doc.headers.get(branch),
+          now = contractPlan(session, branch, header, draft);
+        requireSameContract(plan, now);
+        return {
+          files:
+            now.kind === 'new'
+              ? beginContract({ session, branch, header, plan: now, draft, by })
+              : goOnContract({ session, branch, header, contract: C.readContract(whereOf(session, branch)) }),
+        };
+      });
+    },
+    contractOf: ({ session, branch }) => C.contractState(whereOf(session, branch)),
     branch({ action, branch, parent, conversation_id, reason, ...given }) {
       if (action === 'attach') {
         if (!branch) throw new Error('branch가 필요합니다.');
@@ -1322,7 +1548,14 @@ export function sessions(
       const doc = historyNow(session),
         file = docFile(directory(session), branch),
         there = doc.headers.get(branch),
-        written = there && isOpen(there.status) ? optionalRead(file) : '';
+        contract = there && isOpen(there.status) ? C.readContract(whereOf(session, branch)) : null;
+      if (contract) return handIn({ session, stem, branch, contract, given: { ...given, parent }, conversation_id });
+      const alone = ['words', 'unknown', 'exclusions'].filter((key) => given[key] !== undefined);
+      if (alone.length)
+        throw new Error(
+          `작업 브랜치 '${branch}'에는 계약이 없어 ${alone.join('·')}를 받지 않습니다. 쓰지 않았습니다. 계약은 하청받은 트랙에만 있습니다. 사용자 말씀과 아직 모르는 것은 input에, 빼는 것은 constraints에 적으세요.`,
+        );
+      const written = there && isOpen(there.status) ? optionalRead(file) : '';
       if (courseUnwritten(written)) {
         if (doc.openAt(stem) !== branch) throw new Error(decide(doc, asked).refusal);
         return fillIn({ session, branch, file, given: { ...given, parent }, conversation_id });

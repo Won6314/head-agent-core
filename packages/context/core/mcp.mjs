@@ -173,10 +173,14 @@ export const DEFINITIONS = [
   ],
   [
     'branch',
-    'Handles work branches without leaving a record. `create` declares a work branch, and is the only way to open one: give `branch` (a short name that stands for the work), `problem`, and either `goal` or `ongoing`. The expected course is required too, with `goal` and with `ongoing`: `output`, `input` and `course`. On a branch opened for this conversation by a manager, where the course is still unwritten, `create` with `branch` and `course` (and `input` to add to what is there) fills it and changes nothing else; `save` is refused until then. It writes the document of the branch (branches/<name>.md in the work session folder), places this conversation on the branch, and returns the document. The branch opens under the work branch of this conversation; `parent` (`main` for main) names another. Until the first save on it, the same call again replaces the declaration. After that the goal stays: work with a different goal is a different branch, so close this one (`save` with `recap`) or `abandon` it and declare the new one. The problem and constraints are edited in the document itself, as agreed with the user. An open branch without a document gets one by the same call from a conversation on it. A goal may be sent back with a reason; nothing is opened then, so rewrite it and call again. `attach` continues an existing work branch (another conversation may be on the same one). `abandon` stops, with `reason`, a work branch the user has given up, and leaves that on the branch it was opened from. Moving to another work branch leaves the branch you left open.',
+    'Handles work branches without leaving a record. `create` declares a work branch, and is the only way to open one: give `branch` (a short name that stands for the work), `problem`, and either `goal` or `ongoing`. The expected course is required too, with `goal` and with `ongoing`: `output`, `input` and `course`. On a track subcontracted to this conversation, `create` with `branch`, `output`, `words`, `unknown`, `exclusions` and `course` (it can be left out when the document has one) hands in this side\'s draft of the contract; the draft of the one who subcontracted it is shown from then on. It writes the document of the branch (branches/<name>.md in the work session folder), places this conversation on the branch, and returns the document. The branch opens under the work branch of this conversation; `parent` (`main` for main) names another. Until the first save on it, the same call again replaces the declaration. After that the goal stays: work with a different goal is a different branch, so close this one (`save` with `recap`) or `abandon` it and declare the new one. The problem and constraints are edited in the document itself, as agreed with the user. An open branch without a document gets one by the same call from a conversation on it. A goal may be sent back with a reason; nothing is opened then, so rewrite it and call again. `attach` continues an existing work branch (another conversation may be on the same one). `abandon` stops, with `reason`, a work branch the user has given up, and leaves that on the branch it was opened from. Moving to another work branch leaves the branch you left open.',
     {
       action: { type: 'string', enum: ['create', 'attach', 'abandon'] },
-      branch: string,
+      branch: {
+        type: 'string',
+        description:
+          'The name of the work branch: short, standing for the work. Letters (한글 too), digits and . _ - only, no spaces and no slash: join words with "-". A name with a space is refused and the whole call has to be sent again.',
+      },
       parent: string,
       goal: {
         type: 'string',
@@ -208,6 +212,18 @@ export const DEFINITIONS = [
         type: 'string',
         description:
           'How the work is likely to go, in plain sentences; not the answer itself. In what order, and what is done directly, subcontracted, forked or delegated. With `ongoing`: what sets the work off, what is looked at then, and what is passed up.',
+      },
+      words: {
+        type: 'string',
+        description: "Only for the contract of a subcontracted track: the user's own words this side rests the work on, quoted.",
+      },
+      unknown: {
+        type: 'string',
+        description: 'Only for the contract: what is not known yet and how it will be found out; "없음" when nothing.',
+      },
+      exclusions: {
+        type: 'string',
+        description: 'Only for the contract: what could be taken as part of this work but is left out; "없음" when nothing.',
       },
       reason: string,
     },

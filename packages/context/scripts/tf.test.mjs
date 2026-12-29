@@ -1,4 +1,4 @@
-import { COURSE } from './test-env.mjs';
+import { COURSE, DRAFT, DRAFTED } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -125,15 +125,15 @@ test('T2 only conversations working in a work session: promote E24, add of an un
   sessions(dir, { host: 'codex' }).note('cx', { title: '연결 없음' });
   const before = read(dir, 'tf1');
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'codex:cx'])),
+    refused(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'codex:cx'])),
     /그 대화는 작업 세션에 연결돼 있지 않습니다/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'codex:nobody'])),
+    refused(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'codex:nobody'])),
     /이 프로젝트의 대화가 아닙니다: codex:nobody/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'x:1'])),
+    refused(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'x:1'])),
     /대화 목록\(conversations\)의 보낼 곳/,
   );
   assert.deepEqual(read(dir, 'tf1'), before);
@@ -207,31 +207,31 @@ test('T4 one TF managed per conversation: E2, E3, E4', () => {
     refused(tf(dir, 'claude', 'b1', ['promote', '--name', 'tf1'])),
     /^관리 TF 'tf1'에는 이미 관리자\(claude:m1\)가 있습니다\.$/,
   );
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:b1']));
   connect(dir, 'claude', 'c1');
   assert.match(
-    refused(tf(dir, 'claude', 'b1', ['add', '--role', '둘', '--conversation', 'claude:c1'])),
+    refused(tf(dir, 'claude', 'b1', ['add', ...DRAFTED, '--role', '둘', '--conversation', 'claude:c1'])),
     /^관리 TF의 관리자만 할 수 있습니다\.$/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['add', '--role', '관리자', '--conversation', 'claude:c1'])),
+    refused(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '관리자', '--conversation', 'claude:c1'])),
     /맡은 일 이름은/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:c1'])),
+    refused(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:c1'])),
     /맡은 일 이름은/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['add', '--role', 'x'.repeat(41), '--conversation', 'claude:c1'])),
+    refused(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', 'x'.repeat(41), '--conversation', 'claude:c1'])),
     /맡은 일 이름은/,
   );
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['add', '--role', '나', '--conversation', 'claude:m1'])),
+    refused(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '나', '--conversation', 'claude:m1'])),
     /^이 대화 자신은 대상이 될 수 없습니다\.$/,
   );
   // add again: same TF, same role, same conversation — nothing changes.
   const before = read(dir, 'tf1');
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:b1']));
   assert.deepEqual(read(dir, 'tf1'), before);
 });
 
@@ -239,7 +239,7 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
   const dir = project();
   connect(dir, 'claude', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:b1']));
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'q1', '--title', '물음', '--recommend', '예', ...SAID]));
   assert.match(ok(tf(dir, 'claude', 'm1', ['close', '--keep', '작업', '--reason', '다 함'])), /닫았습니다/);
   const closed = read(dir, 'tf1');
@@ -248,7 +248,7 @@ test('T5 a closed TF: every management action is E5 alone; status shows it close
   assert.deepEqual(closed.members, []);
   assert.deepEqual([closed.recent[0].kind, closed.recent[0].text], ['끝남', 'TF 닫음: 다 함']);
   for (const args of [
-    ['add', '--role', '둘', '--conversation', 'claude:b1'],
+    ['add', ...DRAFTED, '--role', '둘', '--conversation', 'claude:b1'],
     ['spawn', '--role', '둘', '--session', 's1', '--branch', 'w14', '--prompt', 'x'],
     ['board', '--part', 'goal', '--text', 'g'],
     ['close'],
@@ -272,15 +272,15 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
   for (const id of ['x1', 'm2']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
   ok(tf(dir, 'claude', 'm2', ['promote', '--name', 'tf2']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'claude:x1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:x1']));
   assert.match(
-    refused(tf(dir, 'claude', 'm2', ['add', '--role', '작업', '--conversation', 'claude:x1'])),
+    refused(tf(dir, 'claude', 'm2', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:x1'])),
     /^그 대화는 관리 TF '하나'에 속해 있습니다/,
   );
   const released = ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '작업', '--reason', '옮김']));
   assert.match(released, /^'작업'을 명단에서만 풀었습니다\. 대화는 그대로 두었고/);
   assert.match(released, /관리 TF '하나'에서 풀렸습니다\. 이제 관리자에게 보고하지 않아도 됩니다\.\n\n주소: claude:x1/);
-  const added = ok(tf(dir, 'claude', 'm2', ['add', '--role', '작업', '--conversation', 'claude:x1']));
+  const added = ok(tf(dir, 'claude', 'm2', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'claude:x1']));
   assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 이 대화의 트랙은 작업 브랜치 's1\/claude-x1'다\.[^]*\n- .*지금 관리자 주소: claude:m2 /);
   assert.match(added, /주소: claude:x1\n이 주소로 위 안내를 보내세요\./);
   assert.match(added, /\n- 이 트랙은 이 대화가 전담한다\.[^\n]+\n- 트랙 안에서 단계가 이어지며 [^\n]+하청을 준다\./);
@@ -337,7 +337,7 @@ test('T8 the start hook follows /clear and continuation, gives the manager its i
   const dir = project();
   connect(dir, 'codex', 'X');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'codex:X']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'codex:X']));
   // The manager continues as M2 (Claude: the replaced conversation is in its ancestry).
   const m2 = T.hookText(dir, { host: 'claude', id: 'M2', previous: () => ['m1'] });
   assert.ok(m2.startsWith("# 관리 TF 관리자\n이 대화는 관리 TF '하나'(tf1)의 관리자다."));
@@ -548,7 +548,7 @@ test('T10 spawn refused: first-run questions left (E12), session and prompt (E13
   deps.startNew = () => new Error('시험 실패');
   try {
     assert.throws(
-      () => actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '작업', session: 's1', branch: 'w20', goal: 'G', problem: 'P', output: 'O', input: 'I', prompt: '해 줘' }),
+      () => actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '작업', session: 's1', branch: 'w20', goal: 'G', problem: 'P', ...DRAFT, prompt: '해 줘' }),
       (e) => e.code === 'E15' && e.message === '띄우지 못했습니다: 시험 실패. 줄은 막힘으로 남겼습니다. 고친 뒤 spawn --role로 다시 붙이세요.',
     );
   } finally {
@@ -657,7 +657,7 @@ test('T-join: a connected conversation joins itself (how joined, the manager add
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
   const out = ok(tf(dir, 'claude', 'j1', ['join', '--name', 'tf1', '--role', '조사']));
   assert.match(out, /^# 관리 TF 구성원\n이 대화는 관리 TF '하나'의 구성원이고 맡은 일은 '조사'이다\./);
-  assert.match(out, /관리자 주소: claude:m1\n이 주소로 관리자에게 '조사'로 들어왔다고 알리세요\.\n$/);
+  assert.match(out, /관리자 주소: claude:m1\n이 주소로 관리자에게 '조사'로 들어왔다고 알리세요\. 관리자는 자기 계약을 적어야 합니다\. [^\n]+ --words <…> --unknown <…> --exclusions <…>\n$/);
   const member = read(dir, 'tf1').members[0];
   assert.deepEqual([member.id, member.how, member.session, member.role], ['j1', 'joined', 's1', '조사']);
   const before = read(dir, 'tf1');
@@ -689,7 +689,7 @@ test('status and address: a member reads the status; the manager reaches a membe
   const dir = project();
   connect(dir, 'codex', 'b1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나', '--goal', '목표']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '작업', '--conversation', 'codex:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '작업', '--conversation', 'codex:b1']));
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'k', '--title', '물음', '--recommend', '예', ...SAID]));
   // A result line of a command-line turn shows in the status.
   fs.mkdirSync(path.join(dir, '.head/state/turn'), { recursive: true });
@@ -971,8 +971,8 @@ test('0.10.4 remove: no choice is refused with both choices (E30, E32); --close 
   const dir = project();
   for (const id of ['b1', 'b2']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '하나', '--conversation', 'claude:b1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '둘', '--conversation', 'claude:b2']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '하나', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '둘', '--conversation', 'claude:b2']));
   const before = read(dir, 'tf1').members;
   assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--role', '하나'])), CHOICE);
   assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--role', '하나', '--reason', '끝'])), CHOICE);
@@ -999,8 +999,8 @@ test('0.10.4 remove --close never forces: a turn running or a process holding it
   const dir = project();
   for (const id of ['b1', 'b2']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '하나', '--conversation', 'claude:b1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '둘', '--conversation', 'claude:b2']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '하나', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '둘', '--conversation', 'claude:b2']));
   const before = read(dir, 'tf1').members;
   const a = living(),
     b = living();
@@ -1037,9 +1037,9 @@ test('0.10.4 the project closer (tf_close.<host>): it closes what it holds, refu
   const dir = project();
   for (const id of ['b1', 'b2', 'b3']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '하나', '--conversation', 'claude:b1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '둘', '--conversation', 'claude:b2']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '셋', '--conversation', 'claude:b3']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '하나', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '둘', '--conversation', 'claude:b2']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '셋', '--conversation', 'claude:b3']));
   const got = closer(dir, { 둘: { error: '모바일챗 닫기: 대화가 턴을 돌고 있습니다' }, 셋: { held: false } });
   assert.match(
     ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나'])),
@@ -1064,9 +1064,9 @@ test('0.10.4 close: each member closed or kept (E31 names the ones left out, --a
   const dir = project();
   for (const id of ['b1', 'b2', 'b3']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tf1', '--title', '하나']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '가', '--conversation', 'claude:b1']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '나', '--conversation', 'claude:b2']));
-  ok(tf(dir, 'claude', 'm1', ['add', '--role', '다', '--conversation', 'claude:b3']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '가', '--conversation', 'claude:b1']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '나', '--conversation', 'claude:b2']));
+  ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '다', '--conversation', 'claude:b3']));
   const before = read(dir, 'tf1');
   assert.match(
     refused(tf(dir, 'claude', 'm1', ['close'])),
@@ -1109,7 +1109,7 @@ test('0.10.4 gathering: the member notice raises the four and goes on; the manag
   const dir = project();
   connect(dir, 'claude', 'g1');
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfg']));
-  const added = ok(tf(dir, 'claude', 'm1', ['add', '--role', '조사', '--conversation', 'claude:g1']));
+  const added = ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '조사', '--conversation', 'claude:g1']));
   for (const said of [
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
     '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 그동안의 일을 모르는 사용자가 읽고 바로 정할 수 있게 쓴다: 무슨 일이 있었는지, 무엇을 정하면 되는지(선택지와 추천), 답을 기다리는 일과 그동안 계속할 일. 동료에게 말하듯 평범한 문장으로 쓰고, 요점이 여럿이면 불릿 하나에 한 가지씩 적는다. 시험 수치·커밋·파일명·내부 단계 이름은 판단이 달라질 때만 본문에 두고 나머지는 파일 경로로 남긴다.',
@@ -1315,14 +1315,14 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
     assert.equal(
       actions.spawn(
         { host: 'claude', id: 'm1', project: dir },
-        { role: '가벼운 일', session: 's1', branch: 'w22', goal: 'G', problem: 'P', output: 'O', input: 'I', prompt: '해 줘', model: 'haiku', effort: 'low' },
+        { role: '가벼운 일', session: 's1', branch: 'w22', goal: 'G', problem: 'P', ...DRAFT, prompt: '해 줘', model: 'haiku', effort: 'low' },
       ),
       "띄우는 중: '가벼운 일'(모델 haiku · 추론 low). 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다. 그 앱이 이 이름을 모르면 첫 턴이 실패해 줄이 막힘으로 남고 이 대화로 까닭이 옵니다.",
     );
-    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', branch: 'w23', goal: 'G', problem: 'P', output: 'O', input: 'I', prompt: '해 줘' });
+    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', branch: 'w23', goal: 'G', problem: 'P', ...DRAFT, prompt: '해 줘' });
     actions.spawn(
       { host: 'claude', id: 'm1', project: dir },
-      { role: '강도만', session: 's1', branch: 'w24', goal: 'G', problem: 'P', output: 'O', input: 'I', prompt: '해 줘', effort: 'high' },
+      { role: '강도만', session: 's1', branch: 'w24', goal: 'G', problem: 'P', ...DRAFT, prompt: '해 줘', effort: 'high' },
     );
   } finally {
     deps.startNew = was;
@@ -1529,7 +1529,7 @@ test('role names as the radar writes them: every command that names a member tak
   oldLine(dir, '닫을 일', 'claude:c3');
   for (const role of ['a=b', 'a*', '>a', 'a!', 'a:b', '[a]'])
     assert.match(
-      refused(tf(dir, 'claude', 'm1', ['add', '--role', role, '--conversation', 'claude:c4'])),
+      refused(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', role, '--conversation', 'claude:c4'])),
       /레이더 표기 기호\(= \* > ! : \[ \]\)를 쓰지 않고/,
       role,
     );
@@ -1816,7 +1816,7 @@ test('0.12.0 the physical state of a member on status and the board: only what i
   for (const id of ['p1', 'p2', 'p3', 'p4']) connect(dir, 'claude', id);
   ok(tf(dir, 'claude', 'm1', ['promote', '--name', 'tfp']));
   for (const [role, id] of [['산', 'p1'], ['죽은', 'p2'], ['옛', 'p3'], ['없음', 'p4']])
-    ok(tf(dir, 'claude', 'm1', ['add', '--role', role, '--conversation', `claude:${id}`]));
+    ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', role, '--conversation', `claude:${id}`]));
   const gone = spawnSync(process.execPath, ['-e', '']).pid;
   const said = (id, pid, end) => {
     startReport(dir, { host: 'claude', id, text: '일', owner: { pid }, autoCompactOff: end.autoCompactOff });

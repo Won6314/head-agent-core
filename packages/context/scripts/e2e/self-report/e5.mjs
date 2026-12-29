@@ -28,7 +28,7 @@ fs.chmodSync(path.join(bins, 'claude'), 0o755);
 const standin = (...args) => { const r = spawnSync(path.join(bins, 'claude'), args, { cwd: project, env: { ...clean(), CLAUDE_CODE_SESSION_ID: M }, encoding: 'utf8' }); note('standin', { args, status: r.status, err: r.stderr.trim() }); if (r.status !== 0) throw new Error(r.stderr); };
 const outside = (what, fn) => { const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const T = await import(${JSON.stringify(path.join(core, 'core/tf.mjs'))}); T.withTf(${JSON.stringify(project)}, (ctx) => { const tf = ctx.get('tfs'); (${fn})(T, ctx, tf); });`], { encoding: 'utf8' }); note('outside', { what, status: r.status, err: r.stderr.trim() }); };
 standin('promote', '--name', 'tfs', '--title', '자기 보고 E2E', '--goal', '자가보고 확인');
-standin('add', '--role', '가 나', '--conversation', `claude:${MEMBER}`);
+standin('add', '--output', 'O', '--words', 'W', '--unknown', '없음', '--exclusions', '없음', '--role', '가 나', '--conversation', `claude:${MEMBER}`);
 function conversation(id, label) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--session-id', id, '--model', 'haiku',
     '--allowedTools', 'Bash', '--plugin-dir', core, '--settings', JSON.stringify({ enabledPlugins: { 'head-context@head-agent-core': false } })];

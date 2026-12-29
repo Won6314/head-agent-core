@@ -1,4 +1,4 @@
-import { COURSE } from './test-env.mjs';
+import { COURSE, DRAFT, beforeContracts } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -69,10 +69,10 @@ function team({ lower = true } = {}) {
   t.on('M', 'T');
   t.on('W', 'S');
   t.do('mgr', 'promote', { name: 'upper' });
-  t.do('mgr', 'add', { conversation: 'claude:M' });
+  t.do('mgr', 'add', { conversation: 'claude:M', ...DRAFT });
   if (lower) {
     t.do('M', 'promote', { name: 'lower' });
-    t.do('M', 'add', { conversation: 'claude:W' });
+    t.do('M', 'add', { conversation: 'claude:W', ...DRAFT });
   }
   return t;
 }

@@ -5,6 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 // The expected course a declaration needs (branch create), for a test that is about something else.
 export const COURSE = { output: 'O', input: 'I', course: 'C' };
+// What the one who subcontracts gives for the contract (spawn, add), and the same as options of the script.
+export const DRAFT = { output: 'O', words: 'W', unknown: '없음', exclusions: '없음' };
+export const DRAFTED = Object.entries(DRAFT).flatMap(([key, value]) => [`--${key}`, value]);
+// The contracts taken away: the lines go on as ones from before contracts.
+export const beforeContracts = (dir) => {
+  for (const session of fs.readdirSync(path.join(dir, '.head/sessions')))
+    fs.rmSync(path.join(dir, '.head/sessions', session, 'contracts'), { recursive: true, force: true });
+};
 const home = fs.mkdtempSync(path.join(process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir(), 'home-'));
 // What the host that runs the tests says about itself (a Claude Code fork's entrypoint, its
 // project, the plugin's own per-conversation settings) does not leak into the tests.

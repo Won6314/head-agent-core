@@ -16,6 +16,7 @@ import {
 import { locked, hold, heldBy } from './lock.mjs';
 import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
 import { courseMissing } from './branch-doc.mjs';
+import { FIELD_NAME } from './contract.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
@@ -267,11 +268,6 @@ export const E = {
       'E64',
       `'${role}'의 대화는 지금 '${place}'에 있습니다. 그 일을 트랙으로 옮기려면 add, 명단에서 빼려면 remove입니다.`,
     ),
-  E65: () =>
-    fail(
-      'E65',
-      '--output과 --input이 있어야 합니다. 띄우지 않았습니다. 끝나면 나와 있을 것(끝없이 맡기는 일이면 늘 지켜져야 하는 상태와 그때그때 나오는 것)과, 사용자가 이 일에 대해 한 말의 원문을 주세요. 과정은 맡은 대화가 적습니다.',
-    ),
   E66: (above) =>
     fail(
       'E66',
@@ -306,6 +302,23 @@ export const E = {
     fail(
       'E70',
       `정할 것을 올리지 않았습니다. 빈 칸: ${empty.join(' · ')}. 하나에 한 가지씩 여러 번 줄 수 있습니다.`,
+    ),
+  // The contract of a subcontracted track (core/contract.mjs).
+  E73: () =>
+    fail(
+      'E73',
+      '--input은 받지 않습니다. 띄우지 않았습니다. 설명(--prompt)에는 무슨 일이 있었는지, 사용자 말씀 원문, 볼 자료를 적습니다. 그 가운데 이 계약의 근거로 삼은 말씀은 --words에도 적습니다. --words는 맡은 대화가 자기 글을 낼 때까지 보이지 않습니다.',
+    ),
+  // did: what was not done ('띄우지' or '묶지').
+  E79: (empty, did) =>
+    fail(
+      'E79',
+      `맡기는 쪽의 계약이 비어 ${did} 않았습니다. 빈 칸: ${empty.map((key) => `${FIELD_NAME[key]}(--${key})`).join('·')}. 끝나면 나와 있을 것(--output), 근거로 삼은 사용자 말씀 원문(--words), 아직 모르는 것(--unknown), 하지 않을 것(--exclusions)을 주세요. 없으면 "없음"이라고 적습니다. 맡은 대화가 자기 글을 낼 때까지 보이지 않습니다.`,
+    ),
+  E80: (track) =>
+    fail(
+      'E80',
+      `작업 브랜치 '${trackOf(track)}'에 문서가 없어 계약을 맺을 수 없습니다. 묶지 않았습니다. 그 대화가 branch create로 목표와 일하는 예상 과정을 적어 문서를 붙인 뒤 다시 하세요.`,
     ),
   // track: the work branch, when its line is gone.
   E60: (role, track) =>
@@ -429,6 +442,13 @@ function receiver(tfs, tf, by = {}) {
   return receiver(tfs, above.tf, { track: tf.under, member: above.member });
 }
 export const managerNow = (tfs, tf) => receiver(tfs, tf).manager;
+// The same as an address, for the TF of a name; null when it cannot be told.
+export const managerAddress = (project, name) =>
+  quietly(() => {
+    const tfs = allTfs(project),
+      tf = tfs.find((t) => t.name === name);
+    return tf ? address(managerNow(tfs, tf)) : null;
+  }) || null;
 // The same for one TF at hand: the others are read only when it is below another.
 const around = (project, tf) => (tf.under ? allTfs(project) : [tf]);
 const managerIn = (project, tf) => managerOf(around(project, tf), tf);
@@ -758,8 +778,10 @@ export function close(ctx, tf, reason) {
 }
 // ②-3 add / C9 join: an existing conversation put on the track of the work branch it is on (place: placeOf): the line
 // of this TF that has none, else a new line. On its line already: nothing changes. move (add): one that works on
-// another line of this TF leaves that line waiting; without it that is refused. Returns the member.
-export function seat(ctx, tf, { role, host, id, place, how, move = false }) {
+// another line of this TF leaves that line waiting; without it that is refused. onNew(track): asked before anything is
+// changed when it comes to a new line. Returns {member, fresh: whether the line is new, undo(ctx, tf): a new line taken
+// off again, the one it left as it was}.
+export function seat(ctx, tf, { role, host, id, place, how, move = false, onNew = () => {} }) {
   if (place.error) throw new Error(`그 대화의 작업 세션 기록을 읽지 못했습니다: ${place.error}`);
   if (place.at === 'main') E.E52();
   const track = { session: place.session, branch: place.at },
@@ -768,9 +790,9 @@ export function seat(ctx, tf, { role, host, id, place, how, move = false }) {
   // A line from before tracks: written again, it gets its branch (markLegacy).
   if (own && !own.branch && !holder) {
     ctx.save(tf);
-    return own;
+    return { member: own, fresh: false };
   }
-  if (own && holder?.member === own && (role === undefined || role === own.role)) return own;
+  if (own && holder?.member === own && (role === undefined || role === own.role)) return { member: own, fresh: false };
   // On another branch: as the manager of a TF below its line, it would leave that TF behind.
   const lower = own && move && holder?.member !== own && below(ctx.tfs, own);
   if (lower) E.E67(lower, '옮기지', closeBelow(own, { keep: false }));
@@ -778,11 +800,19 @@ export function seat(ctx, tf, { role, host, id, place, how, move = false }) {
   if (holder && !free) E.E49(track, holder);
   if (own && !move) E.E2(tf, own);
   const name = free ? null : trackRole(tf, { role, branch: track.branch });
+  if (!free) onNew(track);
+  const was = own && structuredClone(own);
   if (own) leave(own);
   if (free) sit(holder.member, { host, id });
   const member = free ? holder.member : addMember(ctx, tf, { role: name, host, id, ...track, how });
   ctx.save(tf);
-  return member;
+  const mine = (m) => m.host === host && m.id === id && sameTrack(m, track),
+    left = (m) => vacant(m) && m.role === was?.role && sameTrack(m, was);
+  const undo = (ctx, tf) => {
+    tf.members = tf.members.filter((m) => !mine(m)).map((m) => (left(m) ? was : m));
+    ctx.save(tf);
+  };
+  return { member, fresh: !free, undo };
 }
 export function addMember(ctx, tf, { role, host, id, session, branch, how }) {
   const at = nowIso();
