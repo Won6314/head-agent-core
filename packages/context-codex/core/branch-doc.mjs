@@ -11,7 +11,8 @@ export const docFile = (dir, name) => path.join(dir, 'branches', `${validName(na
 
 // What stands for the course in a document opened for another conversation, until the one that does the work writes it.
 export const COURSE_UNWRITTEN = '(아직 쓰지 않음)';
-const COURSE = '**과정**';
+const INPUT = '**인풋**',
+  COURSE = '**과정**';
 export const courseUnwritten = (text) => {
   const lines = text.split(/\r?\n/).map((l) => l.trim());
   return lines.some((l, i) => l === COURSE && lines[i + 1] === COURSE_UNWRITTEN);
@@ -28,15 +29,18 @@ export function courseMissing(dir, name) {
 // Whether a document says a course, the mark for an unwritten one left out.
 export const courseWritten = (text) =>
   text.split(/\r?\n/).some((l) => l.trim() === COURSE) && !courseUnwritten(text);
-// The course put where the mark stands, and more input after what the document has; nothing else is touched.
+// The course put where the mark stands, and more input after what the document has (unless it says just that already);
+// nothing else is touched.
 export function fillCourse(text, { course, input }) {
   const lines = text.split(/(?<=\n)/),
     at = lines.findIndex((l, i) => l.trim() === COURSE && lines[i + 1]?.trim() === COURSE_UNWRITTEN),
     end = /\r\n$/.test(lines[at]) ? '\r\n' : '\n',
-    last = /\r?\n$/.exec(lines[at + 1])?.[0] || '';
+    last = /\r?\n$/.exec(lines[at + 1])?.[0] || '',
+    plain = (text) => text.replace(/\r\n/g, '\n').trim(),
+    said = plain(lines.slice(lines.findLastIndex((l, i) => i < at && l.trim() === INPUT) + 1, at).join(''));
   return [
     ...lines.slice(0, at),
-    ...(input ? [`${end}${input}${end}`] : []),
+    ...(input && plain(input) !== said ? [`${end}${input}${end}`] : []),
     lines[at],
     `${course}${last}`,
     ...lines.slice(at + 2),
@@ -103,7 +107,7 @@ export const docText = (name, { kind, aim, problem, constraints, output, input, 
     `## ${HEADING[kind]}\n${aim}`,
     `## 문제\n${problem}`,
     ...(constraints ? [`## 제약\n${constraints}`] : []),
-    `## 일하는 예상 과정\n**아웃풋**\n${output}\n**인풋**\n${input}\n${COURSE}\n${course}`,
+    `## 일하는 예상 과정\n**아웃풋**\n${output}\n${INPUT}\n${input}\n${COURSE}\n${course}`,
   ].join('\n\n') + '\n';
 
 // The document as a conversation is shown it. title: how the branch is named to a reader, time: clock of the project.

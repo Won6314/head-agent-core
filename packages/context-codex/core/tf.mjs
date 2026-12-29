@@ -285,10 +285,12 @@ export const E = {
       'E68',
       `아래 관리 TF '${tf.title}'에 대화가 붙은 트랙이 있어 쉬지 않았습니다: ${lines.map((m) => `'${m.role}'`).join(', ')}. 먼저 ${role ? `'${role}'의` : '이'} 대화에서 wait --role <줄>로 하나씩 쉬게 하거나 remove --close <줄>로 닫으세요.${role ? discardText(role) : ''}`,
     ),
-  E71: (tf, m, due) =>
+  E71: (tf, { role, due }, late) =>
     fail(
       'E71',
-      `아래 관리 TF '${tf.title}'의 트랙 '${m.role}'를 ${due}에 다시 봐야 하는데 이 트랙에는 그 날짜까지 다시 볼 todo가 없어 쉬지 않았습니다. todo add에 due를 ${due} 또는 그 전으로 주어 넣은 뒤 다시 하세요.`,
+      late.length
+        ? `아래 관리 TF '${tf.title}'에 기한 지난 작업 todo가 있어 쉬지 않았습니다: ${late.map((l) => `'${l.role}'(name: "${l.session}", branch: "${l.branch}", ${l.overdue}건)`).join(', ')}. 이 대화에서 todo done·defer·drop에 그 name과 branch를 주어 먼저 정리한 뒤 다시 하세요.`
+        : `아래 관리 TF '${tf.title}'의 트랙 '${role}'를 ${due}에 다시 봐야 하는데 이 트랙에는 그 날짜까지 다시 볼 todo가 없어 쉬지 않았습니다. todo add에 due를 ${due} 또는 그 전으로 주어 넣은 뒤 다시 하세요.`,
     ),
   E69: (tf, above) =>
     fail(
@@ -412,11 +414,11 @@ export function seatsOf(tfs, host, id) {
   return { ...seats, closed: (none && tfs.find((tf) => !isOpen(tf) && is(tf.manager, me))) || null };
 }
 // The place that keeps a conversation out of this TF as a member: {tf, member} of another TF, or a TF it manages
-// ({tf}). null for one that is a member here already.
+// ({tf}; this one too, and one that names it as manager and waits). null for one that is a member here already.
 export function otherSeat(tfs, tf, host, id) {
   const { manages, member } = seatsOf(tfs, host, id);
   if (member) return member.tf === tf ? null : member;
-  return manages && manages !== tf ? { tf: manages } : null;
+  return manages ? { tf: manages } : is(tf.manager, { host, id }) ? { tf } : null;
 }
 // Who takes what is for a TF's manager now: its manager, or while it waits the one of the TF above, as far up as it
 // takes. {manager, tf: the TF it manages}, and when it went up {track: the track it went up by last, member: its line or null}.
@@ -709,7 +711,8 @@ export function promote(ctx, { name, title, goal, permission, host, id }) {
       ctx.save(t);
     }
   const at = nowIso(),
-    allowed = permission || above?.tf.permission,
+    // One opened again keeps a narrower permission it had.
+    allowed = permission || (above && (tf?.permission === 'project' ? 'project' : above.tf.permission)),
     under = above && { tf: above.tf.name, session: above.member.session, branch: above.member.branch };
   if (!tf) {
     tf = {
@@ -1196,7 +1199,7 @@ export function closeDecision(project, row) {
   if (worked)
     return hold(
       'work',
-      `마지막 저장(${isoOf(at)}) 뒤에 한 일이 저장되지 않음 — 이어 갈 일이면 그 브랜치에 저장하게 하고, 버릴 일이면 remove --close`,
+      `마지막 저장(${isoOf(at)}) 뒤에 한 일이 저장되지 않음 — 이어 갈 일이면 그 브랜치에 저장하게 하${closing.kind === 'end' ? '고, 버릴 일이면 remove --close' : `세요.${discardText(row.role)}`}`,
       { at: isoOf(at) },
     );
   const names = backgroundOf(project, row);
