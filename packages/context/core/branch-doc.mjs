@@ -9,6 +9,13 @@ export const GOAL = '목표 있음',
 const HEADING = { [GOAL]: '목표', [ONGOING]: '맡은 일' };
 export const docFile = (dir, name) => path.join(dir, 'branches', `${validName(name)}.md`);
 
+// What stands for the course in a document opened for another conversation, until the one that does the work writes it.
+export const COURSE_UNWRITTEN = '(아직 쓰지 않음)';
+export const courseUnwritten = (text) => {
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  return lines.some((l, i) => l === '**과정**' && lines[i + 1] === COURSE_UNWRITTEN);
+};
+
 // What a declaration was given, checked: {kind, label, aim, problem, constraints}. label is the one line the
 // declaration keeps: the goal, or the first line of the standing duty.
 export function declared({ goal, ongoing, problem, constraints }) {

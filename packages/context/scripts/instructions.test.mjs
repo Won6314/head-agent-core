@@ -75,7 +75,7 @@ test("each app reads the shared part and its own part, never the other app's too
   none(codex.instructions + codex.tools, TOOLS.claude, 'Codex');
 });
 
-// 2026-12-23: a fork on Antigravity is fork_run, an agent invoke_subagent; the native swarm is not used.
+// Antigravity hands work off with invoke_subagent; the native swarm is not used.
 test("no app's instructions name swarm", () => {
   for (const host of Object.keys(APP_INSTRUCTIONS)) assert.doesNotMatch(instructionsFor(host), /swarm/i, host);
 });

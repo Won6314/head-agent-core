@@ -1,21 +1,21 @@
 ---
 name: research
-description: Read when starting to gather facts a judgment will use, and when starting to look for a way to build something, a technology, a cause, or a solution. Decides whether to read directly or delegate, whether to delegate to one agent or to several, and how to check the results received.
+description: Read when starting to gather facts a judgment will use, and when starting to look for a way to build something, a technology, a cause, or a solution. Decides whether to read directly or hand it off, whether to one or to several, and how to check the results received.
 ---
 
 # Research
 
-Research splits along two axes: whether the target is known or open-ended, and whether a summary suffices or primary reading is required. Searching across files, records, or logs to locate facts or summarize material goes to a subagent that attaches the exact source location to every item, keeping raw search noise out of the judging context; whenever a returned summary is thin, inconsistent, doubtful, or carries the judgment, read that primary passage directly at once (Section 1). Read directly from the start when summarizing would lose what matters or when the target is already narrowed to a short primary source (Section 1). Open exploration where candidates appear only once you look goes separately to several independent contexts—using different model families where cross-model tools are available and distinct reasoning tendencies help—that cannot see each other (Section 2). Either way, results are received with a source attached to each item and confirmed against the primary source when needed (Section 3).
+Research splits along two axes: whether the target is known or open-ended, and whether a summary suffices or primary reading is required. Searching across files, records, or logs to locate facts or summarize material is handed off to a fork or an agent that attaches the exact source location to every item, keeping raw search noise out of the judging context; whenever a returned summary is thin, inconsistent, doubtful, or carries the judgment, read that primary passage directly at once (Section 1). Read directly from the start when summarizing would lose what matters or when the target is already narrowed to a short primary source (Section 1). Open exploration where candidates appear only once you look goes separately to several independent contexts—using different model families where cross-model tools are available and distinct reasoning tendencies help—that cannot see each other (Section 2). Either way, results are received with a source attached to each item and confirmed against the primary source when needed (Section 3).
 
-## 1. Delegate Summary Surveys with Source Locations, and Read Directly What Should Not Be Summarized
+## 1. Hand Off Summary Surveys with Source Locations, and Read Directly What Should Not Be Summarized
 
 **Rationale**
-Sweeping multiple files, long codebases, or raw logs inside the main conversation fills the judging context with search noise and narrows later decisions. At the same time, an untraceable summary looks like fact even when wrong. Delegating the sweep while requiring an exact source location (`file:line`, section, record ID) on every finding keeps the main context light and lets HEAD verify any critical or doubtful point directly in the primary source.
+Sweeping multiple files, long codebases, or raw logs inside the main conversation fills the judging context with search noise and narrows later decisions. At the same time, an untraceable summary looks like fact even when wrong. Handing the sweep off while requiring an exact source location (`file:line`, section, record ID) on every finding keeps the main context light and lets HEAD verify any critical or doubtful point directly in the primary source.
 
 **Rules**
-- Delegate multi-file, log, or record searches and summary surveys to a subagent (using this app's built-in subagent tool first), requiring the exact source location on every returned item and separating observed facts, inferences, and unfound items.
+- Hand off multi-file, log, or record searches and summary surveys, requiring the exact source location on every returned item and separating observed facts, inferences, and unfound items. A search that needs the input held here, or that fits either way, is forked; one that must not be pulled by this conversation is delegated to a new agent.
 - If a returned summary is thin, self-contradictory, or suspicious, or if a specific passage carries the decision, open and read that primary source directly right away.
-- Read directly from the start when a summary would strip away what the judgment needs (such as tone, phrasing, visual/UX flow, or a short step-by-step live diagnosis where each compact output picks the next command) or when the target is already narrowed to 1–2 short passages.
+- Read directly from the start when the text itself is what is judged (tone, phrasing, visual or UX flow, what the user will approve), or when one look at a short passage settles it. When one check starts leading to the next, hand the rest off.
 - If there are work records or a project investigation entry point (such as a product graph), start there before sweeping raw files.
 
 **Scope**

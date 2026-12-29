@@ -12,8 +12,8 @@ Work Session
 - When: an unconnected conversation proposes one when the work looks continuing (start-job), not on a one-off question. The user decides whether to keep it; update working status in context.md in place, and change settled criteria only after user agreement.
 
 Work Branch
-- What: one piece of work with its own goal, inside a work session. Closing it merges it into the branch it was opened from (main if none) and returns this conversation there. Its document has the goal, problem and constraints.
-- When: declare one (\`branch\` \`create\`) when starting aligned work that is to be continued (start-job), or continue one in the loaded context. Goal reached: close it. Work outside the goal: declare another.
+- What: one piece of work with its own goal, inside a work session. Closing it merges it into the branch it was opened from (main if none) and returns this conversation there. Its document has the goal, problem, constraints and expected course.
+- When: declare one (\`branch\` \`create\`) when starting aligned work that does not finish right away (start-job), or continue one in the loaded context. Goal reached: close it. Work outside the goal: declare another.
 
 Save
 - What: one record on a work branch or main, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
@@ -43,20 +43,22 @@ export const APP_INSTRUCTIONS = {
   - read: {action: "find"|"recent"|"entry"|"map"|"overview"|"files"|"conversation"|"branch", query?, file?, id?, branch: "<name>"|null, name?, count?, limit?, all?}
   - list: {all?}
   - save: {summary, history, branch: "<name>"|null, files: ["~/..."], next?, recap?}
-  - branch: {action: "create", branch, goal | ongoing, problem, constraints?}
+  - branch: {action: "create", branch, goal | ongoing, problem, output, input, course, constraints?}
   - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?, branch?}
 - Sending: send(threadId: <recipient>, prompt).
-- Agent (new context): invoke_subagent (default delegation; returns via send_message).
-- Fork (this whole context): fork_run, where installed, only when needed; starts after this turn, returns as a new input.`,
+- Delegate (new context): invoke_subagent (returns via send_message). Work to fork is delegated too, with the input it needs.
+- Subcontract (a track of its own): the tf-manager skill.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
-- Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps. Fork an execution when doing it here would pull a lot of intermediate output into this conversation: long fix-and-rerun loops where only the final working result matters, many steps you will not judge from, or large raw output a script cannot reduce. Every fork call re-reads this conversation's whole context, so it pays off only when it keeps tens of thousands of tokens out of here; otherwise do the execution directly.
-- Agent (calling a subagent with a new context): the Agent tool with another subagent_type. Give the brief in prompt.`,
+- Fork (takes over this conversation's context; the same model, so not across apps): the Agent tool with subagent_type "fork". Work that needs the input held here, and work that fits either, is forked.
+- Delegate (a new agent without this context): the Agent tool with another subagent_type. Put the output, the input it needs and the return format in prompt. It gets the project's CLAUDE.md, not HEAD Core or this conversation; Explore and Plan get no CLAUDE.md, so write in the rules they need.
+- Subcontract (a track with its own conversation): the tf-manager skill.`,
   codex: `Tools in this app (Codex)
 - Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Codex's send_message_to_thread cannot send to Claude Code conversations, so use send for messages between conversations.
-- Default fork (calling a subagent so that it takes over this conversation's context): spawn_agent with fork_turns "all" (the default). The same model takes over this conversation, so it does not cross apps.
-- Agent (calling a subagent with a new context): spawn_agent with fork_turns "none". Give the brief in message.
-- In the main conversation, delegation is requested here: when the start-job execution mode calls for a fork or an agent, spawn it without a further request from the user, and collect its result with wait_agent before ending the turn.`,
+- Fork (takes over this conversation's context; the same model, so not across apps): spawn_agent with fork_turns "all", for work that needs the input held here or fits either.
+- Delegate (a new agent without this context): spawn_agent with fork_turns "none". Output, input and return format go in message.
+- Subcontract (a track of its own): the tf-manager skill.
+- In the main conversation, handing work off is requested here: when start-job calls for a fork or for delegating, spawn it without a further request from the user, and collect its result with wait_agent before ending the turn.`,
 };
 // The instructions one app's model reads: the shared part, then that app's part (none for a
 // host without one).
@@ -114,7 +116,7 @@ export const FORK_WRITE_REFUSED =
 // SubagentStart: a fork made with the Agent tool or a subagent). A copy that becomes a
 // conversation of its own (a desktop side session) gets nothing and saves like any other.
 export const SUBAGENT_NOTICE =
-  'This task does one assigned piece of work inside the conversation that called it. Return the result when finished. The calling conversation checks the result and saves it. The work record tools (load, save, and so on) are read-only.';
+  'This task does one assigned piece of work inside the conversation that called it. Plan it first by the output asked for and the input you have, settle how to do it, and do the work yourself. At a decision that changes the result, stop and return that decision. The caller looks at several pieces of work at once and reads only what you return: give the output it asked for, and add, whenever there is any, what you decided on the way, guesses you did not check, facts that could overturn the conclusion, and how each number was counted. Leave how it went and the test figures as a file path. The calling conversation checks the result and saves it. The work record tools (load, save, and so on) are read-only.';
 export const DEFINITIONS = [
   [
     'list',

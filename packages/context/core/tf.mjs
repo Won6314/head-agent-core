@@ -9,12 +9,14 @@ import {
   readState,
   validName,
   noSymlink,
+  optionalRead,
   line,
   parsePreviousRef,
   formatPreviousRef,
 } from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
 import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
+import { courseUnwritten, docFile } from './branch-doc.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
@@ -1831,14 +1833,26 @@ function managerPlace(project, tf) {
   const place = tf.manager?.id ? placeOf(project, tf.manager.host, tf.manager.id) : null;
   return place ? `${place.session}/${place.branch || '메인'}` : null;
 }
+const COURSE_MISSING =
+  "- 브랜치 문서의 '일하는 예상 과정'에서 '과정'이 비어 있다. 일을 시작하기 전에 branch(action: \"create\", branch: 이 브랜치, course: …)로 채운다. 해답이 아니라 일이 어떻게 흘러갈지를 적는다. 어떤 순서로 하고 무엇을 누구에게 맡길지를 평범한 문장으로 적는다. 봐야 할 자료, 아직 모르는 것과 확인할 방법은 input으로 더한다. 채우기 전에는 저장되지 않는다.";
+// Whether the track's document still waits for its course. One that cannot be read says nothing here.
+function courseMissing(project, { session, branch }) {
+  try {
+    return courseUnwritten(optionalRead(docFile(path.join(locations(project).topics, session), branch)));
+  } catch {
+    return false;
+  }
+}
 // A member's own track: where its work is saved, how it ends and how it rests. A line from before tracks is not closed by
 // itself, so it is not told that it is.
-function trackText(m, script) {
+function trackText(project, m, script) {
   if (!m.branch)
     return ['- 이 대화는 아직 자기 작업 브랜치가 없다. 맡은 일의 목표로 새 브랜치를 선언한다(branch create). 그러면 관리자의 명단에 적힌다.'];
   const at = [
     `- 이 대화의 트랙은 작업 브랜치 '${trackOf(m)}'다. 이 일의 기록은 여기에 저장한다.`,
-    '- 트랙의 일도 나눠 맡긴다. 판단과 기록은 이 대화가 갖고, 자세한 조사·구현·리뷰는 결과가 통째로 돌아오는 조각으로 나눠 에이전트에 맡긴다. 큰 일을 에이전트 하나가 다 안으면 세부로 차서 처음 요구를 놓치기 쉽다.',
+    ...(courseMissing(project, m) ? [COURSE_MISSING] : []),
+    '- 이 트랙은 이 대화가 전담한다. 중간 과정을 알아야 판단할 수 있는 일은 직접 하고, 아웃풋만 알면 되는 일은 맡긴다. 한 번에 돌아오는 일은 이 대화의 인풋이 있어야 하면 포크하고, 없어야 하면(개발, 리뷰, 여럿이 서로 모르게 하는 조사) 새 에이전트에게 위임한다. 어느 쪽이어도 되면 포크한다. Antigravity에서는 포크할 일도 인풋을 글로 적어 새 에이전트에게 맡긴다. 제품 코드는 development 스킬을 따른다.',
+    '- 트랙 안에서 단계가 이어지며 그 일만의 맥락이 쌓이는 일이 나오면 하청을 준다. tf-manager 스킬을 읽고 promote로 이 트랙 아래에 관리 TF를 열어 spawn한다. 허락을 기다리지 않고, 어떻게 나눴는지 관리자에게 한 줄로 알린다. 트랙 전체가 한 줄로 이어지면 하청하지 않고 단계마다 포크하거나 위임한다.',
     '- 한 단위의 일이 끝나고 목표가 아직이면 next를 주어 저장하고 관리자에게 보고한 뒤 턴을 끝낸다. 관리자는 다음 일이 같은 작업의 연속이면 이 대화로 보내고, 같은 목표의 다른 작업이면 이 트랙에 새 대화를 붙인다. 새 대화는 기록에서 이어받는다. 목표가 다른 일은 이 브랜치에서 하지 않고 새 브랜치로 연다.',
   ];
   if (m.legacy) return at;
@@ -1856,9 +1870,10 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
   return [
     '# 관리 TF 구성원',
     `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다. 하던 일은 그대로 이어 간다.`,
-    ...trackText(member, script),
+    ...trackText(project, member, script),
     `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`${script} address 관리자\`로 다시 받는다).`,
     '- 결과·막힘·질문은 관리자에게 보고한다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다(목록에 없으면 위 주소).',
+    '- 관리자는 여러 일을 함께 본다. 과정은 스스로 정하고 결과를 바꾸는 것만 올린다. 보고에는 맡은 아웃풋을 쓰고, 다음이 있으면 반드시 덧붙인다: 스스로 정한 것, 확인하지 않은 짐작, 결론을 뒤집을 수 있는 사실, 숫자를 센 방법. 지나온 과정과 시험 수치는 파일 경로로 남긴다.',
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
     '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 그동안의 일을 모르는 사용자가 읽고 바로 정할 수 있게 쓴다: 무슨 일이 있었는지, 무엇을 정하면 되는지(선택지와 추천), 답을 기다리는 일과 그동안 계속할 일. 동료에게 말하듯 평범한 문장으로 쓰고, 요점이 여럿이면 불릿 하나에 한 가지씩 적는다. 시험 수치·커밋·파일명·내부 단계 이름은 판단이 달라질 때만 본문에 두고 나머지는 파일 경로로 남긴다.',
     '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',

@@ -1,6 +1,6 @@
 ---
 name: start-job
-description: Load before starting work. Skip for brief one-off questions or lookups, even when not connected to a work session. Aligns the problem, goal, and constraints with the user, uses existing records first, and decides the work session, work branch, and how to proceed.
+description: Load before starting work. Skip for brief one-off questions or lookups, even when not connected to a work session. Aligns the problem, goal, and constraints with the user, uses existing records first, and decides the work session, work branch, the expected course, and who does each piece.
 ---
 
 # Start Job
@@ -22,7 +22,14 @@ When loaded context or `context.md` already links a living outline (or the wiki 
 ## 3. Align Problem, Goal, and Constraints
 - Show the problem (what does not work or is lacking), the goal (what should become possible), and the constraints (what is already decided, the scope to keep) as short bullets and align them with the user. Write what is already agreed as agreed.
 - If they are aligned but a conversation that falls under "First Message in an Unconnected Conversation" at the top is still not connected, propose a work session to keep the work in, as that section says.
-- When starting the aligned work, if it is work to be continued, declare it with `branch` (`create`): the aligned problem, the goal written as the one event that ends the work, and the constraints. That opens the work branch and writes its document; `save` does not open one. Work with a different goal is declared as its own branch. If it is work that ends quickly, a work branch need not be opened, and its record goes to main (`branch: null`).
+- Plan before starting: what has to come out (output) and what has to go in (input). They show who can take each piece, and what comes back is compared with them.
+- Work that finishes right away is done on the spot, without a work branch; its record goes to main (`branch: null`).
+- Larger work is declared with `branch` (`create`): the aligned problem, the goal written as the one event that ends the work, the constraints, and the expected course (`output`, `input`, `course`): not the answer, but how the work is likely to go. The branch does not open while one of the three is empty. That opens the work branch and writes its document; `save` does not open one. Work with a different goal is declared as its own branch.
+- A standing duty (`ongoing`) has its expected course too. Its output is what must stay true while the duty is held, and what is handed over each time: what, when, to whom. Its course is what sets the work off, what is looked at then, and what is passed up. Work with an end that comes up under it opens a branch of its own.
+- An assumption the result depends on is checked before anything is built on it; one that only the user can settle is asked.
+- The course is settled by the conversation that does the work, and may turn out differently. When it changes so much that the next conversation would be misled, correct it in the document. Only what changes the result goes to the user, or to the manager in a managed TF.
+- When the user is to decide from a document you wrote, set apart at the top the part they decide from. Their approval covers only that part, so record it in those words. When a choice that changes the result comes up in the details below, bring it up and ask.
+- Before a text with details goes to the user, delegate one question to a new agent: do the details contain a decision that changes the result and is not in the part the user reads? Move what it finds up, or take it out.
 
 ### Classify the Work Before Executing
 After aligning the problem, goal, and constraints, and before touching anything, classify the nature of the work.
@@ -45,30 +52,43 @@ After aligning the problem, goal, and constraints, and before touching anything,
   - Establish the skeleton before expanding uncertain prose, update and reorganize the outline first whenever findings or decisions arrive, and pass the outline path in `files` on every `save` so long-running threads and future conversations always keep it in view.
 - **Open a wiki instead of one outline page** when the work is large, several documents hold criteria that depend on each other, and no product graph or PRD already holds them. Create `wiki/root.md` in the work session folder, or `wiki/<task>/root.md` with `branch: <work branch>` in its front matter for one task of a standing session. Keep the root to about 1,800 characters: goal, scope, settled criteria, a map of `[[node]]` links, and open problems. Define each fact in one document and point to it with `[[node]]`. Record what the user settled with `wiki confirm`, upper criteria before the documents that depend on them. When a document is marked for review and nothing in it changes, note the date and conclusion in it; that clears the mark. Give a new agent its context with `wiki pack`.
 
-## 4. Choose Execution Mode
-When work is delegated, this conversation is not filled with that work's details. In return, the side that takes it knows only as much as it was given.
-So choose by "what knowledge does this work need" and "will this conversation use those details again".
+## 4. Decide Who Does It
+A conversation with the user, a manager, and a conversation on a track decide by the same three questions. A fork or an agent plans its one task, does it itself, and returns it in the format below.
 
-| Mode | When to use | Examples |
-|---|---|---|
-| Direct | Talking with the user; reading the sources a judgment rests on, including read-only commands you judge from and step-by-step diagnosis where each output picks the next step; writing records; checking returned results by reading the evidence they cite. Executions that finish in a few commands with a compact result, including small edits and running a script, are done here too. | Reading the two configs a decision depends on; running `git log` to decide which change to trust; tracing why a job fails; saving a decision; fixing one value in a config; running a short aggregation script and reading its table |
-| Default Fork (subagent inheriting this conversation's context) | A subagent that takes over this conversation's context, so it can use decisions made in this thread without a brief. It stops and returns at any step that needs a decision not made in this thread (note: inherits current narrowing if this thread is already deep in details). When to prefer it for an execution is in this app's instructions ("Tools in this app"). | Applying rules agreed in this thread across many files |
-| Side Fork (desktop) | Work the user will carry on by continuing a separate conversation | Refining one feature of an agreed plan separately with the user |
-| Agent (calling a subagent with a new context; on desktop, a new side conversation) | An answer not pulled toward this conversation's context is needed, or there is too much material to read directly. Independent review, exploration where no one knows what will turn up (delegated separately to several), research over a large volume of material, and work after this conversation has gone deep into details. The brief carries the goal, the needed material, the constraints, and observations with no interpretation attached | Reviewing a produced result against a rubric. Having several agents separately look for a way to build or a solution. Re-examining the verification method itself after the same correction has been made several times |
+**Must this context know the steps in between to judge?** Details that pile up here pull later judgment toward them, so only the steps a judgment rests on are kept here.
+- Work whose steps are themselves what the judgment rests on is done **directly**: talking with the user; reading the original text of what the user will approve, or of SQL that will change a production database; writing records; reading the evidence a result cites.
+- Work that finishes right away is done directly too: one value in a config, one short script, one check.
+- Work of which only the output is needed is **handed off**. Research that an answer needs is such work, even in the middle of a conversation.
+- Small checks that start leading from one to the next are handed off from there, as one piece to a fork. They become a track only when they have grown into work with stages and context of its own.
+- When it is unclear whether to do something directly or to hand it off, hand it off.
 
-- How to call them (which tool gets what) follows this app's instructions ("Tools in this app"). In a default fork the same model takes over this conversation, so it does not cross apps.
-- **Agent (one-off subagent with a new context)**: default to this app's built-in subagent tool (see "Tools in this app" in the server instructions) for bounded searches, summary surveys with source locations, independent reviews, and decided single-slice implementations. Where a cross-model tool is installed, use a different model family when distinct reasoning tendencies or an independent perspective on the same context help (such as multi-model blind exploration or cross-family critique).
-- **Managed TF (manager + persistent member conversations)**: when a large effort splits into multiple continuing tracks that each run through several stages (investigation -> design -> implementation/verification) and accumulate their own context, autonomously open a managed TF (`tf-manager` skill), assign each track to a member conversation (which uses subagents inside its own track), and close finished members autonomously while gathering user-level decisions at checkpoints.
-- Review of a result you made yourself is delegated to an agent, not a fork, because a fork takes over the same thinking.
-- When delegating to an agent, do not block it from reading primary sources (code, documents, data). What is filtered out is the preceding stage's long conversation and overturned drafts (conversation bias); the brief carries only the confirmed outputs and the needed background summary. Only in a task that extracts two sides separately and sets them against each other (such as two-sided independent extraction, or pre-deploy change analysis), write in the brief the condition that the opposite side's output is not looked at during that task.
-- When it is unclear whether to build or review directly or to delegate, delegate. This conversation keeps what was agreed and the results returned. Reading the facts a judgment will use follows the `research` skill.
-- Product code follows `development`: Tier 1/2 go to fresh agents and QA never uses a fork; Tier 0 edits follow the same rule as other executions (here when compact), and `development` Sections 6 and 8 still apply. Other executions follow the table above.
-- Tell every fork to stop and return at any step that needs a decision not made in this thread, listing it under "Could change the decision", instead of guessing and continuing.
-- End every fork command with this return format, and require it from fresh agents too. Add the second line only when there is something in it:
+**Does it come back in one output, or go on in stages and gather context of its own?** One agent given several stages fills up before the end, and leaves no records to resume from.
+- Work in which one stage decides the next is **subcontracted**: open a track, and a dedicated conversation carries it from start to end (`tf-manager` skill).
+- When everything this context was given is one such line, this context is the dedicated one. It forks or delegates each stage.
+- A context that has subcontracted two or more pieces is their manager. It becomes one without waiting for permission, says in one line how the work was divided, and keeps to the overview.
+
+**If it comes back at once, must the one doing it have the input held here, or must it not?**
+- Work that needs the input held here is **forked**. A fork takes over this conversation as it is, including the direction it is already leaning in.
+- Work that must not have it is **delegated** to a new agent that gets only the documents: development, review, and research in which several look for an answer without knowing of each other. A result made here is reviewed by a new agent, because a fork takes over the same thinking.
+- Work that fits either is forked. Where this app's instructions say that work to fork is delegated, write down the input it needs and delegate it.
+- Work the user will carry on in a separate conversation is a side fork (desktop).
+
+**Product code follows `development`.** Tier 0 is fixed directly, and once the fix grows long the rest of it is forked. Tier 1 goes to Developer, Tier 2 goes to Coder after the plan review, and QA never uses a fork. A Developer or Coder has no authority to decide and comes back when something is missing; that return shows the gap in the documents. A fork would fill the gap from the conversation and pass over it.
+
+### Handing It Off
+- Which tool does each is in this app's instructions ("Tools in this app"). Where a cross-model tool is installed, delegate to a different model family when a distinct reasoning tendency or an independent view helps.
+- A new agent may read primary sources (code, documents, data). What is left out is the long conversation before it and overturned drafts; the brief carries the confirmed outputs and the background it needs. Only in a task that extracts two sides separately and sets them against each other, write in the brief that the opposite side's output is not looked at during that task.
+- For open-ended exploration (`research` Section 2), pass only the open questions rather than tentative outline slots, then reorganize the living outline when results return. For focused drafting, targeted lookup, or a settled section, pass the living outline path and the target section.
+- The one who takes the work settles how to do it. At a decision that changes the result it stops and returns that decision.
+- End every command that hands work off with this return format. The first line is always there; each of the others is written whenever there is something in it:
   ```
-  Result: <one line> · Output: <path or where the evidence is>
-  Could change the decision: <constraints found / deviations from what was agreed / assumptions made / items not verified / exceptions>
+  Result: <the output that was asked for> · Evidence: <path or where it is>
+  Needs a decision: <the choice that changes the result, where the work stopped>
+  Decided on the way: <what was settled without asking>
+  Not checked: <guesses>
+  Could overturn this: <facts, constraints, exceptions, deviations from what was agreed>
+  How counted: <for each number above>
   ```
-  Check returned work by reading the evidence it points to. If the evidence is missing or does not match, ask that fork again. For product code, the `development` runtime-evidence and pre-deploy gates still apply.
-- To learn more about how a finished fork reached its result, ask that fork again (fork the finished child with the question, where the host supports it) instead of reading its raw log or redoing the work here.
-- For open-ended exploration (`research` Section 2), pass only the open questions rather than tentative outline slots so agents can surface new dimensions, then reorganize the living outline when results return. Pass the living outline path and target section when delegating focused drafting, targeted lookup, or implementation of a settled section.
+- A worker that gets no start notice from this plugin (`quick_task`) is also told in the command: plan first by the output asked for and the input you have, settle how to do it, and do the work yourself.
+- Check returned work against the output that was asked for, by reading the evidence it points to. If the evidence is missing or does not match, ask the same fork or agent again. For product code, the `development` runtime-evidence and pre-deploy gates still apply.
+- To learn more about how a finished fork reached its result, ask that fork again (fork the finished child with the question, where the host supports it).

@@ -282,6 +282,18 @@ test('T6 a member of another TF: E10; let go, then bound to the other — the ol
   const added = ok(tf(dir, 'claude', 'm2', ['add', '--role', '작업', '--conversation', 'claude:x1']));
   assert.match(added, /^# 관리 TF 구성원\n.*맡은 일은 '작업'이다\. 하던 일은 그대로 이어 간다\.\n- 이 대화의 트랙은 작업 브랜치 's1\/claude-x1'다\.[^]*\n- .*지금 관리자 주소: claude:m2 /);
   assert.match(added, /주소: claude:x1\n이 주소로 위 안내를 보내세요\./);
+  assert.match(added, /\n- 이 트랙은 이 대화가 전담한다\.[^\n]+\n- 트랙 안에서 단계가 이어지며 [^\n]+하청을 준다\./);
+  assert.match(added, /\n- 관리자는 여러 일을 함께 본다\. 과정은 스스로 정하고 결과를 바꾸는 것만 올린다\./);
+  // The line on writing the course is there only while the track's document still waits for it.
+  const doc = path.join(dir, '.head/sessions/s1/branches/claude-x1.md'),
+    notice = () => T.memberText(dir, read(dir, 'tf2'), read(dir, 'tf2').members[0]),
+    unwritten = /'과정'이 비어 있다\./;
+  assert.doesNotMatch(added, unwritten);
+  fs.mkdirSync(path.dirname(doc), { recursive: true });
+  fs.writeFileSync(doc, '# claude-x1\n\n## 일하는 예상 과정\n**아웃풋**\n가\n**인풋**\n나\n**과정**\n(아직 쓰지 않음)\n');
+  assert.match(notice(), unwritten);
+  fs.writeFileSync(doc, '# claude-x1\n\n## 일하는 예상 과정\n**아웃풋**\n가\n**인풋**\n나\n**과정**\n조사하고 만든다\n');
+  assert.doesNotMatch(notice(), unwritten);
   assert.deepEqual(read(dir, 'tf1').members, []);
   assert.match(read(dir, 'tf1').recent[0].text, /^작업.* · 대화 남김 · 옮김$/);
   assert.equal(read(dir, 'tf2').members[0].how, 'bound');
@@ -609,7 +621,7 @@ test('T12 the skill, the manager instructions and the board page carry no absolu
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
   assert.match(
     skill,
-    /^---\nname: tf-manager\ndescription: Read when creating a managed TF \(a TF in which one manager conversation takes charge of and runs member conversations\)/,
+    /^---\nname: tf-manager\ndescription: Read when part of the work at hand goes on in stages and gathers context of its own, so that it is to be subcontracted to a track; before becoming the manager of a managed TF \(a TF in which one manager conversation takes charge of member conversations\)/,
   );
   assert.match(
     skill,
@@ -1356,7 +1368,7 @@ test('after a compact or /clear the first steps lead a manager, and only a manag
 test('0.10.5 the skill: one broad line on choosing a model, no model named there or in the manager instructions', () => {
   const body = fs.readFileSync(path.resolve('instructions/TF_MANAGER.md'), 'utf8');
   const skill = fs.readFileSync(path.resolve('skills/tf-manager/SKILL.md'), 'utf8');
-  assert.match(skill, /`spawn --session <work session> --branch <work branch> \(--goal <[^>]+> \| --ongoing <[^>]+>\) --problem <[^>]+> .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
+  assert.match(skill, /`spawn --session <work session> --branch <work branch> \(--goal <[^>]+> \| --ongoing <[^>]+>\) --problem <[^>]+> --output <[^>]+> --input <[^>]+> .*--prompt <first instruction> \[--model <model>\] \[--effort <reasoning effort>\]`/);
   assert.match(
     skill,
     /^- Choose the model and reasoning effort to match the weight of the work; if the user named a model, follow it as stated; if you cannot judge, give neither \(it starts with the app's default\)\./m,
