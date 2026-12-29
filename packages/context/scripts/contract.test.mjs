@@ -221,6 +221,23 @@ test('another manager and another conversation on the track go on with the contr
   assert.deepEqual([t.contract('T').taken.by, t.contract('T').merged[0].answer.by], [`claude:${id}`, 'claude:mgr2']);
 });
 
+test('a conversation that left the track does not close it under the one on its line; its record is taken', () => {
+  const t = team(),
+    { id: old } = t.spawn('T', NEW);
+  t.do('mgr', 'wait', { role: 'T', discard: true });
+  const { id } = t.again('T');
+  t.branch(id, 'create', 'T', { ...TAKEN, course: '과정' });
+  t.merge(id, 'T');
+  t.do('mgr', 'contract', { role: 'T', agree: '1' });
+  t.refuse(
+    () => t.save(old, 'T', { recap: '끝' }),
+    new RegExp(`다른 대화\\(claude:${id}\\)가 맡고 있어 마감하지 않았습니다\\. 남길 기록이면 next를 주어`),
+  );
+  t.save(old, 'T');
+  t.save(id, 'T', { recap: '끝' });
+  assert.equal(t.contract('T').ended.by, `claude:${id}`);
+});
+
 test('a conversation let go before the agreement saves and ends; a resting line is still held to its contract', () => {
   const t = team();
   for (const id of ['A', 'B']) {

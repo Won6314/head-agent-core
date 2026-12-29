@@ -215,7 +215,8 @@ export const DEFINITIONS = [
       },
       words: {
         type: 'string',
-        description: "Only for the contract of a subcontracted track: the user's own words this side rests the work on, quoted.",
+        description:
+          "Only for the contract of a subcontracted track: the user's own words this side rests the work on, quoted; not the manager's. \"없음\" when there are none.",
       },
       unknown: {
         type: 'string',
@@ -228,7 +229,7 @@ export const DEFINITIONS = [
       differences: {
         type: 'string',
         description:
-          'Only for merge: what the two drafts say differently and how it was settled, and what only one of them had; "없음" when nothing.',
+          'Only for merge: what the two drafts say differently and how it was settled, and what only one of them had; "없음" when nothing. What was settled goes into the four fields themselves.',
       },
       question: { type: 'string', description: 'Only for ask: what is unclear, asked so that it can be answered by itself.' },
       holds: { type: 'string', description: 'Only for ask: the part that is not built until the answer comes.' },
