@@ -51,7 +51,7 @@ export const APP_INSTRUCTIONS = {
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
 - Fork (takes over this conversation's context; the same model, so not across apps): the Agent tool with subagent_type "fork". Work that needs the input held here, and work that fits either, is forked.
-- Delegate (a new agent without this context): the Agent tool with another subagent_type. Put the output, the input it needs and the return format in prompt. It gets the project's CLAUDE.md, not HEAD Core or this conversation; Explore and Plan get no CLAUDE.md, so write in the rules they need.
+- Delegate (a new agent without this context): the Agent tool with another subagent_type. Put the output, the input it needs and the return format in prompt. It gets the project's CLAUDE.md and, if it is a defined role, its own instructions, not HEAD Core or this conversation; Explore, Plan and web-fetch get no CLAUDE.md, so write in the rules they need.
 - Subcontract (a track with its own conversation): the tf-manager skill.`,
   codex: `Tools in this app (Codex)
 - Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Codex's send_message_to_thread cannot send to Claude Code conversations, so use send for messages between conversations.
@@ -116,7 +116,7 @@ export const FORK_WRITE_REFUSED =
 // SubagentStart: a fork made with the Agent tool or a subagent). A copy that becomes a
 // conversation of its own (a desktop side session) gets nothing and saves like any other.
 export const SUBAGENT_NOTICE =
-  'This task does one assigned piece of work inside the conversation that called it. Plan it first by the output asked for and the input you have, settle how to do it, and do the work yourself. At a decision that changes the result, stop and return that decision. The caller looks at several pieces of work at once and reads only what you return: give the output it asked for, and add, whenever there is any, what you decided on the way, guesses you did not check, facts that could overturn the conclusion, and how each number was counted. Leave how it went and the test figures as a file path. The calling conversation checks the result and saves it. The work record tools (load, save, and so on) are read-only.';
+  'This task does one assigned piece of work inside the conversation that called it. Plan it first by the output asked for and the input you have, settle how to do it, and do the work yourself. At a decision that changes the result, stop and return that decision. The caller looks at several pieces of work at once and reads only what you return: give the output it asked for, and add, whenever there is any, what you decided on the way, guesses you did not check, facts that could overturn the conclusion, and how each number was counted. Leave out how it went and the test figures; where a file already holds them, give its path. The calling conversation checks the result and saves it. The work record tools (load, save, and so on) are read-only.';
 export const DEFINITIONS = [
   [
     'list',
