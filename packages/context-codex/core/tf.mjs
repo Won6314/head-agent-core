@@ -9,13 +9,16 @@ import {
   readState,
   validName,
   noSymlink,
+  optionalRead,
   line,
   parsePreviousRef,
   formatPreviousRef,
+  tilde,
 } from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
 import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
-import { courseMissing } from './branch-doc.mjs';
+import { courseMissing, docFile, readCourse } from './branch-doc.mjs';
+import { FIELD_NAME, briefText, briefingFile, contractFile, contractState, nextStep, stageText } from './contract.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
@@ -267,11 +270,6 @@ export const E = {
       'E64',
       `'${role}'의 대화는 지금 '${place}'에 있습니다. 그 일을 트랙으로 옮기려면 add, 명단에서 빼려면 remove입니다.`,
     ),
-  E65: () =>
-    fail(
-      'E65',
-      '--output과 --input이 있어야 합니다. 띄우지 않았습니다. 끝나면 나와 있을 것(끝없이 맡기는 일이면 늘 지켜져야 하는 상태와 그때그때 나오는 것)과, 사용자가 이 일에 대해 한 말의 원문을 주세요. 과정은 맡은 대화가 적습니다.',
-    ),
   E66: (above) =>
     fail(
       'E66',
@@ -306,6 +304,44 @@ export const E = {
     fail(
       'E70',
       `정할 것을 올리지 않았습니다. 빈 칸: ${empty.join(' · ')}. 하나에 한 가지씩 여러 번 줄 수 있습니다.`,
+    ),
+  // The contract of a subcontracted track (core/contract.mjs).
+  E73: () =>
+    fail(
+      'E73',
+      '--input은 받지 않습니다. 띄우지 않았습니다. 설명(--prompt)에는 무슨 일이 있었는지, 사용자 말씀 원문, 볼 자료를 적습니다. 그 가운데 이 계약의 근거로 삼은 말씀은 --words에도 적습니다. --words는 맡은 대화가 자기 글을 낼 때까지 보이지 않습니다.',
+    ),
+  // role: the track whose contract is not agreed on; joining: the TF asked for is its manager's, not this conversation's.
+  E74: ({ role, stage, next, joining }) =>
+    fail(
+      'E74',
+      `${joining ? '이 TF의 관리자가 맡은 트랙' : '이 트랙'} '${role}'의 계약이 합의 전(${stage})이라 새 하청을 받지 않았습니다. ${next}.`,
+    ),
+  E75: (role) => fail('E75', `'${role}'에는 계약이 없습니다. 계약이 들어오기 전에 맡긴 일입니다.`),
+  E76: (agreed) =>
+    fail(
+      'E76',
+      `맡은 쪽이 이미 글을 내어 고치지 않았습니다. ${agreed ? '바뀐 것은 합의를 풀고 말하세요: --reopen <무엇이 바뀌나>.' : '다른 점은 합친 글에 답하며 말하세요: --disagree <무엇이 다른가>.'}`,
+    ),
+  // n: the last merged contract; differs: how the document is not it.
+  E77: ({ role, n, differs }) =>
+    fail(
+      'E77',
+      differs
+        ? `문서가 합친 글 ${n}과 다릅니다(${differs}). 합의하지 않았습니다. 문서를 고친 것이 맞으면 맡은 대화가 merge로 다시 합치게 --disagree로 알리세요.`
+        : `합친 글이 ${n}로 바뀌었습니다. 합의하지 않았습니다. contract --role ${role}로 다시 읽으세요.`,
+    ),
+  E78: (what) => fail('E78', `쓰지 않았습니다. ${what}`),
+  // did: what was not done ('띄우지' or '묶지').
+  E79: (empty, did) =>
+    fail(
+      'E79',
+      `맡기는 쪽의 계약이 비어 ${did} 않았습니다. 빈 칸: ${empty.map((key) => `${FIELD_NAME[key]}(--${key})`).join('·')}. 끝나면 나와 있을 것(--output), 근거로 삼은 사용자 말씀 원문(--words), 아직 모르는 것(--unknown), 하지 않을 것(--exclusions)을 주세요. 없으면 "없음"이라고 적습니다. 맡은 대화가 자기 글을 낼 때까지 보이지 않습니다.`,
+    ),
+  E80: (track) =>
+    fail(
+      'E80',
+      `작업 브랜치 '${trackOf(track)}'에 문서가 없어 계약을 맺을 수 없습니다. 묶지 않았습니다. 그 대화가 branch create로 목표와 일하는 예상 과정을 적어 문서를 붙인 뒤 다시 하세요.`,
     ),
   // track: the work branch, when its line is gone.
   E60: (role, track) =>
@@ -429,9 +465,43 @@ function receiver(tfs, tf, by = {}) {
   return receiver(tfs, above.tf, { track: tf.under, member: above.member });
 }
 export const managerNow = (tfs, tf) => receiver(tfs, tf).manager;
+// The same as an address, for the TF of a name; null when it cannot be told.
+export const managerAddress = (project, name) =>
+  quietly(() => {
+    const tfs = allTfs(project),
+      tf = tfs.find((t) => t.name === name);
+    return tf ? address(managerNow(tfs, tf)) : null;
+  }) || null;
 // The same for one TF at hand: the others are read only when it is below another.
 const around = (project, tf) => (tf.under ? allTfs(project) : [tf]);
 const managerIn = (project, tf) => managerOf(around(project, tf), tf);
+// The lines with a contract of the open TF a conversation manages, by name.
+export const tracksBelow = (project, { host, id }) =>
+  quietly(() => {
+    const tf = seatsOf(allTfs(project), host, id).manages;
+    return tf ? current(tf).filter((m) => contractOf(project, m)).map((m) => m.role) : [];
+  }) || [];
+// The contract of a line, {contract, state, text}, or null.
+export const contractOf = (project, { session, branch }) =>
+  branch ? contractState({ dir: path.join(locations(project).topics, validName(session)), branch }) : null;
+// A new line in a TF below a track: refused while the contract of that track was never agreed on (E74). Returns what is
+// said when it was and has been reopened since ('' else).
+export function requireAgreed(project, tfs, tf, { joining = false } = {}) {
+  const above = lineAbove(tfs, tf),
+    state = above?.member ? contractOf(project, above.member)?.state : null;
+  if (!state) return '';
+  const { role } = above.member;
+  if (state.error) fail('E74', `${state.error}. 새 하청을 받지 않았습니다.`);
+  if (!state.everAgreed) {
+    const next = joining ? '그 계약이 합의된 뒤 다시 하세요' : nextStep(state, address(managerNow(tfs, above.tf)));
+    E.E74({ role, stage: stageText(state), next, joining });
+  }
+  return state.stage === 'agreed'
+    ? ''
+    : `트랙 '${role}'의 계약은 풀려 있습니다: ${state.why}. 바뀐 부분에 걸린 하청이면 주지 마세요.`;
+}
+export const trackDocument = (project, { session, branch }) =>
+  optionalRead(docFile(path.join(locations(project).topics, validName(session)), branch));
 // Whether one of these conversations ({host, id}: one and those it replaced) manages an open TF. A TF that cannot be
 // read is no answer here.
 export const managesOpen = (project, chain) =>
@@ -758,8 +828,10 @@ export function close(ctx, tf, reason) {
 }
 // ②-3 add / C9 join: an existing conversation put on the track of the work branch it is on (place: placeOf): the line
 // of this TF that has none, else a new line. On its line already: nothing changes. move (add): one that works on
-// another line of this TF leaves that line waiting; without it that is refused. Returns the member.
-export function seat(ctx, tf, { role, host, id, place, how, move = false }) {
+// another line of this TF leaves that line waiting; without it that is refused. onNew(track): asked before anything is
+// changed when it comes to a new line. Returns {member, fresh: whether the line is new, undo(ctx, tf): a new line taken
+// off again, the one it left as it was}.
+export function seat(ctx, tf, { role, host, id, place, how, move = false, onNew = () => {} }) {
   if (place.error) throw new Error(`그 대화의 작업 세션 기록을 읽지 못했습니다: ${place.error}`);
   if (place.at === 'main') E.E52();
   const track = { session: place.session, branch: place.at },
@@ -768,9 +840,9 @@ export function seat(ctx, tf, { role, host, id, place, how, move = false }) {
   // A line from before tracks: written again, it gets its branch (markLegacy).
   if (own && !own.branch && !holder) {
     ctx.save(tf);
-    return own;
+    return { member: own, fresh: false };
   }
-  if (own && holder?.member === own && (role === undefined || role === own.role)) return own;
+  if (own && holder?.member === own && (role === undefined || role === own.role)) return { member: own, fresh: false };
   // On another branch: as the manager of a TF below its line, it would leave that TF behind.
   const lower = own && move && holder?.member !== own && below(ctx.tfs, own);
   if (lower) E.E67(lower, '옮기지', closeBelow(own, { keep: false }));
@@ -778,11 +850,19 @@ export function seat(ctx, tf, { role, host, id, place, how, move = false }) {
   if (holder && !free) E.E49(track, holder);
   if (own && !move) E.E2(tf, own);
   const name = free ? null : trackRole(tf, { role, branch: track.branch });
+  if (!free) onNew(track);
+  const was = own && structuredClone(own);
   if (own) leave(own);
   if (free) sit(holder.member, { host, id });
   const member = free ? holder.member : addMember(ctx, tf, { role: name, host, id, ...track, how });
   ctx.save(tf);
-  return member;
+  const mine = (m) => m.host === host && m.id === id && sameTrack(m, track),
+    left = (m) => vacant(m) && m.role === was?.role && sameTrack(m, was);
+  const undo = (ctx, tf) => {
+    tf.members = tf.members.filter((m) => !mine(m)).map((m) => (left(m) ? was : m));
+    ctx.save(tf);
+  };
+  return { member, fresh: !free, undo };
 }
 export function addMember(ctx, tf, { role, host, id, session, branch, how }) {
   const at = nowIso();
@@ -1691,11 +1771,11 @@ export const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 // A member line as its work session tells it now, for everything that shows it: name (its work branch, with the session
 // when the manager works in another; its role without one), place ('<session>/<branch>' or null), worker ('here',
 // 'away': on a branch that is not the track's, 'starting', 'none'), todo ({open, due, overdue} of the track or null),
-// next (the branch's), resume (none on it and a date has come), closed (its branch, an older line's), unread (why the
+// next (the branch's), contract (trackFacts), resume (none on it and a date has come), closed (its branch, an older line's), unread (why the
 // session cannot be read).
 function viewOf(project, m, home) {
   const base = { name: radarRole(m.role), place: null, worker: m.slot ? 'starting' : m.id ? 'here' : 'none' };
-  const none = { todo: null, next: '', resume: false, closed: false, unread: '' };
+  const none = { todo: null, next: '', contract: null, resume: false, closed: false, unread: '' };
   if (!m.branch) return { ...base, ...none };
   const facts = trackFacts(project, m),
     place = trackOf(m),
@@ -1710,6 +1790,7 @@ function viewOf(project, m, home) {
     ...(away ? { worker: 'away', at: `${at.session}/${at.branch || '메인'}` } : {}),
     todo: facts.todo,
     next: facts.next,
+    contract: facts.contract,
     resume: base.worker === 'none' && Boolean(due) && due <= today(locations(project).timezone),
   };
 }
@@ -1755,6 +1836,7 @@ export function boardData(project, tf) {
       resume: v.resume,
       closed: v.closed,
       unread: Boolean(v.unread),
+      contract: v.contract,
       ...(m.waiting ? { waiting: m.waiting } : {}),
       ...(m.failed ? { failed: m.failed } : {}),
       running: running(project, m),
@@ -1838,6 +1920,7 @@ function memberLine(project, m) {
     ...(v.closed ? ['브랜치 닫힘'] : []),
     ...(v.unread ? [`세션 기록을 읽지 못함(${v.unread})`] : []),
     ...(v.next ? [`다음(기록): ${v.next}`] : []),
+    ...(v.contract ? [`계약: ${briefText(v.contract)}`] : []),
     ...(v.todo ? [todoLine(v.todo)] : []),
     ...(m.waiting?.for ? [`기다리는 것: ${m.waiting.for}`] : []),
     ...(v.resume ? ['이어 갈 때'] : []),
@@ -1900,11 +1983,12 @@ export function statusItem(project, tf, o) {
 // (instructions/TF_MANAGER.md says how to read it):
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
 //   ask: <key>[!must] …
-//   mem: <track>=<state>[/<kind>][/away|/closed|/unread][>][~[due]][!][must][(<to-dos>[,<MM-DD>][,late<n>])] …
+//   mem: <track>=<state>[/<kind>][/away|/closed|/unread][/contract][>][~[due]][!][must][(<to-dos>[,<MM-DD>][,late<n>])] …
 //   end: <session>/<branch> "<recap>" read entry <record ID>, branch: null   each track closed since the manager last saw the TF
 //   close: <session>/<branch> 닫지 못함: <why>                 each conversation that could not be closed
 // <track>: the line's work branch, with its session when the manager works in another; a line without one, its role.
 // ~: no conversation on it; ~due: and its earliest date has come. (…): the work to-dos left on the branch.
+// /contract: a merged contract or a question of the track waits for the manager's answer.
 // /<kind>: the member's own report of its last turn (report, ask, done) written after its row last changed;
 // > (its turn running now) comes and goes by itself: the seen comparison leaves it out.
 // What the manager last saw is kept per TF in .head/state/tf-seen/<TF>.json, with the manager conversation that
@@ -1934,12 +2018,15 @@ function memberToken(project, m, home) {
   const kindPart = shown ? `/${shown.kind}` : '';
   const where = v.unread ? '/unread' : v.closed ? '/closed' : v.worker === 'away' ? '/away' : '';
   const none = v.worker === 'none' ? `~${v.resume ? 'due' : ''}` : '';
+  // A merged contract, a question, or the side of the one who subcontracted waits for the manager.
+  const contract =
+    v.contract && (v.contract.turn === 'given' || v.contract.questions || v.contract.stage === 'unread') ? '/contract' : '';
   // A member still being started with no start lock: its start stopped.
   const stopped = v.worker === 'starting' && !turning;
-  const warn = WARN.has(word) || stopped || where || v.resume || v.todo?.overdue || shown?.kind === 'ask';
+  const warn = WARN.has(word) || stopped || where || contract || v.resume || v.todo?.overdue || shown?.kind === 'ask';
   const { open, due, overdue } = v.todo || {};
   const todo = v.todo ? `(${open}${due ? `,${due.slice(5)}` : ''}${overdue ? `,late${overdue}` : ''})` : '';
-  return `${v.name}=${word}${kindPart}${where}${turning ? '>' : ''}${none}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}${todo}`;
+  return `${v.name}=${word}${kindPart}${where}${contract}${turning ? '>' : ''}${none}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}${todo}`;
 }
 const endedLine = (r) =>
   `end: ${r.track} "${r.text}"${r.record ? ` read entry ${r.record}, branch: null` : ''}${r.must ? ` !must 필수 확인: "${r.must}"` : ''}`;
@@ -2062,16 +2149,74 @@ function managerPlace(project, manager) {
 }
 const COURSE_MISSING =
   "- 브랜치 문서의 '일하는 예상 과정'에서 '과정'이 비어 있다. 일을 시작하기 전에 branch(action: \"create\", branch: 이 브랜치, course: …)로 채운다. 해답이 아니라 일이 어떻게 흘러갈지를 적는다. 어떤 순서로 하고 무엇을 누구에게 맡길지를 평범한 문장으로 적는다. 봐야 할 자료, 아직 모르는 것과 확인할 방법은 input으로 더한다. 채우기 전에는 저장되지 않는다.";
+// Where the contract of a member's track stands, for the one who took it: one line, and one more while questions wait. []
+// for a track without one.
+function contractLines(project, m) {
+  const found = contractOf(project, m);
+  if (!found) return [];
+  const { contract: c, state, text } = found,
+    where = { dir: path.join(locations(project).topics, m.session), branch: m.branch };
+  if (state.error)
+    return [`- 이 트랙의 ${state.error}. 관리자에게 알린다. next를 준 저장은 되지만 마감되지 않는다.`];
+  const said = fs.existsSync(briefingFile(where)) ? `처음 받은 설명은 ${tilde(briefingFile(where))}에 있다. ` : '',
+    call = '근거로 삼은 사용자 말씀 원문, unknown: 아직 모르는 것, exclusions: 하지 않을 것',
+    either = '바로 답을 얻지 못한 것은 branch(action: "ask", branch, question, holds)로 남긴다. 둘 가운데 하나를 하기 전에는 저장되지 않는다.';
+  const own = () => {
+    const blank = state.blanks.length > 0,
+      document = c.given.from === 'document',
+      line = document
+        ? `- 이 트랙은 이미 있던 브랜치를 맡은 것이라 여기서 계약을 맺는다. 같은 일을 서로 다르게 이해한 것을 드러내려는 것이다. 문서에 적힌 아웃풋을 맡긴 쪽의 글로 친다. ${said}문서와 기록을 읽고, 모르는 것은 관리자에게 물은 뒤 branch(action: "create", branch, output, words: ${call})로 이 대화가 이해한 것을 낸다. 문서의 아웃풋을 옮기지 말고 이해한 대로 적고, 문서와 다르게 이해한 것이 있으면 그대로 드러낸다. 과정은 문서에 있으면 빼도 되고, 바꾸려면 course로 준다. ${either}`
+        : `- 이 트랙은 계약을 맺고 시작한다. 같은 일을 서로 다르게 이해한 것을 만들기 전에 드러내려는 것이다. ${blank ? '' : '맡긴 쪽은 자기 계약을 따로 적어 두었고, 이 대화가 자기 글을 내면 보인다. '}${said}모르는 것은 관리자에게 묻고 답을 들은 뒤 branch(action: "create", branch, output: 끝나면 나와 있을 것, words: ${call}, course: 어떤 순서로 하고 무엇을 누구에게 맡길지)로 낸다. 설명을 옮기지 말고 이해한 대로 적는다. ${either}`;
+    if (!c.existing) return line;
+    return [
+      line,
+      '합의할 때까지는 하던 일도 만들기를 멈추고 읽기와 조사만 한다. 이미 만든 것은 그대로 둔다. 문서에 과정이 있으면 course는 빼도 된다.',
+      !document && !blank && readCourse(text).output ? '문서의 아웃풋은 맡기기 전의 것이고, 맡긴 쪽은 다르게 적어 두었다.' : '',
+      blank ? `맡긴 쪽은 아직 ${document ? '나머지를' : '자기 글을'} 적지 않았다. 기다리지 않고 먼저 내도 된다.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  };
+  const again = () =>
+    `- 이 트랙의 계약은 합의되었다가 풀렸다: ${state.why}. 바뀐 부분만 멈추고 나머지는 계속한다. 바뀐 부분에 걸린 일은 하청도 주지 않는다. ${state.turn === 'given' ? '다시 합친 글에 관리자의 답을 기다린다.' : 'merge로 다시 합쳐 관리자에게 알린다.'} 다시 합의하기 전에는 마감되지 않는다.`;
+  const merging = () =>
+    state.turn === 'given'
+      ? '- 합친 계약에 관리자의 답을 기다린다. 답이 없는 것은 합의가 아니다. 읽고 조사하되 만들지 않고, 더 할 것이 없으면 쉰다.'
+      : `- 이 트랙의 계약을 이 대화가 합칠 차례다. branch(action: "contract", branch)로 두 글을 읽고 견주어 branch(action: "merge", branch, output, words, unknown, exclusions, differences)로 합친 글을 쓰고 관리자에게 알린다. 다른 곳과 한쪽에만 있던 것은 differences에 짚는다. 합의 전에는 읽고 조사하되 만들지 않는다.`;
+  const refused = state.turn === 'taken' && state.last?.answer?.agree === false ? ` 관리자가 합친 글 ${state.last.n}에 아니라고 한 까닭: ${state.last.answer.text}` : '';
+  const line =
+    state.stage === 'agreed'
+      ? '- 이 트랙의 계약은 합의되었다. 아웃풋, 하지 않을 것, 근거로 삼은 사용자 말씀이 바뀌면 branch(action: "merge", …)로 다시 맞추고, 그동안 바뀐 부분만 멈춘다. 과정을 바꾸거나 자료를 더하는 것은 문서를 직접 고친다.'
+      : !c.taken
+        ? own()
+        : state.stage === 'draft'
+          ? '- 이 대화의 글은 냈다. 관리자가 자기 글을 적고 알리면 branch(action: "contract", branch)로 두 글을 읽고 합친다. 관리자에게 냈다고 알린다. 그때까지 읽고 조사하되 만들지 않고, 더 할 것이 없으면 쉰다.'
+          : `${state.everAgreed ? again() : merging()}${refused}`;
+  return [
+    line,
+    ...(state.open.length
+      ? [
+          `- 답을 기다리는 물음 ${state.open.length}개: ${state.open.map((q) => `${q.n} (걸린 부분: ${flat(q.holds)})`).join(', ')}. 걸린 부분은 답이 올 때까지 만들지 않는다. 물음이 남아 있으면 마감되지 않는다.`,
+        ]
+      : []),
+  ];
+}
 // A member's own track: where its work is saved, how it ends and how it rests. A line from before tracks is not closed by
 // itself, so it is not told that it is.
 function trackText(project, m, script) {
   if (!m.branch)
     return ['- 이 대화는 아직 자기 작업 브랜치가 없다. 맡은 일의 목표로 새 브랜치를 선언한다(branch create). 그러면 관리자의 명단에 적힌다.'];
+  const contract = contractOf(project, m)?.state,
+    wait = contract && !contract.everAgreed ? ' 이 트랙의 계약이 합의된 뒤에 된다.' : '';
   const at = [
     `- 이 대화의 트랙은 작업 브랜치 '${trackOf(m)}'다. 이 일의 기록은 여기에 저장한다.`,
-    ...(courseMissing(path.join(locations(project).topics, m.session), m.branch) ? [COURSE_MISSING] : []),
+    ...(contract
+      ? contractLines(project, m)
+      : courseMissing(path.join(locations(project).topics, m.session), m.branch)
+        ? [COURSE_MISSING]
+        : []),
     '- 이 트랙은 이 대화가 전담한다. 중간 과정을 알아야 판단할 수 있는 일은 직접 하고, 아웃풋만 알면 되는 일은 맡긴다. 한 번에 돌아오는 일은 이 대화의 인풋이 있어야 하면 포크하고, 없어야 하면(개발, 리뷰, 여럿이 서로 모르게 하는 조사) 새 에이전트에게 위임한다. 어느 쪽이어도 되면 포크한다. Antigravity에서는 포크할 일도 인풋을 글로 적어 새 에이전트에게 맡긴다. 제품 코드는 development 스킬을 따른다.',
-    '- 트랙 안에서 단계가 이어지며 그 일만의 맥락이 쌓이는 일이 나오면 하청을 준다. tf-manager 스킬을 읽고 promote로 이 트랙 아래에 관리 TF를 열어 spawn한다. 허락을 기다리지 않고, 어떻게 나눴는지 관리자에게 한 줄로 알린다. 트랙 전체가 한 줄로 이어지면 하청하지 않고 단계마다 포크하거나 위임한다.',
+    `- 트랙 안에서 단계가 이어지며 그 일만의 맥락이 쌓이는 일이 나오면 하청을 준다. tf-manager 스킬을 읽고 promote로 이 트랙 아래에 관리 TF를 열어 spawn한다. 허락을 기다리지 않고, 어떻게 나눴는지 관리자에게 한 줄로 알린다. 트랙 전체가 한 줄로 이어지면 하청하지 않고 단계마다 포크하거나 위임한다.${wait}`,
     '- 한 단위의 일이 끝나고 목표가 아직이면 next를 주어 저장하고 관리자에게 보고한 뒤 턴을 끝낸다. 관리자는 다음 일이 같은 작업의 연속이면 이 대화로 보내고, 같은 목표의 다른 작업이면 이 트랙에 새 대화를 붙인다. 새 대화는 기록에서 이어받는다. 목표가 다른 일은 이 브랜치에서 하지 않고 새 브랜치로 연다.',
   ];
   if (m.legacy) return at;
@@ -2086,10 +2231,12 @@ function trackText(project, m, script) {
 export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
   const manager = managerNow(around(project, tf), tf),
     place = managerPlace(project, manager);
-  const script = `node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}`;
+  const script = `node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}`,
+    contract = contractOf(project, member)?.state,
+    goesOn = !contract || contract.stage === 'agreed' ? ' 하던 일은 그대로 이어 간다.' : '';
   return [
     '# 관리 TF 구성원',
-    `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다. 하던 일은 그대로 이어 간다.`,
+    `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다.${goesOn}`,
     ...trackText(project, member, script),
     `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(manager)} (바뀌었을 수 있으면 \`${script} address 관리자\`로 다시 받는다).`,
     '- 결과·막힘·질문은 관리자에게 보고한다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다(목록에 없으면 위 주소).',
@@ -2100,6 +2247,13 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
   ].join('\n');
 }
 export const releasedText = (tf) => `관리 TF '${tf.title}'에서 풀렸습니다. 이제 관리자에게 보고하지 않아도 됩니다.`;
+// What a conversation let go is told of a contract that was not agreed on; '' for none. Nothing is kept back any more.
+export function releasedNote(project, m) {
+  const state = contractOf(project, m)?.state;
+  if (!state || state.error || state.stage === 'agreed') return '';
+  const where = { dir: path.join(locations(project).topics, m.session), branch: m.branch };
+  return `합의 전인 계약이 있었습니다(${stageText(state)}, 답을 기다리던 물음 ${state.open.length}개). 이제 합의 없이 저장하고 마감할 수 있습니다. 물음과 합친 글은 브랜치 문서에, 각자 적은 글은 ${tilde(contractFile(where))}에 있습니다: ${tilde(docFile(where.dir, m.branch))}`;
+}
 
 // ②-8 the start hook's tf part, as its parts: a member's [notice], then a manager's [instructions, radar] (the radar
 // unmarked, and now seen), all three for one that is both, [] outside an open TF. previous: the conversations this one replaced (refs as follow

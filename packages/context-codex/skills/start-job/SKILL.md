@@ -27,7 +27,7 @@ When loaded context or `context.md` already links a living outline (or the wiki 
 - Larger work is declared with `branch` (`create`): the aligned problem, the goal written as the one event that ends the work, the constraints, and the expected course (`output`, `input`, `course`): not the answer, but how the work is likely to go. The branch does not open while one of the three is empty. That opens the work branch and writes its document; `save` does not open one. Work with a different goal is declared as its own branch.
 - A standing duty (`ongoing`) has its expected course too. Its output is what must stay true while the duty is held, and what is handed over each time: what, when, to whom. Its course is what sets the work off, what is looked at then, and what is passed up. Work with an end that comes up under it opens a branch of its own.
 - An assumption the result depends on is checked before anything is built on it; one that only the user can settle is asked.
-- The course is settled by the conversation that does the work, and may turn out differently. When it changes so much that the next conversation would be misled, correct it in the document. Only what changes the result goes to the user, or to the manager in a managed TF.
+- The course is settled by the conversation that does the work, and may turn out differently. When it changes so much that the next conversation would be misled, correct it in the document (the output of a subcontracted track changes through its contract). Only what changes the result goes to the user, or to the manager in a managed TF.
 - When the user is to decide from a document you wrote, set apart at the top the part they decide from. Their approval covers only that part, so record it in those words. When a choice that changes the result comes up in the details below, bring it up and ask.
 - Before a text with details goes to the user, delegate one question to a new agent: do the details contain a decision that changes the result and is not in the part the user reads? Move what it finds up, or take it out.
 
@@ -64,6 +64,7 @@ A conversation with the user, a manager, and a conversation on a track decide by
 
 **Does it come back in one output, or go on in stages and gather context of its own?** One agent given several stages fills up before the end, and leaves no records to resume from.
 - Work in which one stage decides the next is **subcontracted**: open a track, and a dedicated conversation carries it from start to end (`tf-manager` skill).
+- Every subcontract has a contract: output, input and exclusions, written by each side alone and then merged, so that a difference in understanding comes out before the work does (`tf-manager` skill, 「The Contract」). A fork, a new agent, and the user's work with this conversation have none.
 - When everything this context was given is one such line, this context is the dedicated one. It forks or delegates each stage.
 - A context that has subcontracted two or more pieces is their manager. It becomes one without waiting for permission, says in one line how the work was divided, and keeps to the overview.
 
