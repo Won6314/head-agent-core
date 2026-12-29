@@ -84,7 +84,7 @@ import {
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { beginTurn, markSaved, markSeen, quietInput, startWiki } from './turn-tail.mjs';
-import { managesOpen, syncTracks } from './tf.mjs';
+import { E as TF_REFUSED, belowTrack, managesOpen, syncTracks } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
@@ -684,6 +684,13 @@ export function sessions(
         own = entry({ summary, history, next, files: refs.files, conversation, stem, timestamp });
       const same = repeated(doc, { stem, header, own, conversation, closes, recap: wrap });
       if (same) return { result: { same, to: closes ? doc.openAt(header.parent) : stem } };
+      const lower = closes && belowTrack(project, { session, branch: stem });
+      if (lower)
+        TF_REFUSED.E67(
+          lower,
+          '마감하지',
+          '먼저 그 TF의 관리자 대화에서 관리 스크립트 close --all close로 닫은 뒤 같은 save를 다시 부르세요. 이어 갈 일이 남았으면 next를 주세요.',
+        );
       const refusal = closes && closeRefusal(directory(session), today(timezone, now()), stem);
       if (refusal) throw new Error(refusal);
       if (!closes)
@@ -804,6 +811,9 @@ export function sessions(
       const header = doc.headers.get(name);
       if (!header) throw new Error('작업 브랜치가 없습니다.');
       if (!isOpen(header.status)) throw new Error(`작업 브랜치 '${name}'은 이미 닫혀 있습니다.`);
+      const lower = belowTrack(project, { session: bound.session, branch: name });
+      if (lower)
+        TF_REFUSED.E67(lower, '중단하지', '먼저 그 TF의 관리자 대화에서 close --all close로 닫은 뒤 다시 하세요.');
       const to = doc.openAt(header.parent),
         last = doc.own(name).findLast((e) => !isMerge(e)),
         since = doc.stamp();

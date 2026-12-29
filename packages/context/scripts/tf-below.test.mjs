@@ -100,3 +100,98 @@ test('a TF opened by a conversation that had left its line is its own: whoever s
   assert.equal(t.read('upper').members.filter((m) => m.id && !m.slot).length, 2);
   assert.deepEqual([t.manager(), t.read('lower').manager.id], ['M', 'M']);
 });
+
+test('/clear of a conversation with both places: its line and the TF below go to the new one together; a gone line leaves the TF to it', () => {
+  const t = team();
+  const text = T.hookText(t.dir, { host: 'claude', id: 'M2', previous: ['M'] });
+  assert.match(text, /^# 관리 TF 구성원\n[^]*\n\n# 관리 TF 관리자\n[^]*\n\n\[tf:lower\]/);
+  assert.deepEqual([t.row().id, t.read('lower').manager.id], ['M2', 'M2']);
+  t.put('upper', (tf) => (tf.members = []));
+  T.hookText(t.dir, { host: 'claude', id: 'M3', previous: ['M2'] });
+  assert.deepEqual([t.read('lower').manager.id, t.read('lower').under], ['M3', undefined]);
+});
+
+test('a rested track is taken over with the TF below it; a start that fails before it sits leaves that TF waiting', () => {
+  const t = team();
+  t.rest('S', 'M');
+  t.rest();
+  assert.deepEqual([t.row().id, t.row().status, t.manager()], [null, '기다림', null]);
+  const failed = t.spawn();
+  T.withTf(t.dir, (ctx) => T.spawnFailed(ctx, ctx.get('upper'), { slot: failed.slot, role: 'T', why: '까닭' }));
+  assert.deepEqual([t.row().status, t.manager()], ['막힘', null]);
+  T.withTf(t.dir, (ctx) => (ctx.get('upper').members[0].slot_at = '2020-01-01T00:00:00Z'));
+  const next = t.spawn();
+  assert.equal(t.manager(), null);
+  assert.match(next.land(), /# 관리 TF 관리자/);
+  assert.deepEqual([t.row().id, t.manager(), t.read('lower').manager.id], [next.id, next.id, next.id]);
+  assert.match(t.do(next.id, 'spawn', { role: 'S', prompt: '이어' }), /띄우는 중/);
+});
+
+test('a line taken off by an older core: the same branch opened again takes the TF below; its manager, still working, keeps it', () => {
+  const t = team();
+  t.put('upper', (tf) => (tf.members = []));
+  assert.equal(t.manager(), null);
+  const next = t.spawn({ session: 's1', branch: 'T' });
+  next.land();
+  assert.equal(t.read('lower').manager.id, next.id);
+  const k = team();
+  k.put('upper', (tf) => (tf.members = []));
+  T.radarTurn(k.dir, { host: 'claude', id: 'M' });
+  assert.deepEqual([k.manager(), k.read('lower').under], ['M', undefined]);
+});
+
+test('wait --role --discard: a conversation whose first instruction failed is taken off; the line and the TF below stay for the next, a track of it running or not', () => {
+  const t = team();
+  t.rest('S', 'M');
+  t.rest();
+  const bad = t.spawn();
+  t.s.load({ name: 's1', branch: 'T', conversation_id: bad.id });
+  bad.land();
+  T.withTf(t.dir, (ctx) => T.spawnFailed(ctx, ctx.get('upper'), { slot: bad.slot, role: 'T', why: '모델 없음' }));
+  assert.equal(t.row().id, bad.id);
+  t.refused(() => t.do('mgr', 'spawn', { role: 'T', prompt: 'x' }), 'E50');
+  t.refused(() => t.rest(), 'E57');
+  t.do('mgr', 'wait', { role: 'T', discard: true });
+  assert.deepEqual([t.row().id, t.row().failed, t.manager()], [null, undefined, null]);
+  t.spawn().land();
+  assert.equal(t.manager(), t.row().id);
+  const r = team();
+  r.do('mgr', 'wait', { role: 'T', discard: true });
+  assert.deepEqual([r.row('upper').id, r.row('lower').id, r.manager()], [null, 'W', null]);
+});
+
+test('an open TF below refuses what would leave it with no manager, and nothing is written', () => {
+  const t = team();
+  const { s } = t;
+  t.refused(() => s.save({ branch: 'T', files: [], summary: '끝', history: 'x', recap: '끝', conversation_id: 'M' }), 'E67');
+  t.refused(() => s.branch({ action: 'abandon', branch: 'T', reason: '그만', conversation_id: 'M' }), 'E67');
+  t.refused(() => t.do('mgr', 'remove', { close: 'T' }), 'E67');
+  t.refused(() => t.do('mgr', 'close', { all: 'close' }), 'E67');
+  t.refused(() => t.rest(), 'E68');
+  t.refused(() => t.do('M', 'wait', { for: '답' }), 'E68');
+  t.rest('S', 'M');
+  t.rest();
+  t.refused(() => t.do('mgr', 'remove', { role: 'T' }), 'E67');
+  t.refused(() => t.do('mgr', 'close'), 'E67');
+  // Kept, the conversation goes on managing it.
+  const k = team();
+  k.do('mgr', 'remove', { keep: 'T' });
+  assert.deepEqual([k.manager(), k.read('lower').under], ['M', undefined]);
+});
+
+test('a message to one that rests, or to the one before it, goes to the manager above, past a TF that waits too', () => {
+  const t = team();
+  T.hookText(t.dir, { host: 'claude', id: 'M2', previous: ['M'] });
+  t.on('M2', 'T');
+  const to = (id) => T.resolveMovedAddress(t.dir, `claude:${id}`, { from: 'claude:other' });
+  assert.equal(to('M').to, 'claude:M2');
+  t.rest('S', 'M2');
+  assert.equal(to('W').to, 'claude:M2');
+  t.rest();
+  for (const id of ['M', 'M2', 'W']) {
+    assert.deepEqual([to(id).to, to(id).tf, to(id).track], ['claude:mgr', 'upper', 's1/T'], id);
+    assert.match(to(id).lead, /spawn --role T의/);
+  }
+  t.put('upper', (tf) => (tf.members = []));
+  assert.match(to('M2').lead, /spawn --session s1 --branch T의/);
+});
