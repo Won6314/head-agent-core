@@ -9,14 +9,15 @@ import {
   readState,
   validName,
   noSymlink,
+  optionalRead,
   line,
   parsePreviousRef,
   formatPreviousRef,
 } from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
 import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
-import { courseMissing } from './branch-doc.mjs';
-import { FIELD_NAME } from './contract.mjs';
+import { courseMissing, docFile } from './branch-doc.mjs';
+import { FIELD_NAME, contractState } from './contract.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
@@ -309,6 +310,21 @@ export const E = {
       'E73',
       '--input은 받지 않습니다. 띄우지 않았습니다. 설명(--prompt)에는 무슨 일이 있었는지, 사용자 말씀 원문, 볼 자료를 적습니다. 그 가운데 이 계약의 근거로 삼은 말씀은 --words에도 적습니다. --words는 맡은 대화가 자기 글을 낼 때까지 보이지 않습니다.',
     ),
+  E75: (role) => fail('E75', `'${role}'에는 계약이 없습니다. 계약이 들어오기 전에 맡긴 일입니다.`),
+  E76: (agreed) =>
+    fail(
+      'E76',
+      `맡은 쪽이 이미 글을 내어 고치지 않았습니다. ${agreed ? '바뀐 것은 합의를 풀고 말하세요: --reopen <무엇이 바뀌나>.' : '다른 점은 합친 글에 답하며 말하세요: --disagree <무엇이 다른가>.'}`,
+    ),
+  // n: the last merged contract; differs: how the document is not it.
+  E77: ({ role, n, differs }) =>
+    fail(
+      'E77',
+      differs
+        ? `문서가 합친 글 ${n}과 다릅니다(${differs}). 합의하지 않았습니다. 문서를 고친 것이 맞으면 맡은 대화가 merge로 다시 합치게 --disagree로 알리세요.`
+        : `합친 글이 ${n}로 바뀌었습니다. 합의하지 않았습니다. contract --role ${role}로 다시 읽으세요.`,
+    ),
+  E78: (what) => fail('E78', `쓰지 않았습니다. ${what}`),
   // did: what was not done ('띄우지' or '묶지').
   E79: (empty, did) =>
     fail(
@@ -452,6 +468,17 @@ export const managerAddress = (project, name) =>
 // The same for one TF at hand: the others are read only when it is below another.
 const around = (project, tf) => (tf.under ? allTfs(project) : [tf]);
 const managerIn = (project, tf) => managerOf(around(project, tf), tf);
+// The lines with a contract of the open TF a conversation manages, by name.
+export const tracksBelow = (project, { host, id }) =>
+  quietly(() => {
+    const tf = seatsOf(allTfs(project), host, id).manages;
+    return tf ? current(tf).filter((m) => contractOf(project, m)).map((m) => m.role) : [];
+  }) || [];
+// The contract of a line, {contract, state, text}, or null.
+export const contractOf = (project, { session, branch }) =>
+  branch ? contractState({ dir: path.join(locations(project).topics, validName(session)), branch }) : null;
+export const trackDocument = (project, { session, branch }) =>
+  optionalRead(docFile(path.join(locations(project).topics, validName(session)), branch));
 // Whether one of these conversations ({host, id}: one and those it replaced) manages an open TF. A TF that cannot be
 // read is no answer here.
 export const managesOpen = (project, chain) =>

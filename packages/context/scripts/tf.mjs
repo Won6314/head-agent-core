@@ -12,6 +12,8 @@
 //         [--constraints C] [--role R] [--parent P] --prompt T [--model M] [--effort E]   (a new track; a branch there already
 //         needs no --goal to --problem, and no --output when its document has one)
 //   spawn --role R --prompt T [--model M] [--effort E]   (a new conversation for one there already)
+//   contract --role R [--output O] [--words W] [--unknown U] [--exclusions X] | --agree N | --disagree WHAT |
+//            --answer N --text T | --reopen WHAT   (alone: both sides and the merged one; the four: this side, before the other is in)
 //   board --part P … · status [--key K | --role R]
 //   address <R|관리자>   (R: a line's name, its <session>/<branch>, or a work branch no other line has)
 //   marks [--name N] · told --name N (--key K | --role R) [--via X]   (any conversation of the project, 0.10.4)
@@ -35,6 +37,7 @@ import { AGY as AGY_NAME } from '../hosts/antigravity/process.mjs';
 import { appData } from '../hosts/antigravity/wake-key.mjs';
 import * as T from '../core/tf.mjs';
 import { FIELDS } from '../core/contract.mjs';
+import { readCourse } from '../core/branch-doc.mjs';
 import { onTrack, placeOf, sessionFacts, trackFacts } from '../core/tf-track.mjs';
 import {
   binOf,
@@ -246,6 +249,11 @@ function sealSeat(who, store, { tf, member, undo }, { plan, draft }) {
     });
     throw new T.TfError('E0', `계약을 쓰지 못해 묶지 않았습니다(명단은 되돌렸습니다): ${error.message}`);
   }
+}
+// The output a member's own track is to reach: of its last merged contract, else what its document says.
+function upperOutput(project, member) {
+  const { state, text } = T.contractOf(project, member) || {};
+  return state?.last?.output || readCourse(text ?? T.trackDocument(project, member)).output || '';
 }
 const contractCommand = (role, rest = '') =>
   `node ${path.join(PLUGIN_ROOT, 'scripts', 'tf.mjs')} contract --role ${/\s/.test(role) ? JSON.stringify(role) : role}${rest}`;
@@ -661,6 +669,51 @@ export const actions = {
       return `띄웠습니다: '${role}'(이 프로젝트의 띄우기 명령${on ? `, ${on}` : ''}). 대화가 시작되면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${ignored.length ? ` 이 프로젝트의 띄우기 명령이 ${ignored.join('·')}를 받지 않아(0.10.5 전의 띄우기 명령) 그 앱의 기본으로 떴습니다.` : ''}${note}`;
     }
     return `띄우는 중: '${role}'${asked ? `(${asked})` : ''}. 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다.${asked ? ' 그 앱이 이 이름을 모르면 첫 턴이 실패해 줄이 막힘으로 남고 이 대화로 까닭이 옵니다.' : ''}${note}`;
+  },
+  // The contract of a track, for the one who subcontracted it: whoever manages the TF now.
+  contract(who, o) {
+    const { tf, seat: own } = T.withTf(who.project, (ctx) => mine(ctx, who));
+    const named = String(o.role ?? '').trim(),
+      member = named && T.namedLine(tf, named);
+    if (!member) T.E.E11(named);
+    const { role } = member,
+      draft = draftOf(o),
+      drafted = Object.keys(draft).length > 0,
+      acts = [...(drafted ? ['correct'] : []), ...['agree', 'disagree', 'answer', 'reopen'].filter((key) => Object.hasOwn(o, key))],
+      [act = 'read'] = acts;
+    if (acts.length > 1) T.E.E78('한 번에 한 가지만 합니다: 글 고치기, --agree, --disagree, --answer, --reopen 가운데 하나.');
+    if (!member.branch) T.E.E75(role);
+    const need = (flag, value) => (given(value) ? String(value).trim() : T.E.E46(flag)),
+      number = (flag) => {
+        const n = Number(need(flag, o[flag]));
+        return Number.isInteger(n) ? n : T.E.E78(`--${flag}에는 번호를 줍니다.`);
+      };
+    const more = {
+      read: () => ({ upper: own?.member.branch ? upperOutput(who.project, own.member) : '' }),
+      correct: () => {
+        for (const key of Object.keys(draft)) need(key, draft[key]);
+        return draft;
+      },
+      agree: () => ({ n: number('agree') }),
+      disagree: () => ({ text: need('disagree', o.disagree) }),
+      answer: () => ({ n: number('answer'), text: need('text', o.text) }),
+      reopen: () => ({ text: need('reopen', o.reopen) }),
+    }[act]();
+    const said = sessions(who.project, { host: who.host }).contract({
+      session: member.session,
+      branch: member.branch,
+      role,
+      act,
+      by: addressOf(who),
+      ...more,
+    });
+    if (act === 'read') return said;
+    const to = T.vacant(member)
+      ? `지금 대화가 없습니다. 이어 가려면 spawn --role ${role} --prompt <첫 지시>입니다.`
+      : member.id
+        ? `주소: ${addressOf(member)}\n이 주소로 알리세요.`
+        : `아직 띄우는 중입니다. 첫 턴이 끝나면 address ${role}로 주소를 받아 알리세요.`;
+    return `${said}\n\n${to}`;
   },
   board(who, o) {
     const { did, tf, saw } = T.withTf(who.project, (ctx) => {

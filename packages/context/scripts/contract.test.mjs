@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sessions } from '../core/sessions.mjs';
-import { contractDoc, readCourse } from '../core/branch-doc.mjs';
+import { readCourse } from '../core/branch-doc.mjs';
 import * as T from '../core/tf.mjs';
 import { actions, deps } from './tf.mjs';
 
@@ -52,6 +52,7 @@ function team() {
       s.load({ name: 's1', branch, conversation_id: line.id });
       return { id: line.id, said };
     },
+    merge: (id, branch, o = {}) => t.branch(id, 'merge', branch, { ...MERGED, differences: '없음', ...o }),
     lines: () => T.allTfs(dir).flatMap((tf) => tf.members.map((m) => ({ ...m, tf: tf.name }))),
     contract: (branch) => JSON.parse(read('contracts', branch, 'contract.json')),
     has: (branch) => fs.existsSync(file('contracts', branch, 'contract.json')),
@@ -119,4 +120,48 @@ test('a track that ended begins a new contract when it is subcontracted again, t
   assert.equal(t.read('contracts', 'T', 'contract-1.json'), was);
   assert.deepEqual([t.contract('T').ended, t.contract('T').given.output], [null, '새 아웃풋']);
   assert.match(t.read('contracts', 'T', 'briefing.md'), /^T 설명\n\n--- \d{4}-\d\d-\d\d에 더한 설명 ---\n\n새 설명\n$/);
+});
+
+test('the first merge keeps the material and the course of a branch there before; the output edited reopens the agreement, the course and the material do not', () => {
+  const t = team();
+  t.open('A', 'A', { output: '옛 아웃풋', input: '옛 인풋\n**과정 같은 줄**', course: '옛 과정' });
+  t.do('mgr', 'add', { conversation: 'claude:A', ...THREE });
+  t.branch('A', 'create', 'A', TAKEN);
+  t.merge('A', 'A');
+  const now = readCourse(t.doc('A'));
+  assert.deepEqual([now.output, now.material, now.course], [MERGED.output, '옛 인풋\n**과정 같은 줄**', '옛 과정']);
+  t.do('mgr', 'contract', { role: 'A', agree: '1' });
+  const stage = () => t.s.contractOf({ session: 's1', branch: 'A' }).state.stage;
+  t.edit('A', '옛 과정', '새 과정\n둘째');
+  t.edit('A', '옛 인풋', '더 볼 것');
+  assert.equal(stage(), 'agreed');
+  for (const key of ['output', 'words', 'exclusions']) {
+    t.edit('A', MERGED[key], '손으로 고침');
+    assert.equal(stage(), 'merge', key);
+    t.edit('A', '손으로 고침', MERGED[key]);
+    assert.equal(stage(), 'agreed', key);
+  }
+  t.edit('A', '**하지 않을 것**\n', '');
+  assert.equal(stage(), 'merge');
+});
+
+test('only the last merged contract is agreed on, by its number; reopened, the same text is merged and agreed on again', () => {
+  const t = team(),
+    { id } = t.spawn('T', NEW);
+  t.refuse(() => t.do('mgr', 'contract', { role: 'T', agree: '1' }), code('E78'));
+  t.branch(id, 'create', 'T', { ...TAKEN, course: '과정' });
+  t.refuse(() => t.do('mgr', 'contract', { role: 'T', output: '늦음' }), code('E76'));
+  t.merge(id, 'T');
+  t.merge(id, 'T', { output: '고친 합친 아웃풋' });
+  t.refuse(() => t.do('mgr', 'contract', { role: 'T', agree: '1' }), code('E77'));
+  t.edit('T', '고친 합친 아웃풋', '손으로 고침');
+  t.refuse(() => t.do('mgr', 'contract', { role: 'T', agree: '2' }), code('E77'));
+  t.edit('T', '손으로 고침', '고친 합친 아웃풋');
+  t.do('mgr', 'contract', { role: 'T', agree: '2' });
+  assert.match(t.doc('T'), /^계약: 합의됨 \(\d{4}-\d\d-\d\d, 합친 글 2\)$/m);
+  t.do('mgr', 'contract', { role: 'T', reopen: '바뀜' });
+  assert.match(t.doc('T'), /^계약: 합의 전 · 합의가 풀림: 바뀜$/m);
+  t.merge(id, 'T', { output: '고친 합친 아웃풋' });
+  t.do('mgr', 'contract', { role: 'T', agree: '3' });
+  assert.deepEqual([t.contract('T').reopened, t.contract('T').merged.length], [null, 3]);
 });

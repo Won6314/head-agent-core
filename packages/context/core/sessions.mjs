@@ -86,7 +86,7 @@ import {
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { beginTurn, markSaved, markSeen, quietInput, startWiki } from './turn-tail.mjs';
-import { E as TF_REFUSED, PLUGIN_ROOT, belowTrack, managerAddress, managesOpen, syncTracks } from './tf.mjs';
+import { E as TF_REFUSED, PLUGIN_ROOT, belowTrack, managerAddress, managesOpen, syncTracks, tracksBelow } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
@@ -695,6 +695,148 @@ export function sessions(
     if (done.waits)
       return `이 대화의 글을 냈습니다.${note} 관리자는 아직 자기 글을 적지 않아 두 글을 보이지 않습니다. ${tellManager(line, branch, '냈다고', ' --output <…> --words <…> --unknown <…> --exclusions <…>')}\n그때까지 읽고 조사하되 만들지 않습니다. 관리자가 적었다고 알리면 branch(action: "contract", branch: "${branch}")로 두 글을 읽고 합칩니다.`;
     return `이 대화의 글을 냈습니다.${note} 이제 두 글이 모두 보입니다. 견주어 branch(action: "merge", branch: "${branch}", output, words, unknown, exclusions, differences)로 합친 글을 쓰세요. 다른 곳과 한쪽에만 있던 것은 differences에 짚습니다. 합의 전에는 읽고 조사하되 만들지 않습니다.\n\n${shownContract(session, branch, conversation_id)}`;
+  };
+  // What the merge, ask and contract actions of the branch tool stand on: the branch this conversation is on, its contract
+  // and its line. kept: the action writes, so somebody has to be there to agree.
+  const onContract = (branch, conversation_id, { writes = true } = {}) => {
+    newBranchName(branch);
+    const { session, stem } = withGraphRead(project, (g) => resolve(conversation_id, g));
+    requireConverted(session);
+    requireHere(session, stem, branch);
+    const contract = C.readContract(whereOf(session, branch));
+    if (!contract)
+      throw new Error(`작업 브랜치 '${branch}'에는 계약이 없습니다. 쓰지 않았습니다. 계약은 하청받은 트랙에만 있습니다.`);
+    if (contract.error) throw new Error(`${contract.error}. 관리자에게 알리세요.`);
+    const line = lineOf(session, branch);
+    if (writes) {
+      if (!line) throw new Error(released(docFile(directory(session), branch)));
+      requireSeated(line, conversation_id);
+    }
+    return { session, line, by: conversationKey(host, conversation_id) };
+  };
+  // The one who took the track writes the merged contract: a new number for the other side to agree on, unless only what is
+  // not known changed in one agreed on.
+  const mergeContract = ({ branch, conversation_id, ...given }) => {
+    const { session, line, by } = onContract(branch, conversation_id);
+    const done = changeContract(session, branch, (c, state) => {
+      if (!c.taken || state.blanks.length)
+        throw new Error(
+          `${c.taken ? '관리자가 자기 글을 아직 적지 않았습니다.' : '이 대화의 글을 아직 내지 않았습니다(create).'} 합치지 않았습니다.`,
+        );
+      const empty = C.blanksOf(given, [...C.FIELDS, 'differences']);
+      if (empty.length)
+        throw new Error(`합친 글에 빈 칸이 있어 합치지 않았습니다. 빈 칸: ${names(empty)}. 없으면 "없음"이라고 적습니다.`);
+      requireNoMark(given);
+      const { last } = state,
+        same = (key) => given[key].replace(/\r\n?/g, '\n').trim() === last[key],
+        agreed = state.stage === 'agreed' && ['output', 'words', 'exclusions'].every(same);
+      if (agreed && same('unknown')) return { result: { same: last.n } };
+      const next = C.goOn(
+        agreed
+          ? C.learn(c, given)
+          : C.merge(c, { given, by, at: nowIso(), why: state.stage === 'agreed' ? '맡은 쪽이 다시 합침' : state.why }),
+      );
+      const now = next.merged.at(-1),
+        before = c.merged.findLast((m) => m.answer?.agree);
+      return {
+        doc: { fields: now, questions: next.questions },
+        next,
+        result: { n: now.n, learned: agreed, again: Boolean(before), moved: Boolean(before) && before.output !== now.output },
+      };
+    });
+    if (done.same) return `합의한 글 ${done.same}과 같아 바뀐 것이 없습니다. 쓰지 않았습니다.`;
+    if (done.learned) return `합의한 글 ${done.n}에서 아직 모르는 것만 고쳤습니다. 합의는 그대로입니다.`;
+    const lower = done.moved ? tracksBelow(project, { host, id: conversation_id }) : [];
+    return [
+      `합친 글 ${done.n}을 썼습니다. ${tellManager(line, branch, `합친 글 ${done.n}에 답해 달라고`)}\n답이 없는 것은 합의가 아닙니다. 그때까지 읽고 조사하되 ${done.again ? '바뀐 부분은 ' : ''}만들지 않습니다.`,
+      ...(lower.length
+        ? [
+            `이 트랙의 아웃풋이 바뀌었습니다. 아래 트랙도 다시 맞출지 정하세요: ${lower.map((role) => `'${role}'`).join(', ')} — contract --role <줄> --reopen <까닭>`,
+          ]
+        : []),
+    ].join('\n\n');
+  };
+  const askContract = ({ branch, conversation_id, question, holds }) => {
+    const { session, line, by } = onContract(branch, conversation_id),
+      empty = Object.entries({ question, holds }).filter(([, value]) => !value?.trim());
+    if (empty.length)
+      throw new Error(`물음을 남기지 않았습니다. 빈 칸: ${empty.map(([key]) => key).join('·')}. 물음과, 답이 올 때까지 만들지 않을 부분을 함께 적습니다.`);
+    const n = changeContract(session, branch, (c) => {
+      const next = C.goOn(C.ask(c, { question, holds, by, at: nowIso() }));
+      return { doc: { questions: next.questions }, next, result: next.questions.at(-1).n };
+    });
+    return `물음 ${n}을 문서에 남겼습니다. ${tellManager(line, branch, `물음 ${n}이 있다고`, ` --answer ${n} --text <답>`)}\n걸린 부분은 답이 올 때까지 만들지 않습니다. 물음이 남아 있으면 마감되지 않습니다.`;
+  };
+  const readsContract = ({ branch, conversation_id }) => {
+    const { session } = onContract(branch, conversation_id, { writes: false });
+    return shownContract(session, branch, conversation_id);
+  };
+  // The side of the one who subcontracted (scripts/tf.mjs contract). act: 'read', 'correct', 'agree', 'disagree', 'answer' or
+  // 'reopen'; n: the number it names; text; upper: the output of the contract above. role: the line, for what is said.
+  const giverContract = ({ session, branch, role, act, by, n, text: said, upper, ...draft }) => {
+    const where = whereOf(session, branch),
+      there = C.contractState(where);
+    if (!there) TF_REFUSED.E75(role);
+    if (there.contract.error) throw new Error(`${there.contract.error}. 파일을 고치거나 remove --keep으로 푸세요.`);
+    if (act === 'read') return C.forGiver(there.contract, there.state, { line: stateText(there.state), upper });
+    const at = nowIso(),
+      stands = (state) => `지금 상태: ${stateText(state)}`,
+      // The merged contract that is answered: the last one, not answered yet.
+      asked = (state) => {
+        if (!state.last || state.last.answer) TF_REFUSED.E78(`답할 합친 글이 없습니다. ${stands(state)}`);
+        return state.last;
+      };
+    return changeContract(session, branch, (c, state) => {
+      if (act === 'correct') {
+        if (c.taken && !state.blanks.length) TF_REFUSED.E76(state.stage === 'agreed');
+        requireNoMark(draft);
+        const next = C.correct(c, { given: draft, by, at }),
+          left = C.blanksOf(next.given);
+        const what = left.length
+          ? `남은 빈 칸: ${left.map((key) => `${C.FIELD_NAME[key]}(--${key})`).join('·')}.`
+          : c.taken
+            ? '이제 두 글이 모두 보입니다. 맡은 쪽이 합칠 차례입니다: branch(action: "contract")로 읽고 merge.'
+            : '맡은 쪽이 자기 글을 낼 때까지 보이지 않습니다.';
+        return { next, result: `맡긴 쪽의 글을 적었습니다. ${what}` };
+      }
+      if (act === 'agree') {
+        const last = asked(state);
+        if (last.n !== n) TF_REFUSED.E77({ role, n: last.n });
+        if (state.differs) TF_REFUSED.E77({ role, n, differs: state.differs });
+        const next = C.goOn(C.answerMerged(c, { agree: true, text: '', by, at })),
+          left = state.open.length
+            ? ` 답을 기다리는 물음이 남아 있습니다: ${state.open.map((q) => `${q.n}. ${q.text} (걸린 부분: ${q.holds})`).join(' / ')}. 걸린 부분은 답이 올 때까지 만들지 않고, 그 전에는 마감되지 않습니다.`
+            : '';
+        return { doc: {}, next, result: `합친 글 ${n}에 합의했습니다.${left}` };
+      }
+      if (act === 'disagree') {
+        const { n } = asked(state);
+        return {
+          doc: {},
+          next: C.goOn(C.answerMerged(c, { agree: false, text: said, by, at })),
+          result: `합친 글 ${n}에 아니라고 답했습니다. 맡은 쪽이 다시 합칠 차례입니다.`,
+        };
+      }
+      if (act === 'answer') {
+        const q = c.questions.find((q) => q.n === n);
+        if (!q) TF_REFUSED.E78(`물음 ${n}이 없습니다. ${stands(state)}`);
+        if (q.answer) TF_REFUSED.E78(`물음 ${n}에는 이미 답했습니다: ${q.answer.text}. ${stands(state)}`);
+        const next = C.goOn(C.answerQuestion(c, { n, text: said, by, at }));
+        return {
+          doc: { questions: next.questions },
+          next,
+          result: `물음 ${n}에 답했습니다. 이 답으로 아웃풋, 하지 않을 것, 사용자 말씀이 바뀌면 맡은 쪽이 merge로 다시 맞춥니다.`,
+        };
+      }
+      if (!state.everAgreed) TF_REFUSED.E78(`풀 합의가 없습니다. ${stands(state)}`);
+      if (state.turn === 'given') TF_REFUSED.E78(`다시 합친 글 ${state.last.n}이 답을 기다립니다. 다른 점은 --disagree <무엇이 다른가>로 답하세요. ${stands(state)}`);
+      const why = [state.why, said].filter(Boolean).join(' / ');
+      return {
+        doc: {},
+        next: C.goOn(C.reopen(c, { why, by, at })),
+        result: '합의를 풀었습니다. 바뀐 부분만 멈추고 나머지는 계속합니다. 맡은 쪽이 다시 합칠 차례입니다.',
+      };
+    });
   };
   const shownContract = (session, branch, id) => {
     const { contract, state } = C.contractState(whereOf(session, branch)),
@@ -1529,6 +1671,7 @@ export function sessions(
         };
       });
     },
+    contract: giverContract,
     contractOf: ({ session, branch }) => C.contractState(whereOf(session, branch)),
     branch({ action, branch, parent, conversation_id, reason, ...given }) {
       if (action === 'attach') {
@@ -1539,7 +1682,9 @@ export function sessions(
         return text;
       }
       if (action === 'abandon') return abandon({ branch, reason, conversation_id });
-      if (action !== 'create') throw new Error('action은 create/attach/abandon입니다.');
+      const other = { merge: mergeContract, ask: askContract, contract: readsContract }[action];
+      if (other) return other({ branch, conversation_id, ...given });
+      if (action !== 'create') throw new Error('action은 create/attach/abandon/merge/contract/ask입니다.');
       newBranchName(branch);
       const above = namedParent(parent),
         { session, stem } = withGraphRead(project, (g) => resolve(conversation_id, g)),
