@@ -12,13 +12,13 @@ Work Session
 - When: an unconnected conversation proposes one when the work looks continuing (start-job), not on a one-off question. The user decides whether to keep it; update working status in context.md in place, and change settled criteria only after user agreement.
 
 Work Branch
-- What: one piece of work with its own goal, inside a work session. Closing it merges it into the branch it was opened from (main if none) and returns this conversation there. Its document has the goal, problem and constraints.
-- When: declare one (\`branch\` \`create\`) when starting aligned work that is to be continued (start-job), or continue one in the loaded context. Goal reached: close it. Work outside the goal: declare another.
+- What: one piece of work with its own goal, inside a work session. Closing it merges it into the branch it was opened from (main if none) and returns this conversation there. Its document has the goal, problem, constraints and expected course.
+- When: declare one (\`branch\` \`create\`) when starting aligned work that does not finish right away (start-job), or continue one in the loaded context. Goal reached: close it. Work outside the goal: declare another.
 
 Save
 - What: one record on a work branch or main, read by the conversation that continues this work next. What to leave is decided by what that conversation will need.
 - When: leave one when a result or decision arises. Write file paths anywhere in a record as full paths starting with \`~/\`. Every save names its \`branch\` (null only for main) and \`files\` ([] only when none). \`next\`, \`recap\` and the living outline follow the save tool.
-- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. When delegating to a fork or agent, set the result file path by this rule.
+- Work files: when leaving work content as a file, put it at work/YYYY-MM/YYYY-MM-DD-<name>.md in the work session folder (the '작업 세션 폴더' line at the top of the working context); for several files, a folder of the same name. When handing off, set the result file path by this rule.
 
 Read
 - When: for current or past work (what was done, what was decided), use \`read\` before files and code: \`find\` with one or two words from the question, then \`recent\` if nothing matches. \`branch\`: this work branch (its line), or null for the whole session. A living outline that the context links is read first (start-job).
@@ -43,20 +43,22 @@ export const APP_INSTRUCTIONS = {
   - read: {action: "find"|"recent"|"entry"|"map"|"overview"|"files"|"conversation"|"branch", query?, file?, id?, branch: "<name>"|null, name?, count?, limit?, all?}
   - list: {all?}
   - save: {summary, history, branch: "<name>"|null, files: ["~/..."], next?, recap?}
-  - branch: {action: "create", branch, goal | ongoing, problem, constraints?}
+  - branch: {action: "create", branch, goal | ongoing, problem, output, input, course, constraints?}
   - todo: {action: "list"|"add"|"done"|"defer"|"drop", text?, due?, kind?, match?, reason?, name?, branch?}
 - Sending: send(threadId: <recipient>, prompt).
-- Agent (new context): invoke_subagent (default delegation; returns via send_message).
-- Fork (this whole context): fork_run, where installed, only when needed; starts after this turn, returns as a new input.`,
+- Delegate (new context): invoke_subagent (returns via send_message). Work to fork is delegated too, with the input it needs.
+- Subcontract (a track of its own): the tf-manager skill.`,
   claude: `Tools in this app (Claude Code)
 - Sending to another conversation: SendMessage(to: <recipient>)
-- Default fork (calling a subagent so that it takes over this conversation's context): the Agent tool with subagent_type "fork". The same model takes over this conversation, so it does not cross apps. Fork an execution when doing it here would pull a lot of intermediate output into this conversation: long fix-and-rerun loops where only the final working result matters, many steps you will not judge from, or large raw output a script cannot reduce. Every fork call re-reads this conversation's whole context, so it pays off only when it keeps tens of thousands of tokens out of here; otherwise do the execution directly.
-- Agent (calling a subagent with a new context): the Agent tool with another subagent_type. Give the brief in prompt.`,
+- Fork (takes over this conversation's context; the same model, so not across apps): the Agent tool with subagent_type "fork". Work that needs the input held here, and work that fits either, is forked.
+- Delegate (a new agent without this context): the Agent tool with another subagent_type. Put the output, the input it needs and the return format in prompt. It gets the project's CLAUDE.md and, if it is a defined role, its own instructions, not HEAD Core or this conversation; Explore, Plan and web-fetch get no CLAUDE.md, so write in the rules they need.
+- Subcontract (a track with its own conversation): the tf-manager skill.`,
   codex: `Tools in this app (Codex)
 - Sending to another conversation: this plugin's send(threadId: <recipient>, prompt). Codex's send_message_to_thread cannot send to Claude Code conversations, so use send for messages between conversations.
-- Default fork (calling a subagent so that it takes over this conversation's context): spawn_agent with fork_turns "all" (the default). The same model takes over this conversation, so it does not cross apps.
-- Agent (calling a subagent with a new context): spawn_agent with fork_turns "none". Give the brief in message.
-- In the main conversation, delegation is requested here: when the start-job execution mode calls for a fork or an agent, spawn it without a further request from the user, and collect its result with wait_agent before ending the turn.`,
+- Fork (takes over this conversation's context; the same model, so not across apps): spawn_agent with fork_turns "all", for work that needs the input held here or fits either.
+- Delegate (a new agent without this context): spawn_agent with fork_turns "none". Output, input and return format go in message.
+- Subcontract (a track of its own): the tf-manager skill.
+- In the main conversation, handing work off is requested here: when start-job calls for a fork or for delegating, spawn it without a further request from the user, and collect its result with wait_agent before ending the turn.`,
 };
 // The instructions one app's model reads: the shared part, then that app's part (none for a
 // host without one).
@@ -114,7 +116,7 @@ export const FORK_WRITE_REFUSED =
 // SubagentStart: a fork made with the Agent tool or a subagent). A copy that becomes a
 // conversation of its own (a desktop side session) gets nothing and saves like any other.
 export const SUBAGENT_NOTICE =
-  'This task does one assigned piece of work inside the conversation that called it. Return the result when finished. The calling conversation checks the result and saves it. The work record tools (load, save, and so on) are read-only.';
+  'This task does one assigned piece of work inside the conversation that called it. Plan it first by the output asked for and the input you have, settle how to do it, and do the work yourself. At a decision that changes the result, stop and return that decision. The caller looks at several pieces of work at once and reads only what you return: give the output it asked for, and add, whenever there is any, what you decided on the way, guesses you did not check, facts that could overturn the conclusion, and how each number was counted. Leave out how it went and the test figures; where a file already holds them, give its path. The calling conversation checks the result and saves it. The work record tools (load, save, and so on) are read-only.';
 export const DEFINITIONS = [
   [
     'list',
@@ -171,7 +173,7 @@ export const DEFINITIONS = [
   ],
   [
     'branch',
-    'Handles work branches without leaving a record. `create` declares a work branch, and is the only way to open one: give `branch` (a short name that stands for the work), `problem`, and either `goal` or `ongoing`. It writes the document of the branch (branches/<name>.md in the work session folder), places this conversation on the branch, and returns the document. The branch opens under the work branch of this conversation; `parent` (`main` for main) names another. Until the first save on it, the same call again replaces the declaration. After that the goal stays: work with a different goal is a different branch, so close this one (`save` with `recap`) or `abandon` it and declare the new one. The problem and constraints are edited in the document itself, as agreed with the user. An open branch without a document gets one by the same call from a conversation on it. A goal may be sent back with a reason; nothing is opened then, so rewrite it and call again. `attach` continues an existing work branch (another conversation may be on the same one). `abandon` stops, with `reason`, a work branch the user has given up, and leaves that on the branch it was opened from. Moving to another work branch leaves the branch you left open.',
+    'Handles work branches without leaving a record. `create` declares a work branch, and is the only way to open one: give `branch` (a short name that stands for the work), `problem`, and either `goal` or `ongoing`. The expected course is required too, with `goal` and with `ongoing`: `output`, `input` and `course`. On a branch opened for this conversation by a manager, where the course is still unwritten, `create` with `branch` and `course` (and `input` to add to what is there) fills it and changes nothing else; `save` is refused until then. It writes the document of the branch (branches/<name>.md in the work session folder), places this conversation on the branch, and returns the document. The branch opens under the work branch of this conversation; `parent` (`main` for main) names another. Until the first save on it, the same call again replaces the declaration. After that the goal stays: work with a different goal is a different branch, so close this one (`save` with `recap`) or `abandon` it and declare the new one. The problem and constraints are edited in the document itself, as agreed with the user. An open branch without a document gets one by the same call from a conversation on it. A goal may be sent back with a reason; nothing is opened then, so rewrite it and call again. `attach` continues an existing work branch (another conversation may be on the same one). `abandon` stops, with `reason`, a work branch the user has given up, and leaves that on the branch it was opened from. Moving to another work branch leaves the branch you left open.',
     {
       action: { type: 'string', enum: ['create', 'attach', 'abandon'] },
       branch: string,
@@ -191,6 +193,21 @@ export const DEFINITIONS = [
         type: 'string',
         description:
           'Instead of `goal`, only for a standing duty the user has assigned with no end: what it keeps taking care of, quoting the user. Each piece of it that has an end is declared as its own branch under this one.',
+      },
+      output: {
+        type: 'string',
+        description:
+          'What exists when this work is done, in plain sentences: what is handed over and what it has to satisfy. `goal` is the event that ends the work; this is the thing itself. With `ongoing`: what must stay true while the duty is held, and what is handed over each time (what, when, to whom).',
+      },
+      input: {
+        type: 'string',
+        description:
+          "What the work starts from: the user's own words about it, quoted; the material to look at; and what is not known yet, with how each will be found out.",
+      },
+      course: {
+        type: 'string',
+        description:
+          'How the work is likely to go, in plain sentences; not the answer itself. In what order, and what is done directly, subcontracted, forked or delegated. With `ongoing`: what sets the work off, what is looked at then, and what is passed up.',
       },
       reason: string,
     },

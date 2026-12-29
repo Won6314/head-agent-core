@@ -31,7 +31,22 @@ import {
   editBlock,
   legacyBranches,
 } from './branch-format.mjs';
-import { GOAL, NO_DOCUMENT, declared, docFile, docText, reminder, sameAim } from './branch-doc.mjs';
+import {
+  COURSE_UNWRITTEN,
+  GOAL,
+  NO_DOCUMENT,
+  courseMissing,
+  courseUnwritten,
+  courseWritten,
+  declared,
+  docFile,
+  docText,
+  emptyPlan,
+  fillCourse,
+  filled,
+  reminder,
+  sameAim,
+} from './branch-doc.mjs';
 import { takeBranchNotices } from './branch-notice.mjs';
 import { checkGoal } from './branch-check.mjs';
 import { isOpen, isMerge, openAt, lineageOf, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
@@ -69,7 +84,7 @@ import {
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { beginTurn, markSaved, markSeen, quietInput, startWiki } from './turn-tail.mjs';
-import { managesOpen, syncTracks } from './tf.mjs';
+import { E as TF_REFUSED, belowTrack, managesOpen, syncTracks } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
@@ -495,6 +510,24 @@ export function sessions(
     const { ok, reason } = kind === GOAL ? checkGoal(project, { session, branch: name, goal: aim }) : { ok: true };
     return ok ? null : reason;
   };
+  // A branch opened for the conversation on it, whose document waits for its course: the course (and more input) goes in,
+  // the rest of the document stays as it is. What else was given is not used, and the answer says so.
+  const fillIn = ({ session, branch, file, given, conversation_id }) => {
+    if (emptyPlan(given, ['course']).length)
+      throw new Error(
+        `작업 브랜치 '${branch}'은 과정(course)만 비어 있습니다. 쓰지 않았습니다. branch(action: "create", branch: "${branch}", course: 어떤 순서로 하고 무엇을 누구에게 맡길지)로 다시 부르세요. 더할 자료나 아직 모르는 것은 input으로 줍니다.`,
+      );
+    const more = filled(given);
+    write(session, () => {
+      const text = optionalRead(file);
+      if (!courseUnwritten(text)) throw new Error(DECLARE_CHANGED);
+      return { files: [{ file, text: fillCourse(text, more) }] };
+    });
+    markDoc(conversation_id);
+    const unused = ['goal', 'ongoing', 'problem', 'constraints', 'output', 'parent'].filter((key) => given[key] !== undefined),
+      note = unused.length ? ` ${unused.join('·')}은 쓰지 않았습니다(문서에 있는 그대로입니다).` : '';
+    return `과정을 적었습니다.${note}\n\n${withGraphRead(project, (g) => placeBlock(g, session, branch))}`;
+  };
   const historyNow = (session) => readHistory(path.join(directory(session), 'history.md')).doc;
   const todos = (name) => openTodos(directory(name));
   // Those of them this conversation is shown where it works (todoScope); all when that cannot be read.
@@ -637,16 +670,27 @@ export function sessions(
       const header = doc.headers.get(stem);
       if (stem !== 'main' && !header)
         throw new Error(
-          `작업 브랜치 '${stem}'이 없어 기록하지 않았습니다. 작업 브랜치는 선언으로만 열립니다. branch(action: "create", branch: "${stem}", goal: 이 일을 끝내는 사건 한 줄, problem: 무엇이 안 되고 있나)를 부른 뒤 같은 save를 다시 부르세요. 이미 있는 브랜치에 남기려던 것이면 그 이름을 주세요(지금 이 대화의 자리: ${bound.stem === 'main' ? '메인' : bound.stem}).`,
+          `작업 브랜치 '${stem}'이 없어 기록하지 않았습니다. 작업 브랜치는 선언으로만 열립니다. branch(action: "create", branch: "${stem}", goal: 이 일을 끝내는 사건 한 줄, problem: 무엇이 안 되고 있나, output: 끝나면 나와 있을 것, input: 사용자의 말 원문과 볼 자료와 아직 모르는 것, course: 일이 어떻게 흘러갈지)를 부른 뒤 같은 save를 다시 부르세요. 이미 있는 브랜치에 남기려던 것이면 그 이름을 주세요(지금 이 대화의 자리: ${bound.stem === 'main' ? '메인' : bound.stem}).`,
         );
       if (header?.status === ABANDONED)
         throw new Error(
           `'${stem}'은 중단한 작업 브랜치입니다. 기록은 read로 읽고, 이어 갈 일이면 새 이름으로 선언하세요(branch create).`,
         );
+      if (header && courseMissing(directory(session), stem))
+        throw new Error(
+          `이 브랜치의 일하는 예상 과정에서 과정이 비어 있어 기록하지 않았습니다. branch(action: "create", branch: "${stem}", course: 어떤 순서로 하고 무엇을 누구에게 맡길지)를 부른 뒤 같은 save를 다시 부르세요. 더할 자료나 아직 모르는 것은 input으로 줍니다.`,
+        );
       const timestamp = doc.stamp(),
         own = entry({ summary, history, next, files: refs.files, conversation, stem, timestamp });
       const same = repeated(doc, { stem, header, own, conversation, closes, recap: wrap });
       if (same) return { result: { same, to: closes ? doc.openAt(header.parent) : stem } };
+      const lower = closes && belowTrack(project, { session, branch: stem });
+      if (lower)
+        TF_REFUSED.E67(
+          lower,
+          '마감하지',
+          '먼저 그 TF의 관리자 대화에서 관리 스크립트 close --all close로 닫은 뒤 같은 save를 다시 부르세요. 이어 갈 일이 남았으면 next를 주세요.',
+        );
       const refusal = closes && closeRefusal(directory(session), today(timezone, now()), stem);
       if (refusal) throw new Error(refusal);
       if (!closes)
@@ -767,6 +811,9 @@ export function sessions(
       const header = doc.headers.get(name);
       if (!header) throw new Error('작업 브랜치가 없습니다.');
       if (!isOpen(header.status)) throw new Error(`작업 브랜치 '${name}'은 이미 닫혀 있습니다.`);
+      const lower = belowTrack(project, { session: bound.session, branch: name });
+      if (lower)
+        TF_REFUSED.E67(lower, '중단하지', '먼저 그 TF의 관리자 대화에서 close --all close로 닫은 뒤 다시 하세요.');
       const to = doc.openAt(header.parent),
         last = doc.own(name).findLast((e) => !isMerge(e)),
         since = doc.stamp();
@@ -1228,7 +1275,8 @@ export function sessions(
     // A work branch for a conversation still to come (a managed TF's track), no conversation moved: declared when there
     // is none (under parent, main when left out), given its document when it has none and fields are given, else taken
     // as it is; opened again when closed. checkTrack decides that and has the goal checked, writing nothing; openTrack
-    // writes it (plan: what checkTrack returned; without one, a branch there already). Both return the decision.
+    // writes it (plan: what checkTrack returned; without one, a branch there already). Both return the decision;
+    // planless: the document it needs was given no output or no input, and the track is not to be opened.
     checkTrack({ session, branch, parent, ...given }) {
       newBranchName(branch);
       const above = namedParent(parent);
@@ -1236,7 +1284,9 @@ export function sessions(
       const { refusal, ...found } = decideTrack(historyNow(session), { name: branch, parent: above, given });
       if (refusal) throw new Error(refusal);
       if (found.mode === 'use') return found;
-      const aim = declared(given),
+      // The one who takes the track writes its course: the document gets the mark for an unwritten one.
+      if (emptyPlan(given, ['output', 'input']).length) return { ...found, planless: true };
+      const aim = declared({ ...given, course: COURSE_UNWRITTEN }),
         why = sentBack(session, branch, aim);
       if (why) throw new Error(`목표를 되돌려받았습니다: ${why} 목표를 고쳐 다시 띄우세요.`);
       return { ...found, aim };
@@ -1266,11 +1316,23 @@ export function sessions(
       if (action !== 'create') throw new Error('action은 create/attach/abandon입니다.');
       newBranchName(branch);
       const above = namedParent(parent),
-        aim = declared(given),
         { session, stem } = withGraphRead(project, (g) => resolve(conversation_id, g)),
         asked = { name: branch, parent: above, here: stem };
       requireConverted(session);
-      const plan = decide(historyNow(session), asked);
+      const doc = historyNow(session),
+        file = docFile(directory(session), branch),
+        there = doc.headers.get(branch),
+        written = there && isOpen(there.status) ? optionalRead(file) : '';
+      if (courseUnwritten(written)) {
+        if (doc.openAt(stem) !== branch) throw new Error(decide(doc, asked).refusal);
+        return fillIn({ session, branch, file, given: { ...given, parent }, conversation_id });
+      }
+      if (given.course !== undefined && given.goal === undefined && given.ongoing === undefined && courseWritten(written))
+        throw new Error(
+          `작업 브랜치 '${branch}'의 과정은 이미 적혀 있어 쓰지 않았습니다. 고치려면 문서를 직접 고치세요: ${tilde(file)}`,
+        );
+      const aim = declared(given),
+        plan = decide(doc, asked);
       if (plan.refusal) throw new Error(plan.refusal);
       const why = sentBack(session, branch, aim);
       if (why)

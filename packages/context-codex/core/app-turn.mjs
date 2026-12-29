@@ -11,7 +11,8 @@ import { childEnv, isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
 import {
   allTfs,
-  roleOf,
+  seatsOf,
+  managerNow,
   withTf,
   fill,
   spawnFailed,
@@ -368,10 +369,12 @@ export function resumeOrQueue(project, host, id, message, { run = spawn } = {}) 
   return null;
 }
 
-// The open TF this conversation is in (manager or current member), or null.
+// The open TF whose permission and line this conversation's turns run by: the one it is a member of, else the one it
+// manages, or null.
 function participant(project, host, id) {
   try {
-    return allTfs(project).find((tf) => tf.status === 'open' && roleOf(tf, host, id)) || null;
+    const { member, manages } = seatsOf(allTfs(project), host, id);
+    return member?.tf || manages;
   } catch {
     return null;
   }
@@ -657,7 +660,7 @@ export async function runNew(project, slot) {
     withTf(project, (ctx) => {
       const tf = ctx.get(name);
       if (!tf) return;
-      manager = tf.manager;
+      manager = managerNow(ctx.tfs, tf);
       if (id && !refused) fill(ctx, tf, { slot, host, id });
       else {
         if (!spawnFailed(ctx, tf, { slot, role, why: cause.reason })) ctx.render(tf);

@@ -4,9 +4,10 @@
 //   join --name N [--role R]
 //   close (--close R | --keep R)… [--all close|keep] [--reason R] · add --conversation ADDR [--role R]
 //   wait --for T   (a member: rest until then) · wait --role R [--for T]   (the manager: a member's conversation closed)
+//   wait --role R --discard [--for T]   (the same for one of no use any more, whatever it left unsaved or running)
 //   remove (--close R | --keep R | --role R when it has no conversation) [--reason X]
-//   spawn --session S --branch B (--goal G | --ongoing D) --problem X [--constraints C] [--role R] [--parent P] --prompt T
-//         [--model M] [--effort E]   (a new track; a branch there already needs no --goal, --ongoing or --problem)
+//   spawn --session S --branch B (--goal G | --ongoing D) --problem X --output O --input I [--constraints C] [--role R]
+//         [--parent P] --prompt T [--model M] [--effort E]   (a new track; a branch there already needs none of --goal to --input)
 //   spawn --role R --prompt T [--model M] [--effort E]   (a new conversation for one there already)
 //   board --part P … · status [--key K | --role R]
 //   address <R|관리자>   (R: a line's name, its <session>/<branch>, or a work branch no other line has)
@@ -125,10 +126,11 @@ export function caller({
 }
 
 // --close, --keep and --member (close: one per member; a checkpoint's members), --option, --item and --ref (an ask's
-// choices, its items decided together, its or a member line's grounds) may be given more than once; their values are
-// kept as a list then. --off takes no value. Keys may have a hyphen (--check-at).
-const MANY = new Set(['close', 'keep', 'member', 'option', 'item', 'ref']);
-const FLAGS = new Set(['off']);
+// choices, its items decided together, its or a member line's grounds), --settles, --unknown and --target (what an ask
+// settles, what is not known, what is approved by looking at it) may be given more than once; their values are
+// kept as a list then. --off and --discard take no value. Keys may have a hyphen (--check-at).
+const MANY = new Set(['close', 'keep', 'member', 'option', 'item', 'ref', 'settles', 'unknown', 'target']);
+const FLAGS = new Set(['off', 'discard']);
 function parse(argv) {
   const [action, ...rest] = argv;
   const options = {},
@@ -150,13 +152,29 @@ const connected = (project, host, id) => {
   const bound = store.connection(id);
   return bound?.session && store.names().includes(bound.session) ? bound : null;
 };
-// ②-0 4: the TF a management action works on. Closed: E5 only; none: E16; not its manager: E4.
-function mine(ctx, who, { managerOnly = true } = {}) {
-  const b = T.belonging(ctx.tfs, who.host, who.id);
-  if (!b) T.E.E16();
-  if (b.tf.status !== 'open') T.E.E5(b.tf);
-  if (managerOnly && b.role !== 'manager') T.E.E4();
-  return b;
+// ②-0 4: the TF a management action works on, the one this conversation manages: {tf, seat: its place as a member of
+// another, or null}. None: E69 when it left the track that TF is below, E4 for a member only, E5 for a closed one, else
+// E16 (more: what E4 and E16 say after it).
+function mine(ctx, who, more) {
+  T.reclaim(ctx, who);
+  const { manages, member, waits, closed } = T.seatsOf(ctx.tfs, who.host, who.id);
+  if (manages) return { tf: manages, seat: member };
+  if (waits) {
+    const above = T.lineAbove(ctx.tfs, waits);
+    if (above?.member) T.E.E69(waits, above);
+  }
+  if (member) T.E.E4(more);
+  if (closed) T.E.E5(closed);
+  return T.E.E16(more);
+}
+const PROMOTE_FIRST = ' 하청을 주려면 먼저 promote로 이 대화의 관리 TF를 여세요. 구성원도 열 수 있습니다.';
+// What a conversation put on a line is told: its place as a member, and when a TF below that track came to it with the
+// line, the manager's text too.
+function seatedText(who, tf, member) {
+  const { manages } = T.seatsOf(T.allTfs(who.project), member.host, member.id),
+    text = [T.memberText(who.project, tf, member, { pluginRoot: PLUGIN_ROOT })];
+  if (manages) text.push(T.managerText(who.project, manages, { pluginRoot: PLUGIN_ROOT }));
+  return text.join('\n\n');
 }
 const permissionOf = (value) => {
   if (value === undefined || value === '') return undefined;
@@ -209,7 +227,8 @@ function removeLine(ctx, tf, was, reason, left) {
   if (member) T.removeMember(ctx, tf, member, reason, left);
 }
 // wait --role: refused with nothing changed when its conversation has work not saved or something running; else the
-// line rests and its conversation is closed at once, so a new one can be spawned right after.
+// line rests and its conversation is closed at once, so a new one can be spawned right after. --discard: closed whatever
+// it left undone; the line, and a TF below it, stay for the next one.
 function restMember(who, o) {
   const { tf } = T.withTf(who.project, (ctx) => mine(ctx, who));
   const role = T.roleName(tf, String(o.role)),
@@ -219,13 +238,21 @@ function restMember(who, o) {
   if (member.slot) T.E.E18(role);
   if (!member.branch) T.E.E53(role);
   if (T.running(who.project, member)) T.E.E61(role);
+  const what = given(o.for) ? line(String(o.for), 'for') : undefined;
+  const lower = T.belowTrack(who.project, member);
+  if (o.discard) {
+    const r = closeConversation(who.project, tf.name, member, deps);
+    if (!r.closed) T.E.E33(role, r.why, '명단은 그대로입니다(떼지 않음).');
+    if (!T.withTf(who.project, (ctx) => T.discardTrack(ctx, mine(ctx, who).tf, member, what))) T.E.E11(role);
+    return `'${role}'의 대화를 닫고 줄에서 뗐습니다(${r.how}). 저장하지 않은 일이 있었으면 버려졌습니다. 줄${lower ? `과 아래 관리 TF '${lower.title}'` : ''}은 남아 있고 다음 대화가 이어받습니다: spawn --role ${role} --prompt <첫 지시>.`;
+  }
+  if (lower && T.busy(lower).length) T.E.E68(lower, T.busy(lower), role);
   const place = placeOf(who.project, member.host, member.id);
   if (place && place.session !== member.session) T.E.E64(role, `${place.session}/${place.branch || '메인'}`);
-  const what = given(o.for) ? line(String(o.for), 'for') : undefined;
   const d = T.closeDecision(who.project, T.resting(member, what));
   if (d.act === 'hold') {
-    if (d.kind === 'work') T.E.E56(d.at);
-    if (d.kind === 'unknown') T.E.E57();
+    if (d.kind === 'work') T.E.E56(d.at, role);
+    if (d.kind === 'unknown') T.E.E57(role);
     if (d.kind === 'background') T.E.E62(role, d.names);
     if (d.kind === 'background-unknown') T.E.E63(role, d.cause);
     T.E.E33(role, d.why, '줄은 그대로입니다.');
@@ -235,6 +262,7 @@ function restMember(who, o) {
   const r = closeLine(who.project, tf.name, key, { by: deps });
   if (!r.done)
     T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.');
+  if (r.act === 'cancel') T.E.E33(role, '그사이 다시 일하고 있습니다', '줄은 진행으로 두었습니다.');
   if (r.act === 'release') return `'${role}'의 브랜치가 닫혀 있어 줄을 명단에서 뺐습니다. 그 대화는 다른 곳에서 일해 그대로 두었습니다.`;
   if (r.act === 'finish') return `'${role}'의 대화는 다른 관리 TF의 관리자라 그대로 두고 줄에서만 뗐습니다.`;
   const stays = T.allTfs(who.project).some((t) => t.name === tf.name && T.seated(t).some((m) => m.role === role));
@@ -265,15 +293,13 @@ export const actions = {
       const tf = ctx.get(name);
       if (!tf) T.E.E26(name);
       if (tf.status !== 'open') T.E.E5(tf);
-      for (const other of ctx.tfs.filter((t) => t.status === 'open' && t.name !== name)) {
-        const w = T.roleOf(other, who.host, who.id);
-        if (w) T.E.E2(other, w);
-      }
+      const other = T.otherSeat(ctx.tfs, tf, who.host, who.id);
+      if (other) T.E.E2(other.tf, other.member, true);
       const place = placeOf(who.project, who.host, who.id);
       const member = T.seat(ctx, tf, { role, host: who.host, id: who.id, place, how: 'joined' });
       return { tf, member };
     });
-    return `${T.memberText(who.project, tf, member, { pluginRoot: PLUGIN_ROOT })}\n\n관리자 주소: ${addressOf(tf.manager)}\n이 주소로 관리자에게 '${member.role}'로 들어왔다고 알리세요.`;
+    return `${seatedText(who, tf, member)}\n\n관리자 주소: ${addressOf(T.managerNow(T.allTfs(who.project), tf))}\n이 주소로 관리자에게 '${member.role}'로 들어왔다고 알리세요.`;
   },
   close(who, o) {
     T.withTf(who.project, (ctx) => mine(ctx, who));
@@ -301,6 +327,12 @@ export const actions = {
       // One being closed already needs no choice.
       const open = members.filter((m) => !T.vacant(m) && !m.closing && !left[m.role]).map((m) => m.role);
       if (open.length) T.E.E31(open);
+      for (const m of members) {
+        const lower = T.below(ctx.tfs, m);
+        if (!lower) continue;
+        if (T.vacant(m) || left[m.role] !== 'kept') T.E.E67(lower, 'TF를 닫지', T.closeBelow(m));
+        if (m.slot) T.E.E18(m.role);
+      }
       return { tf, members, left };
     });
     const workers = members.filter((m) => !T.vacant(m));
@@ -368,13 +400,13 @@ export const actions = {
     const { tf, member } = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
       if (to.host === who.host && to.id === who.id) T.E.E9();
-      for (const other of ctx.tfs.filter((t) => t.status === 'open' && t.name !== tf.name))
-        if (T.roleOf(other, to.host, to.id)) T.E.E10(other);
+      const other = T.otherSeat(ctx.tfs, tf, to.host, to.id);
+      if (other) T.E.E10(other.tf);
       const place = placeOf(who.project, to.host, to.id);
       const member = T.seat(ctx, tf, { role, host: to.host, id: to.id, place, how: 'bound', move: true });
       return { tf, member };
     });
-    return `${T.memberText(who.project, tf, member, { pluginRoot: PLUGIN_ROOT })}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.`;
+    return `${seatedText(who, tf, member)}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.`;
   },
   remove(who, o) {
     const { tf: was } = T.withTf(who.project, (ctx) => mine(ctx, who));
@@ -387,7 +419,10 @@ export const actions = {
       if (!member) T.E.E11(named);
       const vacant = T.vacant(member);
       if (!vacant && !left) T.E.E30();
-      const gone = vacant || left === 'kept';
+      const gone = vacant || left === 'kept',
+        lower = T.below(ctx.tfs, member);
+      if (lower && (vacant || !gone)) T.E.E67(lower, vacant ? '줄을 빼지' : '닫지', T.closeBelow(member));
+      if (lower && member.slot) T.E.E18(member.role);
       if (gone) T.removeMember(ctx, tf, member, reason, vacant ? null : left);
       return { tf, member, gone };
     });
@@ -414,16 +449,26 @@ export const actions = {
   // A member rests until something comes, or the manager lets a member's conversation go: the line stays, 기다림.
   wait(who, o) {
     if (given(o.role)) return restMember(who, o);
-    const { tf, role, member } = T.withTf(who.project, (ctx) => mine(ctx, who, { managerOnly: false }));
-    if (role === 'manager') throw new T.TfError('E0', '관리자는 쉬게 할 줄을 --role로 줍니다: wait --role <줄> [--for <기다리는 것>].');
+    const seat = T.seatsOf(T.allTfs(who.project), who.host, who.id).member;
+    if (!seat) T.withTf(who.project, (ctx) => mine(ctx, who));
+    if (!seat) throw new T.TfError('E0', '관리자는 쉬게 할 줄을 --role로 줍니다: wait --role <줄> [--for <기다리는 것>].');
+    const { tf, member } = seat;
     if (!given(o.for)) T.E.E46('for');
     const what = line(String(o.for), 'for');
     if (!member.branch) T.E.E53(member.role);
+    const lower = T.belowTrack(who.project, member);
+    if (lower && T.busy(lower).length) T.E.E68(lower, T.busy(lower));
     const facts = sessionFacts(who.project, member.session),
       place = placeOf(who.project, who.host, who.id),
       track = trackFacts(who.project, member);
     if (track.error || place?.error)
       throw new T.TfError('E0', `작업 세션 기록을 읽지 못해 쉬지 않았습니다: ${track.error || place.error}`);
+    // The TF below waits with this track: its earliest date is to be one of this track's.
+    const [first] = (lower ? T.current(lower) : [])
+      .map((m) => ({ m, due: m.branch && trackFacts(who.project, m).todo?.due }))
+      .filter(({ due }) => due)
+      .sort((a, b) => a.due.localeCompare(b.due));
+    if (first && !(track.todo.due && track.todo.due <= first.due)) T.E.E71(lower, first.m, first.due);
     if (!onTrack(facts.headers, place, member))
       T.E.E54(place ? `${place.session}/${place.branch || '메인'}` : '작업 세션 없음', member);
     if (track.last?.conversation !== addressOf(who) || !track.next) T.E.E55(member);
@@ -438,7 +483,7 @@ export const actions = {
   },
   // A new track (--session and --branch), or a new conversation for one there already (--role alone).
   spawn(who, o) {
-    T.withTf(who.project, (ctx) => mine(ctx, who));
+    const { seat: own } = T.withTf(who.project, (ctx) => mine(ctx, who, PROMOTE_FIRST));
     if (guide(who.project, { host: who.host })) T.E.E12();
     const prompt = o.prompt;
     if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 100000) T.E.E14();
@@ -452,8 +497,14 @@ export const actions = {
     const track = resume ? null : { session: String(o.session), branch: validName(String(o.branch).trim()) };
     if (track && !store.names().includes(track.session)) T.E.E13(track.session);
     // The work branch of a new track is decided, and its goal checked, before anything is written.
-    const fields = ['goal', 'ongoing', 'problem', 'constraints', 'parent'].filter((key) => given(o[key])),
+    const fields = ['goal', 'ongoing', 'problem', 'output', 'input', 'constraints', 'parent'].filter((key) => given(o[key])),
       wanted = Object.fromEntries((resume ? [] : fields).map((key) => [key, String(o[key])]));
+    // A member's new branch in the session of its own track goes under that track, unless it says where.
+    const line = own?.member;
+    if (track && line?.branch && !given(o.parent) && line.session === track.session) {
+      const { headers } = sessionFacts(who.project, track.session);
+      if (headers && !headers.has(track.branch)) wanted.parent = line.branch;
+    }
     let plan;
     if (track)
       try {
@@ -464,13 +515,14 @@ export const actions = {
           `선언이 되지 않아 띄우지 않았습니다(명단과 작업 브랜치는 그대로입니다): ${error.message}`,
         );
       }
+    if (plan?.planless) T.E.E65();
     const slot = randomUUID(),
-      seat = { host: who.host, id: who.host === 'claude' ? randomUUID() : null, slot, ...chosen };
+      place = { host: who.host, id: who.host === 'claude' ? randomUUID() : null, slot, ...chosen };
     const { tf, member, undo } = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
       return resume
-        ? { tf, ...T.reseat(ctx, tf, String(o.role), seat) }
-        : { tf, member: T.reserve(ctx, tf, { ...seat, ...track, role: o.role }), undo: (ctx, tf) => T.unreserve(ctx, tf, slot) };
+        ? { tf, ...T.reseat(ctx, tf, String(o.role), place) }
+        : { tf, member: T.reserve(ctx, tf, { ...place, ...track, role: o.role }), undo: (ctx, tf) => T.unreserve(ctx, tf, slot) };
     });
     const { role, session, branch } = member;
     const onTf = (fn) =>
@@ -495,7 +547,7 @@ export const actions = {
         tf: tf.name,
         role,
         host: who.host,
-        id: seat.id,
+        id: place.id,
         session,
         prompt,
         permission: tf.permission,
@@ -532,7 +584,7 @@ export const actions = {
         ...(model && typeof answer?.model === 'string' && answer.model ? { model: answer.model } : {}),
         ...(effort && typeof answer?.effort === 'string' && answer.effort ? { effort: answer.effort } : {}),
       };
-      const started = typeof answer?.conversationId === 'string' ? answer.conversationId : seat.id;
+      const started = typeof answer?.conversationId === 'string' ? answer.conversationId : place.id;
       onTf((ctx, again) => T.started(ctx, again, { slot, host: who.host, id: started }, got));
       const ignored = [model && !got.model ? '--model' : '', effort && !got.effort ? '--effort' : ''].filter(Boolean);
       const on = T.modelLine(got);
@@ -556,9 +608,9 @@ export const actions = {
   // the person of them (the secretary in an environment that has one). Any conversation of the project may read them.
   marks(who, o) {
     const name = given(o.name) ? validName(String(o.name).trim()) : null;
-    const tfs = T.allTfs(who.project).filter((t) => !name || t.name === name);
-    if (name && !tfs.length) T.E.E26(name);
-    const list = T.marks(tfs);
+    const tfs = T.allTfs(who.project);
+    if (name && !tfs.some((t) => t.name === name)) T.E.E26(name);
+    const list = T.marks(tfs, name);
     if (!list.length) return '필수 확인 표시가 붙은 기다리는 일이 없습니다.';
     return list
       .map(
@@ -583,20 +635,24 @@ export const actions = {
   status(who, o) {
     // The roster as the work branches are now; a manager's reading tries again to close what is left to close.
     T.quietly(() => T.syncTracks(who.project));
-    const b = T.belonging(T.allTfs(who.project), who.host, who.id);
-    if (!b) T.E.E16();
-    if (b.role === 'manager') deps.startClosers(who.project, T.pendingClosers(who.project, who));
-    if (given(o.key) || given(o.role)) return T.statusItem(who.project, b.tf, o);
-    const text = T.statusText(who.project, b.tf);
-    if (b.role === 'manager' && b.tf.status === 'open') T.seeTf(who.project, b.tf, who);
+    let { manages, member, closed } = T.seatsNow(who.project, who);
+    if (!manages && !member && !closed) manages = T.withTf(who.project, (ctx) => mine(ctx, who)).tf;
+    const tf = manages || member?.tf || closed;
+    if (manages) deps.startClosers(who.project, T.pendingClosers(who.project, who));
+    if (given(o.key) || given(o.role)) return T.statusItem(who.project, tf, o);
+    const text = T.statusText(who.project, tf, manages && member);
+    if (manages) T.seeTf(who.project, tf, who);
     return text;
   },
   address(who, o, words) {
     const asked = String(words[0] ?? o.role ?? '').trim();
-    const b = T.withTf(who.project, (ctx) => mine(ctx, who, { managerOnly: false }));
-    if (asked === T.MANAGER) return addressOf(b.tf.manager);
-    if (b.role !== 'manager') T.E.E17();
-    const member = T.namedLine(b.tf, asked);
+    const tfs = T.allTfs(who.project),
+      seats = T.seatsOf(tfs, who.host, who.id);
+    if (asked === T.MANAGER && seats.member) return addressOf(T.managerNow(tfs, seats.member.tf));
+    if (seats.member && !seats.manages && !seats.waits) T.E.E17();
+    const { tf } = T.withTf(who.project, (ctx) => mine(ctx, who));
+    if (asked === T.MANAGER) return addressOf(who);
+    const member = T.namedLine(tf, asked);
     if (!member) T.E.E11(asked);
     if (T.vacant(member)) T.E.E60(member.role);
     if (!member.id) T.E.E18(member.role);

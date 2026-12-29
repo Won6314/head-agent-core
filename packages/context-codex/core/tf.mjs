@@ -15,6 +15,7 @@ import {
 } from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
 import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
+import { courseMissing } from './branch-doc.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
@@ -23,11 +24,14 @@ import { today } from './todo.mjs';
 // The managed TF (관리 TF): one manager conversation that runs member conversations, with a
 // board the user reads beside it. Its records live in the project, .head/tf/<name>/:
 //   tf.json   — {version, name, title, goal, status:'open'|'closed', permission:'full'|'project',
-//                manager:{host,id,since,previous}, members:[{role,host,id,previous,session,branch,how,
+//                manager:{host,id,since,previous}, under?:{tf,session,branch}, members:[{role,host,id,previous,session,branch,how,
 //                slot?,slot_at?,status,next,detail?,refs?,waiting?,failed?,closing?,legacy?,added_at,updated_at}],
-//                asks:[{key,title,recommend,text?,options?,items?,refs?,waiting?,at,since?,must?}] (in the order the
-//                board shows), recent:[{kind,text,at,track?,record?,must?}],
+//                asks:[{key,title,recommend,text?,settles?,targets?,options?,items?,unknown?,refs?,waiting?,at,since?,must?}]
+//                (in the order the board shows), recent:[{kind,text,at,track?,record?,must?,ask?}],
 //                checkpoint?, created_at, updated_at, closed_at?}. A closed TF stays closed.
+//                under: the track (a line of another TF) whose conversation opened this TF. While that TF is open, the
+//                conversation on that line is this one's manager (managerOf), and manager is kept equal to it (align) for
+//                whoever reads the file; with none on it this TF waits, manager naming the one before.
 //                A member line is a track: the work branch `branch` of the work session `session`. host and id are the
 //                conversation on it now, id null when there is none; the ones that left are in previous. slot: a
 //                conversation is being started there (slot_at: since when). waiting {for, at}: what it waits for.
@@ -49,6 +53,11 @@ import { today } from './todo.mjs';
 //                options: [{label, note?, rec: recommended or not}] (one thing to choose) or items: [{name, why ('' when
 //                none was given), rec, alt?}] (several things decided together), never both; refs: [{label?, path: a
 //                file or a URL}], the grounds, on an ask or a member line.
+//                settles: [what becomes settled if the recommendation is taken], unknown: [what is not known], targets:
+//                [like refs, what the person approves by looking at it]. An ask with no settles is from before them.
+//                recent: ask, on the line of an answer, names the file the ask is kept in.
+//   answered/<time>-<key>.js — tfAnswered(<JSON>): {version, id (the file's name), key, answer, answered_at, ask: the
+//                ask as it was}, one for each answer; the board page loads it when its line is opened.
 //   board.js  — tfBoard(<JSON>); the board page (board.html, a copy of assets/tf-board.html)
 //                loads it again every 2 seconds.
 // This module is the only writer of these files, always under .head/tf/.all.lock (withTf). While that lock is held no
@@ -76,17 +85,14 @@ const fail = (code, message) => {
   throw new TfError(code, message);
 };
 export const E = {
-  E2: (tf, who) =>
+  E2: (tf, member, joining = Boolean(member)) =>
     fail(
       'E2',
-      `이 대화는 이미 관리 TF '${tf.title}'의 ${who.role === 'manager' ? MANAGER : `구성원 '${who.member.role}'`}입니다. 한 대화는 관리 TF 하나에만 속합니다.`,
+      `이 대화는 이미 관리 TF '${tf.title}'의 ${member ? `구성원 '${member.role}'` : MANAGER}입니다. ${joining ? '이미 자리가 있는 대화는 다른 자리에 구성원으로 들어가지 못합니다.' : '한 대화가 관리하는 TF는 하나입니다.'}`,
     ),
-  E3: (tf) =>
-    fail(
-      'E3',
-      `관리 TF '${tf.name}'에는 이미 관리자(${tf.manager.host}:${String(tf.manager.id).slice(0, 8)})가 있습니다.`,
-    ),
-  E4: () => fail('E4', '관리 TF의 관리자만 할 수 있습니다.'),
+  E3: (tf, manager) =>
+    fail('E3', `관리 TF '${tf.name}'에는 이미 관리자(${manager.host}:${String(manager.id).slice(0, 8)})가 있습니다.`),
+  E4: (more = '') => fail('E4', `관리 TF의 관리자만 할 수 있습니다.${more}`),
   E5: (tf) => fail('E5', `관리 TF '${tf.name}'은 닫혀 있습니다.`),
   E6: () =>
     fail(
@@ -115,7 +121,7 @@ export const E = {
       'E15',
       `띄우지 못했습니다: ${String(cause).replace(/\.$/, '')}. ${stays ? '줄은 막힘으로 남겼습니다. 고친 뒤 spawn --role로 다시 붙이세요.' : '명단은 되돌렸습니다.'}`,
     ),
-  E16: () => fail('E16', '이 대화는 관리 TF에 속하지 않습니다.'),
+  E16: (more = '') => fail('E16', `이 대화는 관리 TF에 속하지 않습니다.${more}`),
   E17: () => fail('E17', '구성원은 "관리자" 주소만 받습니다.'),
   E18: (role) => fail('E18', `'${role}'은 아직 띄우는 중입니다. 첫 턴이 끝나면 주소가 생깁니다.`),
   E21: (key) => fail('E21', `현황판에 '${key}' 정할 것이 없습니다.`),
@@ -227,15 +233,16 @@ export const E = {
       'E55',
       `트랙 '${trackOf(track)}'의 마지막 저장이 이 대화의 것이 아니거나 다음이 없습니다. next를 주어 저장한 뒤 다시 하세요.`,
     ),
-  E56: (at) =>
+  // role (E56, E57, E68): the line, when its manager asked.
+  E56: (at, role) =>
     fail(
       'E56',
-      `마지막 저장(${at}) 뒤에 한 일이 있어 쉬지 않았습니다. 저장한 뒤 다시 하세요. 관리 스크립트는 다른 명령과 묶지 말고 따로 부르세요.`,
+      `마지막 저장(${at}) 뒤에 한 일이 있어 쉬지 않았습니다. 저장한 뒤 다시 하세요. 관리 스크립트는 다른 명령과 묶지 말고 따로 부르세요.${role ? discardText(role) : ''}`,
     ),
-  E57: () =>
+  E57: (role) =>
     fail(
       'E57',
-      '마지막 저장 뒤에 한 일이 있는지 대화 기록에서 읽지 못해 쉬지 않았습니다. 한 번 더 저장한 뒤 다시 하세요.',
+      `마지막 저장 뒤에 한 일이 있는지 대화 기록에서 읽지 못해 쉬지 않았습니다. 한 번 더 저장한 뒤 다시 하세요.${role ? discardText(role) : ''}`,
     ),
   E58: (track) =>
     fail(
@@ -249,28 +256,78 @@ export const E = {
     ),
   E61: (role) => fail('E61', `'${role}'의 대화가 턴을 돌고 있습니다. 쉴 때 다시 하세요.`),
   E62: (role, names) =>
-    fail('E62', `'${role}'에 백그라운드 일이 돌고 있어 닫지 않았습니다: ${names.join(', ')}. 끝난 뒤 다시 하세요.`),
+    fail('E62', `'${role}'에 백그라운드 일이 돌고 있어 닫지 않았습니다: ${names.join(', ')}. 끝난 뒤 다시 하세요.${discardText(role)}`),
   E63: (role, why) =>
     fail(
       'E63',
-      `'${role}'에 백그라운드 일이 도는지 알 수 없어 닫지 않았습니다(${why}). 그 대화에 말을 보내 한 턴을 돌린 뒤 다시 하세요. 그 대화를 직접 확인했으면 remove --close ${role}로 닫고 spawn --session --branch로 이어 갈 수 있습니다.`,
+      `'${role}'에 백그라운드 일이 도는지 알 수 없어 닫지 않았습니다(${why}). 그 대화에 말을 보내 한 턴을 돌린 뒤 다시 하세요.${discardText(role)}`,
     ),
   E64: (role, place) =>
     fail(
       'E64',
       `'${role}'의 대화는 지금 '${place}'에 있습니다. 그 일을 트랙으로 옮기려면 add, 명단에서 빼려면 remove입니다.`,
     ),
-  E60: (role) =>
+  E65: () =>
+    fail(
+      'E65',
+      '--output과 --input이 있어야 합니다. 띄우지 않았습니다. 끝나면 나와 있을 것(끝없이 맡기는 일이면 늘 지켜져야 하는 상태와 그때그때 나오는 것)과, 사용자가 이 일에 대해 한 말의 원문을 주세요. 과정은 맡은 대화가 적습니다.',
+    ),
+  E66: (above) =>
+    fail(
+      'E66',
+      `위의 관리 TF '${above.title}'의 권한이 project라 그보다 넓은 full로 열 수 없습니다. --permission을 빼면 위와 같은 권한으로 열립니다.`,
+    ),
+  // did: what was not done; how: what to do first.
+  E67: (tf, did, how) =>
+    fail('E67', `이 트랙 아래의 관리 TF '${tf.title}'(${tf.name})가 열려 있어 ${did} 않았습니다. ${how}`),
+  E68: (tf, lines, role) =>
+    fail(
+      'E68',
+      `아래 관리 TF '${tf.title}'에 대화가 붙은 트랙이 있어 쉬지 않았습니다: ${lines.map((m) => `'${m.role}'`).join(', ')}. 먼저 ${role ? `'${role}'의` : '이'} 대화에서 wait --role <줄>로 하나씩 쉬게 하거나 remove --close <줄>로 닫으세요.${role ? discardText(role) : ''}`,
+    ),
+  E71: (tf, m, due) =>
+    fail(
+      'E71',
+      `아래 관리 TF '${tf.title}'의 트랙 '${m.role}'를 ${due}에 다시 봐야 하는데 이 트랙에는 그 날짜까지 다시 볼 todo가 없어 쉬지 않았습니다. todo add에 due를 ${due} 또는 그 전으로 주어 넣은 뒤 다시 하세요.`,
+    ),
+  E69: (tf, above) =>
+    fail(
+      'E69',
+      `이 대화는 트랙 '${above.member.role}'에서 떨어져 있어 관리 TF '${tf.title}'를 관리하지 않습니다. 줄이 비어 있으면 join --name ${above.tf.name}로 돌아오세요.`,
+    ),
+  E72: (tf, member) =>
+    fail(
+      'E72',
+      `이 대화는 관리 TF '${tf.title}'의 구성원 '${member.role}'이고 그 줄에 트랙(작업 브랜치)이 없어 그 아래에 관리 TF를 열 수 없습니다. 자기 브랜치를 선언하면(branch create) 줄에 적힙니다. 그런 뒤 다시 하세요.`,
+    ),
+  E70: (empty) =>
+    fail(
+      'E70',
+      `정할 것을 올리지 않았습니다. 빈 칸: ${empty.join(' · ')}. 하나에 한 가지씩 여러 번 줄 수 있습니다.`,
+    ),
+  // track: the work branch, when its line is gone.
+  E60: (role, track) =>
     fail(
       'E60',
-      `'${role}'에는 지금 대화가 없습니다. 이어 가려면 spawn --role ${role} --prompt <첫 지시>입니다.`,
+      `'${role ?? trackOf(track)}'에는 지금 대화가 없습니다. 이어 가려면 ${spawnOn(role, track)} --prompt <첫 지시>입니다.`,
     ),
 };
+const spawnOn = (role, track) =>
+  role === undefined ? `spawn --session ${track.session} --branch ${track.branch}` : `spawn --role ${role}`;
+// The way out for a conversation that is of no use any more; the line and a TF below it stay.
+const discardText = (role) =>
+  ` 그 대화를 더 쓸 수 없으면 wait --role ${role} --discard로 떼고(저장하지 않은 일은 버려짐) spawn --role ${role}로 새 대화를 붙이세요.`;
+// What to do first about an open TF below a line that is to go (E67).
+export const closeBelow = (m, { keep = true } = {}) =>
+  vacant(m)
+    ? `그 줄에 대화가 없습니다. 먼저 spawn --role ${m.role}로 대화를 붙여 close --all close로 그 TF를 닫게 한 뒤 다시 하세요.`
+    : `먼저 '${m.role}'의 대화에 close --all close로 그 TF를 닫게 하세요.${keep ? ` 대화와 아래 TF를 함께 남기려면 --keep ${m.role}.` : ''}${discardText(m.role)}`;
 // How the values of the repeated flags are written (status prints them back the same way).
 const FORMS = {
   option: '[* ]선택지[ | 짧은 영향]',
   item: '항목 | 핵심 이유 | 추천안[ | 대안]',
   ref: '[라벨|]경로 또는 URL',
+  target: '[라벨|]경로 또는 URL',
 };
 const CHOICES =
   "remove --close <맡은 일>: 명단에서 풀고 그 대화를 닫음(돌고 있는 대화는 닫지 않고 알림) · remove --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠(스스로 도는 대화로 돌아감).";
@@ -314,41 +371,110 @@ export const current = (tf) => seated(tf).filter((m) => m.closing?.kind !== 'end
 // A line with no conversation on it and none being started.
 export const vacant = (m) => !m.id && !m.slot;
 const isOpen = (tf) => tf.status === 'open';
-// What one conversation is in one TF: the manager, a current member, or nothing (null).
-export function roleOf(tf, host, id) {
-  if (!id) return null;
-  if (tf.manager?.host === host && tf.manager?.id === id) return { role: 'manager' };
-  const is = (m) => m.host === host && m.id === id;
-  const member = current(tf).find(is) || seated(tf).find(is);
-  return member ? { role: 'member', member } : null;
+const is = (who, { host, id }) => Boolean(id) && who?.host === host && who.id === id;
+const sameTrack = (a, b) => a.session === b.session && a.branch === b.branch;
+// ── Who is where ── (tfs: every TF of the project, allTfs)
+// The track an open TF is below: {tf: the TF above, member: that track's line, null when it is gone}. null when it is a
+// TF of its own: none is written, or that TF is not open.
+export function lineAbove(tfs, tf) {
+  const above = isOpen(tf) && tf.under ? tfs.find((t) => isOpen(t) && t.name === tf.under.tf) : null;
+  return above ? { tf: above, member: seated(above).find((m) => sameTrack(m, tf.under)) || null } : null;
 }
-// The TF a conversation belongs to: an open TF where it is the manager or a current member,
-// else a closed TF it managed (its members were all let go when it closed). null when none.
-export function belonging(tfs, host, id) {
-  for (const tf of tfs.filter(isOpen)) {
-    const who = roleOf(tf, host, id);
-    if (who) return { tf, ...who };
-  }
-  for (const tf of tfs.filter((t) => !isOpen(t)))
-    if (tf.manager?.host === host && tf.manager?.id === id) return { tf, role: 'manager' };
-  return null;
+// The manager of a TF now, {host, id}: its own, or the conversation on the track above. null while it waits: that line
+// has none, one being started, or one that manages a TF of its own already, or the line is gone.
+export function managerOf(tfs, tf) {
+  const above = lineAbove(tfs, tf);
+  if (!above) return tf.manager;
+  const m = above.member;
+  if (!m?.id || m.slot || tfs.some((t) => isOpen(t) && !lineAbove(tfs, t) && is(t.manager, m))) return null;
+  return { host: m.host, id: m.id };
 }
+// The open TF below a track that has a line, or null.
+export const below = (tfs, track) =>
+  tfs.find((t) => t.under && sameTrack(t.under, track) && lineAbove(tfs, t)?.member) || null;
+// The same, asked by what is to be done to a work branch; none when the TF records cannot be read.
+export const belowTrack = (project, track) => quietly(() => below(allTfs(project), track)) || null;
+// The lines of a TF with a conversation on them or being started.
+export const busy = (tf) => seated(tf).filter((m) => !vacant(m));
+// Every place of one conversation: manages, the open TF it manages; member {tf, member}, the open TF it is a member of
+// (a line being closed too, a current one first); waits, an open TF that names it as manager and waits; closed, a
+// closed TF it managed, only when it has none of these. null each when none.
+export function seatsOf(tfs, host, id) {
+  const me = { host, id },
+    open = tfs.filter(isOpen),
+    lines = open.flatMap((tf) => seated(tf).filter((m) => is(m, me)).map((member) => ({ tf, member }))),
+    seats = {
+      manages: open.find((tf) => is(managerOf(tfs, tf), me)) || null,
+      member: lines.find(({ member }) => member.closing?.kind !== 'end') || lines[0] || null,
+      waits: open.find((tf) => is(tf.manager, me) && !managerOf(tfs, tf)) || null,
+    };
+  const none = !seats.manages && !seats.member && !seats.waits;
+  return { ...seats, closed: (none && tfs.find((tf) => !isOpen(tf) && is(tf.manager, me))) || null };
+}
+// The place that keeps a conversation out of this TF as a member: {tf, member} of another TF, or a TF it manages
+// ({tf}). null for one that is a member here already.
+export function otherSeat(tfs, tf, host, id) {
+  const { manages, member } = seatsOf(tfs, host, id);
+  if (member) return member.tf === tf ? null : member;
+  return manages && manages !== tf ? { tf: manages } : null;
+}
+// Who takes what is for a TF's manager now: its manager, or while it waits the one of the TF above, as far up as it
+// takes. {manager, tf: the TF it manages}, and when it went up {track: the track it went up by last, member: its line or null}.
+function receiver(tfs, tf, by = {}) {
+  const manager = managerOf(tfs, tf);
+  if (manager) return { manager, tf, ...by };
+  const above = lineAbove(tfs, tf);
+  return receiver(tfs, above.tf, { track: tf.under, member: above.member });
+}
+export const managerNow = (tfs, tf) => receiver(tfs, tf).manager;
+// The same for one TF at hand: the others are read only when it is below another.
+const around = (project, tf) => (tf.under ? allTfs(project) : [tf]);
+const managerIn = (project, tf) => managerOf(around(project, tf), tf);
 // Whether one of these conversations ({host, id}: one and those it replaced) manages an open TF. A TF that cannot be
 // read is no answer here.
 export const managesOpen = (project, chain) =>
   Boolean(
-    quietly(() =>
-      allTfs(project).some((tf) => isOpen(tf) && chain.some(({ host, id }) => roleOf(tf, host, id)?.role === 'manager')),
-    ),
+    quietly(() => {
+      const tfs = allTfs(project);
+      return chain.some(({ host, id }) => seatsOf(tfs, host, id).manages);
+    }),
   );
-// The open TF (other than `except`) that already holds this conversation.
-const otherOpen = (tfs, host, id, except) => {
-  for (const tf of tfs.filter((t) => isOpen(t) && t.name !== except)) {
-    const who = roleOf(tf, host, id);
-    if (who) return { tf, ...who };
-  }
-  return null;
+// manager as the file says it, brought in line with the line above.
+const misnamed = (tfs, tf) => {
+  const manager = isOpen(tf) && managerOf(tfs, tf);
+  return manager && !is(tf.manager, manager) ? manager : null;
 };
+function align(ctx) {
+  for (const tf of ctx.tfs) {
+    const manager = misnamed(ctx.tfs, tf);
+    if (!manager) continue;
+    moveHolder(tf.manager, manager);
+    ctx.save(tf);
+  }
+}
+// The line a TF was below is gone (an older core took it off) and its last manager, who manages no other, goes on.
+const letLoose = (tfs, tf, who) => {
+  const above = lineAbove(tfs, tf);
+  return Boolean(above) && !above.member && is(tf.manager, who) && !seatsOf(tfs, who.host, who.id).manages;
+};
+const loose = (tfs, who) => tfs.find((tf) => letLoose(tfs, tf, who)) || null;
+// A conversation that works on (a turn of it, a management command): such a TF is its own from now on.
+export function reclaim(ctx, who, tf = loose(ctx.tfs, who)) {
+  if (!tf) return;
+  delete tf.under;
+  ctx.save(tf);
+}
+// The places of a conversation that works on, what the files say of them put right first; nothing is locked when
+// nothing is to be done.
+export function seatsNow(project, who) {
+  const now = allTfs(project),
+    seats = seatsOf(now, who.host, who.id);
+  if (!(seats.manages ? misnamed(now, seats.manages) : loose(now, who))) return seats;
+  return withTf(project, (ctx) => {
+    reclaim(ctx, who);
+    return seatsOf(ctx.tfs, who.host, who.id);
+  });
+}
 
 // A new role name: one line, at most 40 characters, not the manager's name, none of the marks the radar
 // reads (E6). Whether it is taken by another current member is asked where the member is known (taken()).
@@ -421,22 +547,38 @@ const itemsOf = (values) =>
     const [name, why, rec, alt] = cells;
     return (cells.length === 3 || cells.length === 4) && name && rec ? { name, why, rec, ...(alt ? { alt } : {}) } : null;
   });
-const refsOf = (values) =>
-  each(values, 'ref', (value) => {
+// What the user decides from beside the recommendation: every ask says both (E70), one thing in each value.
+const SAID = {
+  settles: '--settles(추천대로 하면 정해지는 것)',
+  unknown: '--unknown(모르는 것 가운데 선택을 바꿀 수 있는 것. 없으면 "없음")',
+};
+const saidOf = (o) => {
+  const said = Object.keys(SAID).map((flag) => [flag, [o[flag]].flat().map((v) => flat(String(v ?? '').trim()))]);
+  const empty = said.filter(([, values]) => values.some((v) => !v)).map(([flag]) => SAID[flag]);
+  if (empty.length) E.E70(empty);
+  return Object.fromEntries(said);
+};
+const refsOf = (values, flag = 'ref') =>
+  each(values, flag, (value) => {
     const [a, b] = halves(value);
     const label = b === undefined ? '' : a,
       path = b === undefined ? a : b;
-    return path ? { ...(label ? { label: line(label, 'ref') } : {}), path: line(path, 'ref') } : null;
+    return path ? { ...(label ? { label: line(label, flag) } : {}), path: line(path, flag) } : null;
   });
 const given = (value) => value !== undefined && value !== null && String(value).trim() !== '';
 
-// The open TF line or manager on a work branch: {tf, name: the role or '관리자', member (null for the manager)}, or null.
-function holderOf(tfs, { session, branch }, project) {
-  for (const tf of tfs.filter(isOpen)) {
-    const at = tf.manager?.id ? placeOf(project, tf.manager.host, tf.manager.id) : null;
-    if (at?.session === session && at.at === branch) return { tf, name: MANAGER, member: null };
-    const member = current(tf).find((m) => m.session === session && m.branch === branch);
+// The open TF line on a work branch, else the manager there: {tf, name: the role or '관리자', member (null for the
+// manager)}, or null.
+function holderOf(tfs, track, project) {
+  const open = tfs.filter(isOpen);
+  for (const tf of open) {
+    const member = current(tf).find((m) => sameTrack(m, track));
     if (member) return { tf, name: member.role, member };
+  }
+  for (const tf of open) {
+    const manager = managerOf(tfs, tf),
+      at = manager?.id ? placeOf(project, manager.host, manager.id) : null;
+    if (at?.session === track.session && at.at === track.branch) return { tf, name: MANAGER, member: null };
   }
   return null;
 }
@@ -481,7 +623,8 @@ function dropReleased(project, tf) {
 }
 // withTf: everything that changes TF records, under one lock. fn gets {project, tfs, get(name), save(tf),
 // render(tf)}: save writes tf.json and draws its board, render only draws the board (a
-// command-line turn started or ended). Saved and rendered after fn returns.
+// command-line turn started or ended). Saved and rendered after fn returns, a TF below after the one with its line:
+// cut off between the two, the next one here puts it right (align).
 export function withTf(project, fn) {
   const root = tfRoot(project);
   fs.mkdirSync(root, { recursive: true });
@@ -489,14 +632,17 @@ export function withTf(project, fn) {
     const tfs = allTfs(project);
     const saved = new Map(),
       drawn = new Map();
-    const result = fn({
+    const ctx = {
       project,
       tfs,
       get: (name) => tfs.find((t) => t.name === name) || null,
       add: (tf) => tfs.push(tf),
       save: (tf) => saved.set(tf.name, tf),
       render: (tf) => drawn.set(tf.name, tf),
-    });
+    };
+    align(ctx);
+    const result = fn(ctx);
+    align(ctx);
     for (const tf of saved.values()) {
       markLegacy(project, tfs, tf);
       dropReleased(project, tf);
@@ -511,7 +657,7 @@ export function withTf(project, fn) {
 // A member's turn ended: its TF's board is drawn again. Not worth waiting for: when the records are held the next
 // drawing catches up. Nothing for a conversation that is no member of an open TF.
 export function boardTurn(project, { host, id }) {
-  const mine = () => allTfs(project).find((tf) => isOpen(tf) && roleOf(tf, host, id)?.role === 'member');
+  const mine = () => seatsOf(allTfs(project), host, id).member?.tf;
   if (!mine()) return;
   const held = hold(path.join(tfRoot(project), '.all'));
   if (!held) return;
@@ -524,7 +670,8 @@ export function boardTurn(project, { host, id }) {
 }
 // When the manager last saw the TF (seenOf), as a time of its records; 0 when it never did.
 function seenUntil(project, tf) {
-  const seen = seenOf(project, tf, tf.manager?.host, tf.manager?.id);
+  const manager = managerIn(project, tf),
+    seen = seenOf(project, tf, manager?.host, manager?.id);
   return Date.parse(seen?.tf_at || seen?.at) || 0;
 }
 // The closed tracks in recent that the manager has not seen yet.
@@ -539,13 +686,31 @@ const pushRecent = (ctx, tf, kind, text, more = {}) => {
   tf.recent = tf.recent.filter((r, i) => i < RECENT || unseen.has(r));
 };
 
-// ②-1 promote (inside withTf). Returns the TF and whether anything changed.
+// ②-1 promote (inside withTf). A member's TF is below its track, with no wider permission than the TF above. Returns
+// the TF and whether anything changed.
 export function promote(ctx, { name, title, goal, permission, host, id }) {
   validName(name);
-  const other = otherOpen(ctx.tfs, host, id, name);
-  if (other) E.E2(other.tf, other);
   let tf = ctx.get(name);
-  const at = nowIso();
+  if (tf && letLoose(ctx.tfs, tf, { host, id })) reclaim(ctx, { host, id }, tf);
+  const { manages, member: seat } = seatsOf(ctx.tfs, host, id);
+  if (manages) return manages === tf ? { tf, changed: false } : E.E2(manages);
+  if (tf && isOpen(tf)) {
+    const above = lineAbove(ctx.tfs, tf);
+    if (is(tf.manager, { host, id }) && above?.member) E.E69(tf, above);
+    E.E3(tf, managerNow(ctx.tfs, tf));
+  }
+  const above = seat?.member.closing?.kind === 'end' ? null : seat;
+  if (above && !above.member.branch) E.E72(above.tf, above.member);
+  if (above?.tf.permission === 'project' && permission === 'full') E.E66(above.tf);
+  // What was below a TF of this name before is not below this one.
+  for (const t of ctx.tfs)
+    if (t.under?.tf === name) {
+      delete t.under;
+      ctx.save(t);
+    }
+  const at = nowIso(),
+    allowed = permission || above?.tf.permission,
+    under = above && { tf: above.tf.name, session: above.member.session, branch: above.member.branch };
   if (!tf) {
     tf = {
       version: 1,
@@ -553,8 +718,9 @@ export function promote(ctx, { name, title, goal, permission, host, id }) {
       title: title ?? name,
       goal: goal ?? '',
       status: 'open',
-      permission: permission || 'full',
+      permission: allowed || 'full',
       manager: { host, id, since: at, previous: [] },
+      ...(under ? { under } : {}),
       members: [],
       asks: [],
       recent: [],
@@ -565,17 +731,15 @@ export function promote(ctx, { name, title, goal, permission, host, id }) {
     ctx.save(tf);
     return { tf, changed: true };
   }
-  if (isOpen(tf)) {
-    if (tf.manager?.host === host && tf.manager?.id === id) return { tf, changed: false };
-    E.E3(tf);
-  }
   // Closed: opened again with this conversation as its manager.
   tf.status = 'open';
   delete tf.closed_at;
   tf.manager = { host, id, since: at, previous: [] };
+  delete tf.under;
+  if (under) tf.under = under;
   if (title !== undefined) tf.title = title;
   if (goal !== undefined) tf.goal = goal;
-  if (permission) tf.permission = permission;
+  if (allowed) tf.permission = allowed;
   ctx.save(tf);
   return { tf, changed: true };
 }
@@ -583,6 +747,7 @@ export function promote(ctx, { name, title, goal, permission, host, id }) {
 export function close(ctx, tf, reason) {
   tf.status = 'closed';
   tf.closed_at = nowIso();
+  delete tf.under;
   tf.members = (tf.members || []).filter((m) => m.removed_at);
   tf.asks = [];
   pushRecent(ctx, tf, '끝남', reason ? `TF 닫음: ${reason}` : 'TF 닫음');
@@ -603,9 +768,12 @@ export function seat(ctx, tf, { role, host, id, place, how, move = false }) {
     return own;
   }
   if (own && holder?.member === own && (role === undefined || role === own.role)) return own;
+  // On another branch: as the manager of a TF below its line, it would leave that TF behind.
+  const lower = own && move && holder?.member !== own && below(ctx.tfs, own);
+  if (lower) E.E67(lower, '옮기지', closeBelow(own, { keep: false }));
   const free = holder?.tf === tf && holder.member && vacant(holder.member) && !holder.member.closing;
   if (holder && !free) E.E49(track, holder);
-  if (own && !move) E.E2(tf, { role: 'member', member: own });
+  if (own && !move) E.E2(tf, own);
   const name = free ? null : trackRole(tf, { role, branch: track.branch });
   if (own) leave(own);
   if (free) sit(holder.member, { host, id });
@@ -636,6 +804,12 @@ export function addMember(ctx, tf, { role, host, id, session, branch, how }) {
 // conversation; none when it had none. One kept goes on by itself: no other line of the TF takes its messages.
 const LEFT_TEXT = { closed: '대화 닫음', kept: '대화 남김' };
 export function removeMember(ctx, tf, member, reason, left) {
+  // Kept, it goes on managing the TF below: that one is its own first.
+  const lower = left === 'kept' && below(ctx.tfs, member);
+  if (lower) {
+    delete lower.under;
+    ctx.save(lower);
+  }
   tf.members = tf.members.filter((m) => m !== member);
   if (left === 'kept' && member.id)
     for (const m of tf.members) {
@@ -827,15 +1001,19 @@ function moveHolder(holder, { host, id }) {
 }
 // A conversation that replaced another (/clear, a continuation, a handoff from another app) takes over its place in
 // an open TF. previous: refs as core/storage.mjs parsePreviousRef reads them. A member that changed app loses the
-// model and effort it was started with (the other app's names). Returns whether anything changed.
+// model and effort it was started with (the other app's names). The manager of a TF below a track follows that line
+// (align); with the line gone, the TF is the new conversation's own. Returns whether anything changed.
 export function follow(ctx, tf, { host, id, previous }) {
   let changed = false;
   for (const entry of previous || []) {
     const old = parsePreviousRef(entry, host);
     if (!old || (old.host === host && old.id === id)) continue;
     const holds = (who) => who?.host === old.host && who?.id === old.id;
-    if (holds(tf.manager)) {
+    const alone = !lineAbove(ctx.tfs, tf),
+      left = letLoose(ctx.tfs, tf, old) && !seatsOf(ctx.tfs, host, id).manages;
+    if (holds(tf.manager) && (alone || left)) {
       moveHolder(tf.manager, { host, id });
+      if (left) delete tf.under;
       changed = true;
     }
     for (const m of seated(tf))
@@ -864,7 +1042,6 @@ function endOfTrack(project, m, told) {
   const left = facts.todos.filter((t) => t.branch === m.branch).length;
   return left ? { ...end, text: `${end.text} (남은 작업 todo ${left}건은 백로그로)`.trim() } : end;
 }
-const sameTrack = (a, b) => a.session === b.session && a.branch === b.branch;
 const branchOf = (project, m) => {
   const facts = sessionFacts(project, m.session);
   return facts.error ? undefined : facts.headers.get(m.branch);
@@ -880,8 +1057,7 @@ const reopened = (project, tfs, m) => {
 };
 const recentOf = (tf, m) =>
   (tf.recent || []).find((r) => r.track === trackOf(m) && r.at === m.closing?.recent) || null;
-const manages = (tfs, m) =>
-  tfs.some((tf) => isOpen(tf) && Boolean(m.id) && tf.manager?.host === m.host && tf.manager.id === m.id);
+const manages = (tfs, m) => Boolean(m.id) && Boolean(seatsOf(tfs, m.host, m.id).manages);
 // What a line needs to agree with its work branch: 'end' (closed: off the roster), 'again' (closed again: when and by
 // whom anew), 'back' (opened again), or null.
 function needOf(project, tfs, tf, m, told) {
@@ -988,7 +1164,12 @@ export function unsaved(project, m, closing = null) {
 export function closeDecision(project, row) {
   const tfs = allTfs(project),
     hold = (kind, why, more) => ({ act: 'hold', kind, why, ...more });
-  if (!row.id || manages(tfs, row)) return { act: 'finish' };
+  // One that manages goes on, but for a rest of a track whose TF below has none to look after: that TF waits with it.
+  const lower = below(tfs, row),
+    own = seatsOf(tfs, row.host, row.id).manages,
+    ending = row.closing.kind === 'end' || Boolean(endOfTrack(project, row));
+  if (!row.id || (own && (own !== lower || ending))) return { act: 'finish' };
+  if (lower && busy(lower).length) return { act: 'cancel' };
   const facts = sessionFacts(project, row.session),
     header = facts.headers?.get(row.branch),
     place = placeOf(project, row.host, row.id);
@@ -1050,12 +1231,13 @@ export function settleClose(ctx, tf, row, { act, why }) {
 }
 // The lines still being closed: a manager's whole TF, or (own) a member's own line. [{tf, key}]
 export function pendingClosers(project, { host, id }, { own = false } = {}) {
-  const is = (who) => who?.host === host && who.id === id;
-  return allTfs(project)
+  const tfs = allTfs(project),
+    me = { host, id };
+  return tfs
     .filter(isOpen)
     .flatMap((tf) =>
       seated(tf)
-        .filter((m) => m.closing && is(own ? m : tf.manager))
+        .filter((m) => m.closing && is(own ? m : managerOf(tfs, tf), me))
         .map((m) => ({ tf: tf.name, key: m.closing.key })),
     );
 }
@@ -1089,25 +1271,36 @@ export function waitTrack(ctx, tf, was, what) {
   ctx.save(tf);
   return tf.members[i].closing.key;
 }
+// The conversation `was`, closed by now, is off its line: 기다림 with none, whatever it left undone. Returns whether it
+// was still there.
+export function discardTrack(ctx, tf, was, what) {
+  const i = tf.members.findIndex((m) => m.host === was.host && m.id === was.id && m.role === was.role);
+  if (i < 0) return false;
+  tf.members[i] = resting(tf.members[i], what);
+  delete tf.members[i].failed;
+  vacate(tf.members[i]);
+  ctx.save(tf);
+  return true;
+}
 // Conversations currently holding an active seat (manager or current member) in any open TF, as "<host>:<id>" keys.
 export function activeTfSeats(project) {
   const seats = new Set();
-  let open;
+  let tfs;
   try {
-    open = allTfs(project).filter(isOpen);
+    tfs = allTfs(project);
   } catch {
     return seats;
   }
-  for (const tf of open)
-    for (const holder of [tf.manager, ...seated(tf)])
+  for (const tf of tfs.filter(isOpen))
+    for (const holder of [managerOf(tfs, tf), ...seated(tf)])
       if (holder?.host && holder?.id) seats.add(`${holder.host}:${holder.id}`);
   return seats;
 }
 // Where a message to `target` (<host>:<id>) goes now: when that conversation's place in an open TF (manager or current
-// member) was taken over by another, the new holder's address; when it left a track that has none now, the manager's,
-// with `lead` to put before the message (E60 when the manager itself sends it). note: what the sender is told.
-// {redirected: false, to: target} for anything else, and when the TF records cannot be read. The members and managers
-// still running know the old address only. from: the sender's address.
+// member) was taken over by another, the new holder's address; when it left a track that has none now, or a TF that waits
+// with such a track, the one who manages above (receiver), with `lead` to put before the message (E60 when that one itself
+// sends it). note: what the sender is told. {redirected: false, to: target} for anything else, and when the TF records
+// cannot be read. The members and managers still running know the old address only. from: the sender's address.
 export function resolveMovedAddress(project, target, { from } = {}) {
   const stay = { redirected: false, to: target };
   const ref = parsePreviousRef(target);
@@ -1120,12 +1313,14 @@ export function resolveMovedAddress(project, target, { from } = {}) {
   }
   const isTarget = (who) => who?.host === ref.host && who?.id === ref.id;
   // A conversation that holds a live seat in any open TF (e.g. rejoined/promoted after handing off) is reached directly.
-  if (open.some((tf) => roleOf(tf, ref.host, ref.id))) return stay;
+  const { manages, member } = seatsOf(open, ref.host, ref.id);
+  if (manages || member) return stay;
   const wasHere = (holder) => (holder.previous || []).some((entry) => isTarget(parsePreviousRef(entry, holder.host)));
-  for (const tf of open)
-    for (const holder of [tf.manager, ...seated(tf)]) {
-      if (!holder?.id || isTarget(holder) || !wasHere(holder)) continue;
-      const to = address(holder);
+  for (const tf of open) {
+    const manager = managerOf(open, tf);
+    for (const [holder, now] of [[tf.manager, manager], ...seated(tf).map((m) => [m, m])]) {
+      if (!now?.id || isTarget(now) || !wasHere(holder)) continue;
+      const to = address(now);
       return {
         redirected: true,
         to,
@@ -1134,22 +1329,27 @@ export function resolveMovedAddress(project, target, { from } = {}) {
         note: `참고: 대상 대화가 ${to}로 이동하여 새 주소로 전달했습니다.`,
       };
     }
-  for (const tf of open)
-    for (const m of seated(tf)) {
-      if (m.id || !wasHere(m) || !tf.manager?.id) continue;
-      const to = address(tf.manager),
-        track = m.branch ? trackOf(m) : m.role;
-      if (from === to) E.E60(m.role);
-      return {
-        redirected: true,
-        to,
-        role: MANAGER,
-        tf: tf.name,
-        track,
-        lead: `[관리 TF '${tf.title}'의 트랙 '${track}'로 온 말] 이 트랙에는 지금 대화가 없어 관리자에게 전합니다. 보낸 곳: ${from}. 이어 가려면 spawn --role ${m.role}의 첫 지시에 이 말을 넣으세요.`,
-        note: `참고: 트랙 '${track}'에 지금 대화가 없어 관리자(${to})에게 전했습니다.`,
-      };
-    }
+  }
+  for (const tf of open) {
+    const waits = !managerOf(open, tf) && (isTarget(tf.manager) || wasHere(tf.manager)),
+      m = waits ? null : seated(tf).find((m) => !m.id && wasHere(m));
+    if (!waits && !m) continue;
+    const got = receiver(open, tf, m ? { track: m, member: m } : {}),
+      to = address(got.manager),
+      role = got.member?.role,
+      track = got.track.branch ? trackOf(got.track) : role;
+    if (!to) continue;
+    if (from === to) E.E60(role, got.track);
+    return {
+      redirected: true,
+      to,
+      role: MANAGER,
+      tf: got.tf.name,
+      track,
+      lead: `[관리 TF '${got.tf.title}'의 트랙 '${track}'로 온 말] 이 트랙에는 지금 대화가 없어 관리자에게 전합니다. 보낸 곳: ${from}. 이어 가려면 ${spawnOn(role, got.track)}의 첫 지시에 이 말을 넣으세요.`,
+      note: `참고: 트랙 '${track}'에 지금 대화가 없어 관리자(${to})에게 전했습니다.`,
+    };
+  }
   return stay;
 }
 // The message as it goes to where resolveMovedAddress sends it.
@@ -1215,6 +1415,16 @@ export function checkpointState(tf) {
     ...(c.early ? { early: c.early } : {}),
   };
 }
+// An answered ask as the person saw it, with the answer: its file, and the file's name as its id.
+const answeredFile = (project, tf, id) => path.join(tfDir(project, tf.name), 'answered', `${id}.js`);
+function keepAnswered(project, tf, ask, answer) {
+  const at = nowIso(),
+    id = `${at.replace(/[-:.]/g, '')}-${ask.key}`,
+    file = noSymlink(answeredFile(project, tf, id));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  atomicText(file, `tfAnswered(${JSON.stringify({ version: 1, id, key: ask.key, answer, answered_at: at, ask })});\n`);
+  return id;
+}
 // ②-6 board: one line of the board. Returns what it says it did.
 export function boardLine(ctx, tf, part, o) {
   const key = () => {
@@ -1233,13 +1443,17 @@ export function boardLine(ctx, tf, part, o) {
     const must = o.must !== undefined ? mustOf(o.must, o['check-at'], '--must') : was?.must;
     if (o.must === undefined && given(o['check-at'])) E.E39('--must');
     if (o.option !== undefined && o.item !== undefined) E.E44();
+    const { settles, unknown } = saidOf(o);
     const ask = {
       key: k,
       title: short(o.title, 'title', 'text'),
       recommend: short(o.recommend, 'recommend', 'text'),
       ...(o.text !== undefined ? { text: prose(o.text, 'text') } : {}),
+      settles,
+      ...(o.target !== undefined ? { targets: refsOf(o.target, 'target') } : {}),
       ...(o.option !== undefined ? { options: optionsOf(o.option) } : {}),
       ...(o.item !== undefined ? { items: itemsOf(o.item) } : {}),
+      unknown,
       ...(o.ref !== undefined ? { refs: refsOf(o.ref) } : {}),
       ...(o.waiting !== undefined ? { waiting: oneLine(o.waiting, 'waiting') } : {}),
       at,
@@ -1252,8 +1466,10 @@ export function boardLine(ctx, tf, part, o) {
     const text = line(String(o.text ?? ''), 'text');
     const ask = (tf.asks || []).find((a) => a.key === k);
     if (!ask) E.E21(k);
+    // Kept first: cut off here, the ask is still on the board.
+    const id = keepAnswered(ctx.project, tf, ask, text);
     tf.asks = tf.asks.filter((a) => a.key !== k);
-    pushRecent(ctx, tf, '결정', `${ask.title || ask.text} → ${text}`);
+    pushRecent(ctx, tf, '결정', `${ask.title || ask.text} → ${text}`, { ask: id });
   } else if (part === 'move') {
     // An ask to place `to` (1 is the top, past the end is the last); its key and words stay.
     const k = key();
@@ -1347,18 +1563,20 @@ export function told(ctx, tf, o) {
   ctx.save(tf);
   return { same: false, at: item.must.told_at, label };
 }
-// Every marked thing still waiting on the person in the open TFs: an ask on the board, or a current member line.
-export function marks(tfs) {
+// Every marked thing still waiting on the person in the open TFs (name: only that one): an ask on the board, or a
+// current member line.
+export function marks(tfs, name = null) {
   const out = [];
-  for (const tf of tfs.filter(isOpen)) {
+  for (const tf of tfs.filter((t) => isOpen(t) && (!name || t.name === name))) {
+    const manager = address(managerNow(tfs, tf));
     for (const a of tf.asks || [])
-      if (a.must) out.push({ tf: tf.name, tfTitle: tf.title, manager: address(tf.manager), kind: 'ask', ref: a.key, title: a.title || a.text, since: a.since || a.at, must: a.must });
+      if (a.must) out.push({ tf: tf.name, tfTitle: tf.title, manager, kind: 'ask', ref: a.key, title: a.title || a.text, since: a.since || a.at, must: a.must });
     for (const m of current(tf))
       if (m.must)
         out.push({
           tf: tf.name,
           tfTitle: tf.title,
-          manager: address(tf.manager),
+          manager,
           kind: 'row',
           ref: m.role,
           title: m.role,
@@ -1466,7 +1684,7 @@ function physicalLines(project, m) {
     ...(p.autoCompactOff ? [COMPACT_OFF] : []),
   ];
 }
-const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
+export const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 // A member line as its work session tells it now, for everything that shows it: name (its work branch, with the session
 // when the manager works in another; its role without one), place ('<session>/<branch>' or null), worker ('here',
 // 'away': on a branch that is not the track's, 'starting', 'none'), todo ({open, due, overdue} of the track or null),
@@ -1492,15 +1710,16 @@ function viewOf(project, m, home) {
     resume: base.worker === 'none' && Boolean(due) && due <= today(locations(project).timezone),
   };
 }
-const homeOf = (project, tf) =>
-  (tf.manager?.id && placeOf(project, tf.manager.host, tf.manager.id)?.session) || null;
+const homeOf = (project, tf) => {
+  const manager = managerIn(project, tf);
+  return (manager?.id && placeOf(project, manager.host, manager.id)?.session) || null;
+};
 // The conversations that could not be closed, with why.
 const unclosed = (tf) => seated(tf).filter((m) => m.closing?.why);
 
 // ②-9 the board: board.html (the asset, written again when it differs) and board.js.
 // `folder`: where the conversations run (the project), for the command that goes on with one.
 export function boardData(project, tf) {
-  const home = homeOf(project, tf);
   return {
     name: tf.name,
     title: tf.title,
@@ -1518,7 +1737,7 @@ export function boardData(project, tf) {
       why: m.closing.why,
       tried_at: m.closing.tried_at || null,
     })),
-    rows: current(tf).map((m) => [m, viewOf(project, m, home)]).map(([m, v]) => ({
+    rows: current(tf).map((m) => [m, viewOf(project, m)]).map(([m, v]) => ({
       role: m.role,
       status: m.status,
       next: m.next || '',
@@ -1585,22 +1804,25 @@ const refLines = (refs) => refs?.map((r) => (r.label ? `${r.label}|${r.path}` : 
 function askLine(a) {
   const head = `[${a.key}] ${a.title || a.text}${a.recommend ? ` (추천: ${a.recommend})` : ''}`;
   const must = a.must ? markLine(a.must, a.since || a.at) : '';
-  if (!a.options && !a.items && !a.refs && !several(a.text))
+  if (!a.settles && !a.options && !a.items && !a.refs && !several(a.text))
     return `${head}${a.title && a.text ? ` — ${a.text}` : ''}${a.waiting ? ` (기다리는 일: ${a.waiting})` : ''}${must ? ` · ${must}` : ''}`;
   return [
     head,
     ...(must ? [`  ${must}`] : []),
     ...block('내용', a.title && a.text ? a.text.split('\n') : []),
+    ...block('추천대로 하면 정해지는 것', a.settles?.map((s) => `- ${s}`)),
+    ...block('승인할 것', refLines(a.targets)),
     ...block('선택지', a.options?.map((p) => `${p.rec ? '* ' : ''}${p.label}${p.note ? ` | ${p.note}` : ''}`)),
     ...block('항목', a.items?.map((t) => `${t.name} | ${t.why || ''} | ${t.rec}${t.alt ? ` | ${t.alt}` : ''}`)),
+    ...block('모르는 것', a.unknown?.map((s) => `- ${s}`)),
     ...(a.waiting ? [`  기다리는 일: ${a.waiting}`] : []),
-    ...block('근거', refLines(a.refs)),
+    ...block(a.settles ? '세부 (승인 범위 밖)' : '근거', refLines(a.refs)),
   ].join('\n');
 }
 const todoLine = ({ open, due, overdue }) =>
   [`작업 todo ${open}건`, due && `가장 이른 기한 ${due}`, overdue && `기한 지난 ${overdue}건`].filter(Boolean).join(', ');
-function memberLine(project, m, home) {
-  const v = viewOf(project, m, home);
+function memberLine(project, m) {
+  const v = viewOf(project, m);
   const last = lastTurn(project, m.host, m.id);
   const report = lastReport(project, m.host, m.id);
   const blocks = m.refs || several(m.detail);
@@ -1629,11 +1851,14 @@ function memberLine(project, m, home) {
   if (!blocks) return head;
   return [head, ...block('상세', m.detail ? m.detail.split('\n') : []), ...block('근거', refLines(m.refs))].join('\n');
 }
-function statusLines(project, tf) {
+function statusLines(project, tf, above) {
+  const tfs = around(project, tf),
+    manager = address(managerOf(tfs, tf)) || (lineAbove(tfs, tf) ? `(지금 없음. 관리자에게 온 말은 ${address(managerNow(tfs, tf))}에게 감)` : '(없음)');
   const head = [
     `# 관리 TF '${tf.title}' (${tf.name}) — ${isOpen(tf) ? '열림' : `닫힘${tf.closed_at ? ` ${tf.closed_at}` : ''}`}`,
     `목표: ${tf.goal || '(없음)'}`,
-    `관리자: ${address(tf.manager) || '(없음)'} · 권한: ${tf.permission}`,
+    `관리자: ${manager} · 권한: ${tf.permission}`,
+    ...(above ? [`위 TF: '${above.tf.title}'의 구성원 '${above.member.role}'`] : []),
   ];
   const c = checkpointState(tf);
   if (c)
@@ -1641,10 +1866,9 @@ function statusLines(project, tf) {
       `체크포인트${c.title ? ` '${c.title}'` : ''}: 돌아옴 ${c.back}/${c.roles.length}${c.roles.length ? ` (${c.roles.map((r) => `${r.role} ${r.left ? '빠짐' : r.back ? '돌아옴' : '아직'}`).join(', ')})` : ''} · ${c.raised_at ? `올림 ${c.raised_at}${c.early ? ` (먼저: ${c.early})` : ''}` : '모으는 중(다 돌아오면 raise)'}`,
     );
   const asks = (tf.asks || []).map((a) => `- ${askLine(a)}`);
-  const home = homeOf(project, tf);
-  const members = current(tf).map((m) => `- ${memberLine(project, m, home)}`);
+  const members = current(tf).map((m) => `- ${memberLine(project, m)}`);
   const recent = (tf.recent || []).map(
-    (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}, branch: null` : ''}`,
+    (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}, branch: null` : ''}${r.ask ? ` · 안건 전체 ${answeredFile(project, tf, r.ask)}` : ''}`,
   );
   const closing = unclosed(tf).map((m) => `- ${trackOf(m)} · 대화 ${address(m)} · ${m.closing.why} · 시도 ${m.closing.tried_at}`);
   return { head, asks, members, recent, closing };
@@ -1661,11 +1885,12 @@ function joinStatus({ head, asks, members, recent, closing }) {
     ...(closing.length ? [`## 닫지 못한 대화 (${closing.length})`, ...closing] : []),
   ].join('\n');
 }
-export const statusText = (project, tf) => joinStatus(statusLines(project, tf));
+// above ({tf, member}): the reader's place in another TF, when it has one beside this.
+export const statusText = (project, tf, above = null) => joinStatus(statusLines(project, tf, above));
 // status --key K / --role R: one ask or one current member line, whole (the role as the radar writes it too).
 export function statusItem(project, tf, o) {
   const { item } = marked(tf, o);
-  return given(o.key) ? askLine(item) : memberLine(project, item, homeOf(project, tf));
+  return given(o.key) ? askLine(item) : memberLine(project, item);
 }
 // The radar (관리 TF 레이더): the TF as three lines of names and one-word states, put in front of a manager's turn
 // when it changed since the manager last saw it, and once beside its instructions at a start, compact or /clear
@@ -1791,7 +2016,8 @@ function inLine(project, tf) {
 // Whether the manager's last radar had this line as one to go on with now (its date has come), for whoever else would
 // tell it (scripts/todo-due.mjs).
 export const dueSeen = (project, tf, m) => {
-  const token = seenOf(project, tf, tf.manager?.host, tf.manager?.id)?.mem?.[m.role],
+  const manager = managerIn(project, tf),
+    token = seenOf(project, tf, manager?.host, manager?.id)?.mem?.[m.role],
     { due } = trackFacts(project, m).todo || {};
   return Boolean(token?.includes('~due') && due && token.includes(`,${due.slice(5)}`));
 };
@@ -1808,7 +2034,7 @@ export function startRadar(project, given, who) {
 export function radarTurn(project, { host, id }) {
   if (!id || !ID.test(id) || !project || !path.isAbsolute(project)) return '';
   if (!fs.existsSync(path.join(project, '.head', 'tf'))) return '';
-  const managed = allTfs(project).find((t) => isOpen(t) && roleOf(t, host, id)?.role === 'manager');
+  const managed = seatsNow(project, { host, id }).manages;
   if (!managed) return '';
   const tf = inLine(project, managed);
   const rows = radarRows(project, tf);
@@ -1823,22 +2049,26 @@ export function radarTurn(project, { host, id }) {
 // automatic compaction is off is warned here.
 export function managerText(project, tf, { pluginRoot = PLUGIN } = {}) {
   const head = `# 관리 TF 관리자\n이 대화는 관리 TF '${tf.title}'(${tf.name})의 관리자다. 현황판: \`${boardFile(project, tf.name)}\` 관리 스크립트: \`node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}\``;
-  const warned = tf.manager?.host === 'claude' && autoCompactOff() ? `\n${COMPACT_OFF}` : '';
+  const warned = managerIn(project, tf)?.host === 'claude' && autoCompactOff() ? `\n${COMPACT_OFF}` : '';
   return `${head}${warned}\n\n${fs.readFileSync(MANAGER_FILE, 'utf8').trim()}`;
 }
 // Where the manager works, as its connection says: '<work session>/<work branch>' (main: '<session>/메인').
-function managerPlace(project, tf) {
-  const place = tf.manager?.id ? placeOf(project, tf.manager.host, tf.manager.id) : null;
+function managerPlace(project, manager) {
+  const place = manager?.id ? placeOf(project, manager.host, manager.id) : null;
   return place ? `${place.session}/${place.branch || '메인'}` : null;
 }
+const COURSE_MISSING =
+  "- 브랜치 문서의 '일하는 예상 과정'에서 '과정'이 비어 있다. 일을 시작하기 전에 branch(action: \"create\", branch: 이 브랜치, course: …)로 채운다. 해답이 아니라 일이 어떻게 흘러갈지를 적는다. 어떤 순서로 하고 무엇을 누구에게 맡길지를 평범한 문장으로 적는다. 봐야 할 자료, 아직 모르는 것과 확인할 방법은 input으로 더한다. 채우기 전에는 저장되지 않는다.";
 // A member's own track: where its work is saved, how it ends and how it rests. A line from before tracks is not closed by
 // itself, so it is not told that it is.
-function trackText(m, script) {
+function trackText(project, m, script) {
   if (!m.branch)
     return ['- 이 대화는 아직 자기 작업 브랜치가 없다. 맡은 일의 목표로 새 브랜치를 선언한다(branch create). 그러면 관리자의 명단에 적힌다.'];
   const at = [
     `- 이 대화의 트랙은 작업 브랜치 '${trackOf(m)}'다. 이 일의 기록은 여기에 저장한다.`,
-    '- 트랙의 일도 나눠 맡긴다. 판단과 기록은 이 대화가 갖고, 자세한 조사·구현·리뷰는 결과가 통째로 돌아오는 조각으로 나눠 에이전트에 맡긴다. 큰 일을 에이전트 하나가 다 안으면 세부로 차서 처음 요구를 놓치기 쉽다.',
+    ...(courseMissing(path.join(locations(project).topics, m.session), m.branch) ? [COURSE_MISSING] : []),
+    '- 이 트랙은 이 대화가 전담한다. 중간 과정을 알아야 판단할 수 있는 일은 직접 하고, 아웃풋만 알면 되는 일은 맡긴다. 한 번에 돌아오는 일은 이 대화의 인풋이 있어야 하면 포크하고, 없어야 하면(개발, 리뷰, 여럿이 서로 모르게 하는 조사) 새 에이전트에게 위임한다. 어느 쪽이어도 되면 포크한다. Antigravity에서는 포크할 일도 인풋을 글로 적어 새 에이전트에게 맡긴다. 제품 코드는 development 스킬을 따른다.',
+    '- 트랙 안에서 단계가 이어지며 그 일만의 맥락이 쌓이는 일이 나오면 하청을 준다. tf-manager 스킬을 읽고 promote로 이 트랙 아래에 관리 TF를 열어 spawn한다. 허락을 기다리지 않고, 어떻게 나눴는지 관리자에게 한 줄로 알린다. 트랙 전체가 한 줄로 이어지면 하청하지 않고 단계마다 포크하거나 위임한다.',
     '- 한 단위의 일이 끝나고 목표가 아직이면 next를 주어 저장하고 관리자에게 보고한 뒤 턴을 끝낸다. 관리자는 다음 일이 같은 작업의 연속이면 이 대화로 보내고, 같은 목표의 다른 작업이면 이 트랙에 새 대화를 붙인다. 새 대화는 기록에서 이어받는다. 목표가 다른 일은 이 브랜치에서 하지 않고 새 브랜치로 연다.',
   ];
   if (m.legacy) return at;
@@ -1851,14 +2081,16 @@ function trackText(m, script) {
 // What a member is told (the start hook, add, join): its TF and role, its track, that its own work goes on,
 // the manager (where it works and its address now) and how to send.
 export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
-  const place = managerPlace(project, tf);
+  const manager = managerNow(around(project, tf), tf),
+    place = managerPlace(project, manager);
   const script = `node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}`;
   return [
     '# 관리 TF 구성원',
     `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다. 하던 일은 그대로 이어 간다.`,
-    ...trackText(member, script),
-    `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(tf.manager)} (바뀌었을 수 있으면 \`${script} address 관리자\`로 다시 받는다).`,
+    ...trackText(project, member, script),
+    `- 관리자는 ${place ? `${place}의 대화` : '이 TF의 관리자 대화'}다. 지금 관리자 주소: ${address(manager)} (바뀌었을 수 있으면 \`${script} address 관리자\`로 다시 받는다).`,
     '- 결과·막힘·질문은 관리자에게 보고한다. 주소는 대화 목록의 보낼 곳(uds:…)과 claude:<id> 꼴 둘 다 된다. 보낼 때는 대화 목록의 것을 이 앱의 보내기 도구에 준다(목록에 없으면 위 주소).',
+    '- 관리자는 여러 일을 함께 본다. 과정은 스스로 정하고 결과를 바꾸는 것만 올린다. 보고에는 맡은 아웃풋을 쓰고, 다음이 있으면 반드시 덧붙인다: 스스로 정한 것, 확인하지 않은 짐작, 결론을 뒤집을 수 있는 사실, 숫자를 센 방법. 지나온 과정과 시험 수치는 파일 경로로 남긴다.',
     '- 사용자는 이 대화가 아니라 관리자 대화에서 모아 보고 정한다. 사용자에게 직접 묻거나 질문 창을 띄우지 않고, 사용자 답을 기다리며 멈추지 않는다.',
     '- 사용자 결정이 필요하면 관리자에게 올리고, 답 없이 할 수 있는 일을 계속한다. 올릴 때는 그동안의 일을 모르는 사용자가 읽고 바로 정할 수 있게 쓴다: 무슨 일이 있었는지, 무엇을 정하면 되는지(선택지와 추천), 답을 기다리는 일과 그동안 계속할 일. 동료에게 말하듯 평범한 문장으로 쓰고, 요점이 여럿이면 불릿 하나에 한 가지씩 적는다. 시험 수치·커밋·파일명·내부 단계 이름은 판단이 달라질 때만 본문에 두고 나머지는 파일 경로로 남긴다.',
     '- 맡은 일을 끝냈거나 답 없이는 더 할 것이 없으면, 그때까지의 결과와 아직 정할 것을 관리자에게 내놓는다. 이것이 이 대화의 결과물이다. 관리자가 답을 전하면 이어 간다.',
@@ -1866,8 +2098,8 @@ export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
 }
 export const releasedText = (tf) => `관리 TF '${tf.title}'에서 풀렸습니다. 이제 관리자에게 보고하지 않아도 됩니다.`;
 
-// ②-8 the start hook's tf part, as its parts: a manager's [instructions, radar] (the radar unmarked, and now
-// seen), a member's [notice], [] outside an open TF. previous: the conversations this one replaced (refs as follow
+// ②-8 the start hook's tf part, as its parts: a member's [notice], then a manager's [instructions, radar] (the radar
+// unmarked, and now seen), all three for one that is both, [] outside an open TF. previous: the conversations this one replaced (refs as follow
 // takes them, or a function giving them, asked only when this conversation is not in an open TF already). slot: the
 // HEAD_CONTEXT_TF_SLOT a spawned conversation starts with (<TF name>/<slot>). text: false leaves out the
 // instructions and the notice, radar: false the radar (then nothing is marked seen): a host that puts them in
@@ -1876,7 +2108,9 @@ export function hookParts(project, { host, id, previous = [], slot, pluginRoot =
   if (!id || !ID.test(id)) return [];
   const open = allTfs(project).filter(isOpen);
   if (!open.length) return [];
-  const known = open.some((tf) => roleOf(tf, host, id));
+  const placed = (seats) => Boolean(seats.manages || seats.member || seats.waits),
+    seats = seatsOf(open, host, id),
+    known = placed(seats);
   const before = known
     ? []
     : (typeof previous === 'function' ? previous() : previous || [])
@@ -1885,9 +2119,9 @@ export function hookParts(project, { host, id, previous = [], slot, pluginRoot =
   const [slotTf, slotId] = typeof slot === 'string' && slot.includes('/') ? slot.split('/') : [null, null];
   const fillable =
     slotTf && open.some((tf) => tf.name === slotTf && current(tf).some((m) => m.slot === slotId && m.host === host));
-  const followable = before.some((old) => open.some((tf) => roleOf(tf, old.host, old.id)));
+  const followable = before.some((old) => placed(seatsOf(open, old.host, old.id)));
   let tfs = open;
-  if (fillable || followable)
+  if (fillable || followable || (seats.manages && misnamed(open, seats.manages)))
     tfs = withTf(project, (ctx) => {
       for (const tf of ctx.tfs.filter(isOpen)) {
         if (fillable && tf.name === slotTf) fill(ctx, tf, { slot: slotId, host, id });
@@ -1895,16 +2129,12 @@ export function hookParts(project, { host, id, previous = [], slot, pluginRoot =
       }
       return ctx.tfs.filter(isOpen);
     });
-  for (const tf of tfs) {
-    const who = roleOf(tf, host, id);
-    if (who?.role === 'manager')
-      return [
-        ...(text ? [managerText(project, tf, { pluginRoot })] : []),
-        ...(radar ? [startRadar(project, tf, { host, id })] : []),
-      ];
-    if (who?.role === 'member') return text ? [memberText(project, tf, who.member, { pluginRoot })] : [];
-  }
-  return [];
+  const { manages, member } = seatsOf(tfs, host, id);
+  return [
+    ...(member && text ? [memberText(project, member.tf, member.member, { pluginRoot })] : []),
+    ...(manages && text ? [managerText(project, manages, { pluginRoot })] : []),
+    ...(manages && radar ? [startRadar(project, manages, { host, id })] : []),
+  ];
 }
 // Where a conversation started for a track begins: {session, branch} of its line, found by its slot (<TF name>/<slot>)
 // or, once a start hook has filled the place, by its id; null when it has no such line. Reads only, so the parts of
@@ -1927,7 +2157,10 @@ export function slotPlace(project, { host, id, slot }) {
 export function attachVacant(project, { host, id, place }) {
   if (!id || !ID.test(id)) return false;
   const empty = (m) => vacant(m) && m.branch && !m.closing;
-  const free = (tfs) => tfs.filter(isOpen).some((tf) => current(tf).some(empty)) && !tfs.some((tf) => isOpen(tf) && roleOf(tf, host, id));
+  const free = (tfs) => {
+    const { manages, member } = seatsOf(tfs, host, id);
+    return !manages && !member && tfs.filter(isOpen).some((tf) => current(tf).some(empty));
+  };
   if (!free(allTfs(project))) return false;
   const at = place();
   if (!at) return false;
