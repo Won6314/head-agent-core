@@ -106,7 +106,10 @@ export function stateOf(c, text) {
 }
 function unlike(last, doc) {
   for (const key of ['output', 'words', 'exclusions']) {
-    if (doc[key] === undefined) return `문서에서 ${FIELD_NAME[key]} 칸을 찾지 못함`;
+    if (doc[key] === undefined)
+      return key === 'words'
+        ? '문서의 인풋에서 「사용자 말씀:」이나 「아직 모르는 것:」 줄을 찾지 못함'
+        : `문서에서 ${FIELD_NAME[key]} 칸을 찾지 못함`;
     if (plain(doc[key]) !== plain(last[key])) return `문서의 ${FIELD_NAME[key]} 칸이 합친 글과 다름`;
   }
   return '';
