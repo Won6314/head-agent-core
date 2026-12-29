@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -45,8 +45,9 @@ for (const [writer, reader, name] of [
     // `kind` came with 0.12.0: given to a writer that knows it.
     const { DEFINITIONS } = await load(writer, 'core/mcp.mjs');
     const kind = DEFINITIONS.find((t) => t.name === 'todo').inputSchema.properties.kind ? { kind: 'needs_decision' } : {};
-    // So did `problem`, after 0.13.0.
-    const problem = DEFINITIONS.find((t) => t.name === 'branch').inputSchema.properties.problem ? { problem: 'P' } : {};
+    // So did `problem`, after 0.13.0, and the expected course after 0.14.0.
+    const takes = DEFINITIONS.find((t) => t.name === 'branch').inputSchema.properties;
+    const problem = { ...(takes.problem ? { problem: 'P' } : {}), ...(takes.course ? COURSE : {}) };
     const writes = server(
       writer,
       'codex-mcp.mjs',

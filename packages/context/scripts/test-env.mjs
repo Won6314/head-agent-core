@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+// The expected course a declaration needs (branch create), for a test that is about something else.
+export const COURSE = { output: 'O', input: 'I', course: 'C' };
 const home = fs.mkdtempSync(path.join(process.env.HEAD_CONTEXT_TEST_ROOT || os.tmpdir(), 'home-'));
 // What the host that runs the tests says about itself (a Claude Code fork's entrypoint, its
 // project, the plugin's own per-conversation settings) does not leak into the tests.

@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -232,7 +232,7 @@ test('Antigravity start file: same head/context and connection as env, per conve
     data = fresh();
   const store = sessions(dir, { host: 'antigravity' });
   store.create({ name: 'demo', context: 'START PURPOSE', conversation_id: 'seed' });
-  store.branch({ action: 'create', branch: 'proof', goal: 'proof', problem: 'P', conversation_id: 'seed' });
+  store.branch({ action: 'create', branch: 'proof', goal: 'proof', problem: 'P', ...COURSE, conversation_id: 'seed' });
   store.save({ branch: 'proof', files: [], summary: 'saved', history: 'START HISTORY', next: 'START NEXT', conversation_id: 'seed' });
   const startDir = path.join(locations(dir).state, 'start');
   fs.mkdirSync(startDir, { recursive: true });
@@ -314,7 +314,7 @@ test('Antigravity: /compact instruction and new CHECKPOINT recovery once, across
   setupTool(dir, { action: 'setup' }, { host: 'antigravity' });
   const store = sessions(dir, { host: 'antigravity' });
   store.create({ name: 'demo', context: 'AGY PURPOSE', conversation_id: 'c1' });
-  store.branch({ action: 'create', branch: 'proof', goal: 'proof', problem: 'P', conversation_id: 'c1' });
+  store.branch({ action: 'create', branch: 'proof', goal: 'proof', problem: 'P', ...COURSE, conversation_id: 'c1' });
   store.save({ branch: 'proof', files: [], summary: 'saved', history: 'saved body', next: 'continue', conversation_id: 'c1' });
   const rows = [];
   const row = (type, content, source = 'SYSTEM') => ({

@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -156,7 +156,7 @@ test('guide rides with the work session part, also when the work context is over
   const small = hook(dir, { id: 'small', session: 'demo' });
   assert.match(small, /FIRST RUN DIRECTION/);
   assert.match(small, /초기설정 해도 될까요/);
-  s.branch({ action: 'create', branch: 'big', goal: 'big', problem: 'P', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'big', goal: 'big', problem: 'P', ...COURSE, conversation_id: 'seed' });
   for (let i = 0; i < 5; i++)
     s.save({
       branch: 'big',

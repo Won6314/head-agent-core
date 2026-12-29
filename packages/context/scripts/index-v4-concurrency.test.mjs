@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -64,7 +64,7 @@ for (const branch of ['', 'shared'])
     { timeout: 60000 },
     async (t) => {
       const { project, api } = fixture();
-      if (branch) api.branch({ action: 'create', branch, goal: branch, problem: 'P', conversation_id: 'parent' });
+      if (branch) api.branch({ action: 'create', branch, goal: branch, problem: 'P', ...COURSE, conversation_id: 'parent' });
       const readers = Array.from({ length: 4 }, (_, i) => child(project, 'reader', 10 + i, branch));
       const writers = [];
       t.after(() => {

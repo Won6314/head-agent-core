@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -315,7 +315,7 @@ test('a session not converted yet is read as before and refuses every write with
   for (const write of [
     () => s.save({ branch: null, summary: 'x', history: 'y', files: [], ...c }),
     () => s.save({ branch: 'new', summary: 'x', history: 'y', next: 'n', files: [], ...c }),
-    () => s.branch({ action: 'create', branch: 'new', goal: 'new', problem: 'P', ...c }),
+    () => s.branch({ action: 'create', branch: 'new', goal: 'new', problem: 'P', ...COURSE, ...c }),
     () => s.branch({ action: 'attach', branch: 'B', ...c }),
     () => s.branch({ action: 'abandon', reason: 'r', ...c }),
     () => s.load({ branch: 'A', ...c }),
@@ -336,7 +336,7 @@ test('a session not converted yet is read as before and refuses every write with
     /'B'에 기록했습니다/,
   );
   // An index line whose branch is elsewhere stays when a branch of that name is opened.
-  s.branch({ action: 'create', branch: 'gone', goal: 'gone', problem: 'P', ...c });
+  s.branch({ action: 'create', branch: 'gone', goal: 'gone', problem: 'P', ...COURSE, ...c });
   s.save({ branch: 'gone', summary: '새 일', history: 'y', next: 'n', files: [], ...c });
   assert.match(s.inspect({ action: 'map', limit: 0, ...c }), / 고아 줄/);
 });

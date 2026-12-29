@@ -9,14 +9,13 @@ import {
   readState,
   validName,
   noSymlink,
-  optionalRead,
   line,
   parsePreviousRef,
   formatPreviousRef,
 } from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
 import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
-import { courseUnwritten, docFile } from './branch-doc.mjs';
+import { courseMissing } from './branch-doc.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
@@ -261,6 +260,11 @@ export const E = {
     fail(
       'E64',
       `'${role}'의 대화는 지금 '${place}'에 있습니다. 그 일을 트랙으로 옮기려면 add, 명단에서 빼려면 remove입니다.`,
+    ),
+  E65: () =>
+    fail(
+      'E65',
+      '--output과 --input이 있어야 합니다. 띄우지 않았습니다. 끝나면 나와 있을 것(끝없이 맡기는 일이면 늘 지켜져야 하는 상태와 그때그때 나오는 것)과, 사용자가 이 일에 대해 한 말의 원문을 주세요. 과정은 맡은 대화가 적습니다.',
     ),
   E60: (role) =>
     fail(
@@ -1835,14 +1839,6 @@ function managerPlace(project, tf) {
 }
 const COURSE_MISSING =
   "- 브랜치 문서의 '일하는 예상 과정'에서 '과정'이 비어 있다. 일을 시작하기 전에 branch(action: \"create\", branch: 이 브랜치, course: …)로 채운다. 해답이 아니라 일이 어떻게 흘러갈지를 적는다. 어떤 순서로 하고 무엇을 누구에게 맡길지를 평범한 문장으로 적는다. 봐야 할 자료, 아직 모르는 것과 확인할 방법은 input으로 더한다. 채우기 전에는 저장되지 않는다.";
-// Whether the track's document still waits for its course. One that cannot be read says nothing here.
-function courseMissing(project, { session, branch }) {
-  try {
-    return courseUnwritten(optionalRead(docFile(path.join(locations(project).topics, session), branch)));
-  } catch {
-    return false;
-  }
-}
 // A member's own track: where its work is saved, how it ends and how it rests. A line from before tracks is not closed by
 // itself, so it is not told that it is.
 function trackText(project, m, script) {
@@ -1850,7 +1846,7 @@ function trackText(project, m, script) {
     return ['- 이 대화는 아직 자기 작업 브랜치가 없다. 맡은 일의 목표로 새 브랜치를 선언한다(branch create). 그러면 관리자의 명단에 적힌다.'];
   const at = [
     `- 이 대화의 트랙은 작업 브랜치 '${trackOf(m)}'다. 이 일의 기록은 여기에 저장한다.`,
-    ...(courseMissing(project, m) ? [COURSE_MISSING] : []),
+    ...(courseMissing(path.join(locations(project).topics, m.session), m.branch) ? [COURSE_MISSING] : []),
     '- 이 트랙은 이 대화가 전담한다. 중간 과정을 알아야 판단할 수 있는 일은 직접 하고, 아웃풋만 알면 되는 일은 맡긴다. 한 번에 돌아오는 일은 이 대화의 인풋이 있어야 하면 포크하고, 없어야 하면(개발, 리뷰, 여럿이 서로 모르게 하는 조사) 새 에이전트에게 위임한다. 어느 쪽이어도 되면 포크한다. Antigravity에서는 포크할 일도 인풋을 글로 적어 새 에이전트에게 맡긴다. 제품 코드는 development 스킬을 따른다.',
     '- 트랙 안에서 단계가 이어지며 그 일만의 맥락이 쌓이는 일이 나오면 하청을 준다. tf-manager 스킬을 읽고 promote로 이 트랙 아래에 관리 TF를 열어 spawn한다. 허락을 기다리지 않고, 어떻게 나눴는지 관리자에게 한 줄로 알린다. 트랙 전체가 한 줄로 이어지면 하청하지 않고 단계마다 포크하거나 위임한다.',
     '- 한 단위의 일이 끝나고 목표가 아직이면 next를 주어 저장하고 관리자에게 보고한 뒤 턴을 끝낸다. 관리자는 다음 일이 같은 작업의 연속이면 이 대화로 보내고, 같은 목표의 다른 작업이면 이 트랙에 새 대화를 붙인다. 새 대화는 기록에서 이어받는다. 목표가 다른 일은 이 브랜치에서 하지 않고 새 브랜치로 연다.',

@@ -5,8 +5,8 @@
 //   close (--close R | --keep R)… [--all close|keep] [--reason R] · add --conversation ADDR [--role R]
 //   wait --for T   (a member: rest until then) · wait --role R [--for T]   (the manager: a member's conversation closed)
 //   remove (--close R | --keep R | --role R when it has no conversation) [--reason X]
-//   spawn --session S --branch B (--goal G | --ongoing D) --problem X [--constraints C] [--role R] [--parent P] --prompt T
-//         [--model M] [--effort E]   (a new track; a branch there already needs no --goal, --ongoing or --problem)
+//   spawn --session S --branch B (--goal G | --ongoing D) --problem X --output O --input I [--constraints C] [--role R]
+//         [--parent P] --prompt T [--model M] [--effort E]   (a new track; a branch there already needs none of --goal to --input)
 //   spawn --role R --prompt T [--model M] [--effort E]   (a new conversation for one there already)
 //   board --part P … · status [--key K | --role R]
 //   address <R|관리자>   (R: a line's name, its <session>/<branch>, or a work branch no other line has)
@@ -452,7 +452,7 @@ export const actions = {
     const track = resume ? null : { session: String(o.session), branch: validName(String(o.branch).trim()) };
     if (track && !store.names().includes(track.session)) T.E.E13(track.session);
     // The work branch of a new track is decided, and its goal checked, before anything is written.
-    const fields = ['goal', 'ongoing', 'problem', 'constraints', 'parent'].filter((key) => given(o[key])),
+    const fields = ['goal', 'ongoing', 'problem', 'output', 'input', 'constraints', 'parent'].filter((key) => given(o[key])),
       wanted = Object.fromEntries((resume ? [] : fields).map((key) => [key, String(o[key])]));
     let plan;
     if (track)
@@ -464,6 +464,7 @@ export const actions = {
           `선언이 되지 않아 띄우지 않았습니다(명단과 작업 브랜치는 그대로입니다): ${error.message}`,
         );
       }
+    if (plan?.planless) T.E.E65();
     const slot = randomUUID(),
       seat = { host: who.host, id: who.host === 'claude' ? randomUUID() : null, slot, ...chosen };
     const { tf, member, undo } = T.withTf(who.project, (ctx) => {

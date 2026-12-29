@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -51,7 +51,7 @@ test('map summary precedence: explicit then literal work label then body; label 
 });
 test("work context: data only — the work session part, then open branches, to-dos, the map and this branch's newest saves", () => {
   const { dir, s } = fixture();
-  s.branch({ action: 'create', branch: 'job', goal: 'THE-GOAL', problem: 'P', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'job', goal: 'THE-GOAL', problem: 'P', ...COURSE, conversation_id: 'seed' });
   for (let i = 0; i < 6; i++)
     s.save({
       branch: 'job',
@@ -70,7 +70,7 @@ test("work context: data only — the work session part, then open branches, to-
   );
   assert.match(
     text,
-    /\n문서: [^\n]+\/branches\/job\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\nTHE-GOAL\n\n### 문제\nP\n\n## 열린 작업 브랜치 \(1\)\n- job \(이 대화\) · 마지막 \d\d-\d\d \d\d:\d\d\n/,
+    /\n문서: [^\n]+\/branches\/job\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\nTHE-GOAL\n\n### 문제\nP\n\n### 일하는 예상 과정\n\*\*아웃풋\*\*\nO\n\*\*인풋\*\*\nI\n\*\*과정\*\*\nC\n\n## 열린 작업 브랜치 \(1\)\n- job \(이 대화\) · 마지막 \d\d-\d\d \d\d:\d\d\n/,
   );
   assert.match(
     text,
@@ -103,7 +103,7 @@ test('Claude start hook: each part is its own output; the work context over the 
   assert.match(again.parts.session, /^## 재개 — 이 대화가 마지막으로 받은 뒤 바뀐 것\n\n이 대화의 작업 브랜치: 없음\(메인\)\n/);
   assert.doesNotMatch(again.text, /FLOW DIRECTION|MAIN FULL BODY/);
   assert.deepEqual([again.parts.context, again.parts.recent], ['', '']);
-  s.branch({ action: 'create', branch: 'big', goal: 'BIG-GOAL', problem: 'P', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'big', goal: 'BIG-GOAL', problem: 'P', ...COURSE, conversation_id: 'seed' });
   for (let i = 0; i < 5; i++)
     s.save({
       branch: 'big',
@@ -116,7 +116,7 @@ test('Claude start hook: each part is its own output; the work context over the 
   const big = start('seed', 'compact').parts;
   assert.match(
     big.session,
-    /^# 작업 세션: demo\n작업 세션 폴더: [^\n]+\/\.head\/sessions\/demo\n\n## context\.md \(전체\)\nFLOW DIRECTION\n\n## 이 대화의 작업 브랜치: big\n문서: [^\n]+\/branches\/big\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\nBIG-GOAL\n\n### 문제\nP$/,
+    /^# 작업 세션: demo\n작업 세션 폴더: [^\n]+\/\.head\/sessions\/demo\n\n## context\.md \(전체\)\nFLOW DIRECTION\n\n## 이 대화의 작업 브랜치: big\n문서: [^\n]+\/branches\/big\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\nBIG-GOAL\n\n### 문제\nP\n\n### 일하는 예상 과정\n\*\*아웃풋\*\*\nO\n\*\*인풋\*\*\nI\n\*\*과정\*\*\nC$/,
   );
   assert.match(
     JSON.parse(
@@ -149,7 +149,7 @@ test('Claude start hook: each part is its own output; the work context over the 
 });
 test('the work context is cut down in order: fewer saves, then bodies to their first part with a pointer, then a shorter map; branches, to-dos and the last next stay', () => {
   const { dir, s } = fixture();
-  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', ...COURSE, conversation_id: 'seed' });
   s.todo({ action: 'add', text: 'TODO-STAYS', due: '2099-01-05', kind: 'needs_decision', conversation_id: 'seed' });
   for (let i = 0; i < 3; i++)
     s.save({
@@ -203,7 +203,7 @@ test('the work context is cut down in order: fewer saves, then bodies to their f
 });
 test('overview: a work session read without connecting — context.md whole, open branches, to-dos, the map, the newest saves of the whole session', () => {
   const { dir, s } = fixture();
-  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'job', goal: 'job', problem: 'P', ...COURSE, conversation_id: 'seed' });
   s.save({
     branch: 'job',
     files: [],

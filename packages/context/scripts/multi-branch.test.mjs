@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -32,7 +32,7 @@ const setup = () => {
       id,
     );
   const open = (branch, goal = branch, id = 'c') =>
-    call('branch', { action: 'create', branch, goal, problem: 'P' }, id);
+    call('branch', { action: 'create', branch, goal, problem: 'P', ...COURSE }, id);
   const text = () => fs.readFileSync(path.join(dir, '.head/sessions/demo/history.md'), 'utf8');
   const header = (name) => branchHeader(branchBlocks(text()).find((b) => b.name === name).body);
   return { dir, s, call, open, save, text, header, at: (id = 'c') => s.connection(id).branch };
@@ -147,7 +147,7 @@ test('save contract: branch and files are required, null alone is main, and noth
   save('2026-12', 'month');
   assert.equal(at(), '2026-12');
   // create: the same names, and a parent given by name must be open.
-  const create = (args) => () => call('branch', { action: 'create', goal: 'G', problem: 'P', ...args });
+  const create = (args) => () => call('branch', { action: 'create', goal: 'G', problem: 'P', ...COURSE, ...args });
   assert.throws(create({ goal: '두\n줄', branch: 'K' }), /goal는 비어 있지 않은 한 줄/);
   assert.throws(create({ branch: ' ' }), /이름\(branch\)이 필요합니다/);
   assert.throws(create({ branch: 'null' }), /문자열 'null'은 작업 브랜치 이름으로/);

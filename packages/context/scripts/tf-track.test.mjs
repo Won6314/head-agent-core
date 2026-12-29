@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ test('a roster from before tracks keeps every current member: marked, on its bra
     s.load({ name: 's1', conversation_id: id });
     if (!branch) return;
     if (!s.view('s1').branches.some((b) => b.name === branch))
-      s.branch({ action: 'create', branch, goal: branch, problem: 'P', conversation_id: id });
+      s.branch({ action: 'create', branch, goal: branch, problem: 'P', ...COURSE, conversation_id: id });
     s.save({ branch, next: 'n', files: [], summary: '일', history: 'x', conversation_id: id });
   };
   on('mgr', 'managed');
@@ -109,7 +109,7 @@ function team(host = 'claude', me = 'w') {
     tick,
     row: () => T.seated(T.allTfs(dir)[0])[0],
     recent: () => T.allTfs(dir)[0].recent,
-    open: (branch) => (tick(), store(host).branch({ action: 'create', branch, goal: branch, problem: 'P', conversation_id: me })),
+    open: (branch) => (tick(), store(host).branch({ action: 'create', branch, goal: branch, problem: 'P', ...COURSE, conversation_id: me })),
     save: (branch, extra = { next: '다음 일' }, [h, id] = [host, me]) => {
       tick();
       if (h !== host || id !== me) store(h).load({ name: 's1', conversation_id: id });

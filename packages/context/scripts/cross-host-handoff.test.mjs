@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -53,7 +53,7 @@ function project() {
   );
   const s = sessions(dir, { host: 'claude' });
   s.create({ name: 'demo', context: '# demo\n\nDEMO PURPOSE', conversation_id: 'seed' });
-  s.branch({ action: 'create', branch: 'work', problem: 'P', goal: 'WORK GOAL', conversation_id: 'seed' });
+  s.branch({ action: 'create', branch: 'work', problem: 'P', ...COURSE, goal: 'WORK GOAL', conversation_id: 'seed' });
   s.save({
     branch: 'work',
     files: [],
@@ -748,7 +748,7 @@ test('3d. messages still waiting for the replaced conversation reach the new one
 
     const reactivate = async () => {
       if (scenario === 'rejoin') {
-        sessions(d, { host: 'codex' }).branch({ action: 'create', branch: 'rejoined', goal: 'rejoined', problem: 'P', conversation_id: 'm-old' });
+        sessions(d, { host: 'codex' }).branch({ action: 'create', branch: 'rejoined', goal: 'rejoined', problem: 'P', ...COURSE, conversation_id: 'm-old' });
         await tfScript(d, 'codex', 'm-old', ['join', '--name', 'tf1', '--role', 'rejoined']);
         assert.equal(await tfScript(d, 'claude', 'm-new', ['address', 'rejoined']), 'codex:m-old', label);
       } else {
@@ -816,7 +816,7 @@ test('3d. messages still waiting for the replaced conversation reach the new one
     assert.ok(b1.includes('PRE-1') && b1.includes('PRE-2') && !b1.includes('PRE-3'), `${label} b1`);
     // A reactivates and gets a new message while B hands over to C.
     if (scenario === 'rejoin') {
-      sessions(d, { host: 'codex' }).branch({ action: 'create', branch: 'rejoined', goal: 'rejoined', problem: 'P', conversation_id: 'm-a' });
+      sessions(d, { host: 'codex' }).branch({ action: 'create', branch: 'rejoined', goal: 'rejoined', problem: 'P', ...COURSE, conversation_id: 'm-a' });
       await tfScript(d, 'codex', 'm-a', ['join', '--name', 'tf1', '--role', 'rejoined']);
     } else await tfScript(d, 'codex', 'm-a', ['promote', '--name', 'tf2', '--title', 'TF2', '--goal', '두번째']);
     const forA = `FOR-ACTIVE-A-${label}`;

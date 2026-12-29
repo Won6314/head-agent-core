@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -31,7 +31,7 @@ function setup(config) {
     callTool(
       s,
       'branch',
-      { action: 'create', branch, ...('ongoing' in args ? {} : { goal: 'G' }), problem: 'P', ...args },
+      { action: 'create', branch, ...('ongoing' in args ? {} : { goal: 'G' }), problem: 'P', ...COURSE, ...args },
       id,
       dir,
     );
@@ -65,18 +65,18 @@ function setup(config) {
 test('a declaration writes the document and the kind; it is replaced until the first save, and never after', () => {
   const { s, create, save, doc, block, header, refuse } = setup();
   refuse(() => create('A', { ongoing: '맡은 일', goal: 'G' }), /정확히 하나/);
-  refuse(() => callTool(s, 'branch', { action: 'create', branch: 'A', problem: 'P' }, 'c'), /정확히 하나/);
+  refuse(() => callTool(s, 'branch', { action: 'create', branch: 'A', problem: 'P', ...COURSE }, 'c'), /정확히 하나/);
   refuse(() => create('A', { goal: '두\n줄' }), /goal는 비어 있지 않은 한 줄/);
   refuse(() => create('A', { ongoing: ' ' }), /ongoing는 비어 있지 않은 글/);
   refuse(() => create('A', { problem: ' ' }), /problem는 비어 있지 않은 글/);
   const said = create('A', { goal: "값 $& 하나를 '정한다'", problem: '첫 줄\n둘째 줄', constraints: ' 지킬 것 ' });
   assert.equal(
     doc('A'),
-    "# A\n종류: 목표 있음\n\n## 목표\n값 $& 하나를 '정한다'\n\n## 문제\n첫 줄\n둘째 줄\n\n## 제약\n지킬 것\n",
+    "# A\n종류: 목표 있음\n\n## 목표\n값 $& 하나를 '정한다'\n\n## 문제\n첫 줄\n둘째 줄\n\n## 제약\n지킬 것\n\n## 일하는 예상 과정\n**아웃풋**\nO\n**인풋**\nI\n**과정**\nC\n",
   );
   assert.match(
     said,
-    /^작업 브랜치 'A'을 열었습니다\(상위: 메인\)\. 이 대화는 이제 여기에 있습니다\.\n\n## 이 대화의 작업 브랜치: A\n문서: [^\n]+\/branches\/A\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\n값 \$& 하나를 '정한다'\n\n### 문제\n첫 줄\n둘째 줄\n\n### 제약\n지킬 것$/,
+    /^작업 브랜치 'A'을 열었습니다\(상위: 메인\)\. 이 대화는 이제 여기에 있습니다\.\n\n## 이 대화의 작업 브랜치: A\n문서: [^\n]+\/branches\/A\.md · 선언 \d\d-\d\d \d\d:\d\d · 목표 있음\n\n### 목표\n값 \$& 하나를 '정한다'\n\n### 문제\n첫 줄\n둘째 줄\n\n### 제약\n지킬 것\n\n### 일하는 예상 과정\n\*\*아웃풋\*\*\nO\n\*\*인풋\*\*\nI\n\*\*과정\*\*\nC$/,
   );
   assert.match(block('A'), /^이름표: 값 \$& 하나를 '정한다'\n종류: 목표 있음\n시작: [^\n]+\n갈래: /m);
   // Declared again: another goal, another kind; where it started and what it is under stay.
@@ -85,7 +85,7 @@ test('a declaration writes the document and the kind; it is replaced until the f
   assert.match(create('A', { goal: '다른 $1 목표' }), /다시 선언했습니다/);
   assert.match(
     create('A', { ongoing: '계속 살핀다\n- 자세히' }),
-    /· 계속 감\n\n### 맡은 일\n계속 살핀다\n- 자세히\n\n### 문제\nP$/,
+    /· 계속 감\n\n### 맡은 일\n계속 살핀다\n- 자세히\n\n### 문제\nP\n\n### 일하는 예상 과정\n/,
   );
   assert.deepEqual(
     [header('A').label, header('A').kind, header('A').started, header('A').declared, header('A').parent],
@@ -162,7 +162,7 @@ test('the check command: a goal sent back writes nothing, no readable answer ope
     const lock = fs.existsSync(\`.head/sessions/\${input.session}/history.md.lock\`);
     fs.appendFileSync('asked', JSON.stringify({ ...input, lock }) + '\\n');
     if (mode === 'fail') process.exit(3);
-    if (mode === 'race') sessions(process.cwd()).branch({ action: 'create', branch: input.branch, ongoing: 'D', problem: 'P', conversation_id: 'other' });
+    if (mode === 'race') sessions(process.cwd()).branch({ action: 'create', branch: input.branch, ongoing: 'D', problem: 'P', output: 'O', input: 'I', course: 'C', conversation_id: 'other' });
     console.log({ no: '보는 중\\n{"ok": false, "reason": "끝이 없다"}\\n', bare: '{"ok": false}', broken: '{"ok"' }[mode] || '{"ok": true}');
   `;
   const { dir, s, create, header, refuse, all } = setup((dir) => {
@@ -238,36 +238,87 @@ test('spawn: a new track is declared with its document; another goal than the de
   const was = deps.startNew;
   deps.startNew = () => null;
   try {
-    no(() => spawn('T'), /정확히 하나/);
-    no(() => spawn('T', { goal: 'G' }), /problem/);
+    const plan = { output: 'O', input: '"사용자의 말"' };
+    // Without its output and input nothing is started: no line, no branch, no conversation.
+    for (const o of [{}, { goal: 'G', problem: 'P' }, { goal: 'G', problem: 'P', output: 'O' }, { ongoing: 'D', problem: 'P', input: ' ', output: 'O' }])
+      refuse(() => spawn('T', o), (e) => e.code === 'E65');
+    assert.deepEqual(members(), []);
+    no(() => spawn('T', plan), /정확히 하나/);
+    no(() => spawn('T', { goal: 'G', ...plan }), /problem/);
     process.env.NO_GOAL = '1';
-    no(() => spawn('T', { goal: 'G', problem: 'P' }), /되돌려받았습니다: 흐리다/);
+    no(() => spawn('T', { goal: 'G', problem: 'P', ...plan }), /되돌려받았습니다: 흐리다/);
     delete process.env.NO_GOAL;
-    assert.doesNotMatch(spawn('T', { goal: 'G', problem: 'P', constraints: 'C' }), /쓰지 않았습니다/);
-    assert.match(doc('T'), /## 목표\nG\n\n## 문제\nP\n\n## 제약\nC\n$/);
+    assert.doesNotMatch(spawn('T', { goal: 'G', problem: 'P', constraints: 'C', ...plan }), /쓰지 않았습니다/);
+    assert.match(doc('T'), /## 목표\nG\n\n## 문제\nP\n\n## 제약\nC\n\n## 일하는 예상 과정\n\*\*아웃풋\*\*\nO\n\*\*인풋\*\*\n"사용자의 말"\n\*\*과정\*\*\n\(아직 쓰지 않음\)\n$/);
     // A declared branch is taken as it is, opened again when closed; its goal is not replaced.
     create('U', { goal: 'U 목표' });
     save('U', { recap: 'r' });
     no(() => spawn('U', { goal: '다른 목표', problem: 'P' }), /다른 목표로 이미 선언/);
     no(() => spawn('U', { ongoing: 'U 목표', problem: 'P' }), /다른 목표로 이미 선언/);
-    assert.match(spawn('U', { goal: 'U 목표', problem: '새 문제' }), /이미 있어 --problem를 쓰지 않았습니다/);
+    assert.match(spawn('U', { goal: 'U 목표', problem: '새 문제', output: '새 것' }), /이미 있어 --problem·--output를 쓰지 않았습니다/);
     assert.equal(header('U').status, '열림');
     assert.doesNotMatch(doc('U'), /새 문제/);
     // One without a document gets it, or goes on without when no field is given.
     old('V');
     old('W');
-    spawn('V', { ongoing: '계속 맡는다', problem: 'P' });
+    spawn('V', { ongoing: '계속 맡는다', problem: 'P', ...plan });
     assert.deepEqual([header('V').kind, header('V').label], ['계속 감', '계속 맡는다']);
     spawn('W');
     assert.deepEqual([header('W').kind, header('W').label], ['', '옛 목표']);
     create('X');
     s.branch({ action: 'abandon', reason: 'r', conversation_id: 'c' });
-    no(() => spawn('X', { goal: 'G', problem: 'P' }), /중단한 작업 브랜치/);
+    no(() => spawn('X', { goal: 'G', problem: 'P', ...plan }), /중단한 작업 브랜치/);
     assert.deepEqual(members(), ['T', 'U', 'V', 'W']);
   } finally {
     deps.startNew = was;
     delete process.env.NO_GOAL;
   }
+});
+
+test('the expected course: an empty one opens nothing; a track opened for another conversation is not saved on until it writes its course, and that changes nothing else', () => {
+  const { dir, s, create, save, doc, header, old, refuse } = setup();
+  const course = (branch, args, id = 'c') => callTool(s, 'branch', { action: 'create', branch, ...args }, id, dir);
+  for (const aim of [{ goal: 'G' }, { ongoing: 'D' }]) {
+    refuse(() => course('A', { ...aim, problem: 'P' }), /빈 칸: 아웃풋\(output\)·인풋\(input\)·과정\(course\)\./);
+    refuse(() => create('A', { ...aim, input: ' \n' }), /빈 칸: 인풋\(input\)\./);
+  }
+  // A track as spawn leaves it: declared, with a document that waits for its course.
+  const track = (branch) => {
+    const given = { session: 'demo', branch, goal: 'G', problem: 'P', constraints: '지킬 것', output: 'O', input: 'I' };
+    s.openTrack({ ...given, plan: s.checkTrack(given) });
+    s.branch({ action: 'attach', branch, conversation_id: 'c' });
+  };
+  track('T');
+  for (const args of [{ next: 'n' }, { recap: 'r' }]) refuse(() => save('T', args), /과정이 비어 있어 기록하지 않았습니다/);
+  refuse(() => course('T', { input: '더' }), /과정\(course\)만 비어 있습니다/);
+  refuse(() => course('T', { course: 'C' }, 'other'), /이 대화의 자리가 아님/);
+  // Edited by hand meanwhile, with another line end: every other byte stays.
+  const file = path.join(dir, '.head/sessions/demo/branches/T.md');
+  const edited = `${doc('T').replaceAll('\n', '\r\n')}\r\n## 덧붙임\r\n끝  `;
+  fs.writeFileSync(file, edited);
+  const said = course('T', { course: '값 $& 순서', input: ' 더 볼 것 ', constraints: '바뀐 제약' });
+  assert.match(said, /^과정을 적었습니다\. constraints은 쓰지 않았습니다/);
+  assert.equal(
+    doc('T'),
+    edited.replace('**과정**\r\n(아직 쓰지 않음)', () => '\r\n더 볼 것\r\n**과정**\r\n값 $& 순서'),
+  );
+  refuse(() => course('T', { course: '다시' }), /이미 적혀 있어 쓰지 않았습니다. 고치려면 문서를 직접 고치세요: .*T\.md/);
+  save('T', { recap: 'r' });
+  assert.equal(header('T').status, '끝남');
+  // A branch opened without a document, saved on, then given one by its manager.
+  old('V');
+  save('V');
+  track('V');
+  refuse(() => save('V'), /과정이 비어 있어/);
+  course('V', { course: 'C' });
+  save('V');
+  // One with no document, and one whose document is from before the course, are saved on as before.
+  old('W');
+  save('W', { recap: 'r' });
+  create('X');
+  fs.writeFileSync(path.join(dir, '.head/sessions/demo/branches/X.md'), '# X\n종류: 목표 있음\n\n## 목표\nG\n\n## 문제\nP\n');
+  save('X', { recap: 'r' });
+  assert.equal(header('X').status, '끝남');
 });
 
 test('a broken notice and a count that cannot be read never fail a save; a notice two processes come for goes to one', async () => {

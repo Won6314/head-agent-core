@@ -110,6 +110,9 @@ function runCreate() {
       branch: 'b' + i,
       goal: 'b' + i,
       problem: 'P',
+      output: 'O',
+      input: 'I',
+      course: 'C',
       parent: 'main',
       conversation_id: 'w' + id,
     });

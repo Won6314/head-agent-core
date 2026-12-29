@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -134,7 +134,7 @@ test('v4 diff: duplicate occurrence shifts, seq changes, exact body/hash and unc
 test('v4 raw reads need no md access after sync; header recap, context and detail retain their contracts', () => {
   const { project, s, base } = fixture();
   s.save({ branch: null, files: [], summary: 'parent', history: '원문🙂', conversation_id: 'a' });
-  s.branch({ action: 'create', branch: 'branch', goal: 'branch', problem: 'P', conversation_id: 'a' });
+  s.branch({ action: 'create', branch: 'branch', goal: 'branch', problem: 'P', ...COURSE, conversation_id: 'a' });
   s.save({ branch: 'branch', files: [], summary: 'child', history: '본문', recap: '정리🙂', conversation_id: 'a' });
   withGraph(project, (g) => {
     const row = g.db.prepare('SELECT * FROM nodes WHERE id=?').get(stemId('A', 'branch'));

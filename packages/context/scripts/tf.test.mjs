@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -66,7 +66,7 @@ function project() {
 const connect = (dir, host, id, name = 's1') => {
   const s = sessions(dir, { host });
   s.load({ name, conversation_id: id });
-  s.branch({ action: 'create', branch: `${host}-${id}`, goal: 'G', problem: 'P', conversation_id: id });
+  s.branch({ action: 'create', branch: `${host}-${id}`, goal: 'G', problem: 'P', ...COURSE, conversation_id: id });
 };
 // A member's line from before tracks: no work branch, its conversation on main. It may be 끝남 and is told by its role.
 const oldLine = (dir, role, address) => {
@@ -541,7 +541,7 @@ test('T10 spawn refused: first-run questions left (E12), session and prompt (E13
   deps.startNew = () => new Error('시험 실패');
   try {
     assert.throws(
-      () => actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '작업', session: 's1', branch: 'w20', goal: 'G', problem: 'P', prompt: '해 줘' }),
+      () => actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '작업', session: 's1', branch: 'w20', goal: 'G', problem: 'P', output: 'O', input: 'I', prompt: '해 줘' }),
       (e) => e.code === 'E15' && e.message === '띄우지 못했습니다: 시험 실패. 줄은 막힘으로 남겼습니다. 고친 뒤 spawn --role로 다시 붙이세요.',
     );
   } finally {
@@ -1308,14 +1308,14 @@ test('0.10.5 spawn --model/--effort: kept on the request and the member line (st
     assert.equal(
       actions.spawn(
         { host: 'claude', id: 'm1', project: dir },
-        { role: '가벼운 일', session: 's1', branch: 'w22', goal: 'G', problem: 'P', prompt: '해 줘', model: 'haiku', effort: 'low' },
+        { role: '가벼운 일', session: 's1', branch: 'w22', goal: 'G', problem: 'P', output: 'O', input: 'I', prompt: '해 줘', model: 'haiku', effort: 'low' },
       ),
       "띄우는 중: '가벼운 일'(모델 haiku · 추론 low). 첫 턴이 끝나면 현황판 줄에 대화가 붙고 그 대화가 관리자에게 보고합니다. 그 앱이 이 이름을 모르면 첫 턴이 실패해 줄이 막힘으로 남고 이 대화로 까닭이 옵니다.",
     );
-    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', branch: 'w23', goal: 'G', problem: 'P', prompt: '해 줘' });
+    actions.spawn({ host: 'claude', id: 'm1', project: dir }, { role: '기본', session: 's1', branch: 'w23', goal: 'G', problem: 'P', output: 'O', input: 'I', prompt: '해 줘' });
     actions.spawn(
       { host: 'claude', id: 'm1', project: dir },
-      { role: '강도만', session: 's1', branch: 'w24', goal: 'G', problem: 'P', prompt: '해 줘', effort: 'high' },
+      { role: '강도만', session: 's1', branch: 'w24', goal: 'G', problem: 'P', output: 'O', input: 'I', prompt: '해 줘', effort: 'high' },
     );
   } finally {
     deps.startNew = was;

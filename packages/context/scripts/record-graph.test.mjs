@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -37,10 +37,10 @@ const declaration = (base, name) =>
 test('a branch keeps only its own records, the graph keeps the ancestry and the fork point stays frozen', () => {
   const { dir, s, base } = fixture();
   save(s, 'main-one');
-  s.branch({ action: 'create', branch: 'A', goal: 'A', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'A', goal: 'A', problem: 'P', ...COURSE, conversation_id: 'c' });
   assert.doesNotMatch(declaration(base, 'A'), /main-one|여기까지/);
   save(s, 'A-one');
-  s.branch({ action: 'create', branch: 'B', goal: 'B', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'B', goal: 'B', problem: 'P', ...COURSE, conversation_id: 'c' });
   save(s, 'B-one');
   assert.match(s.inspect({ action: 'recent', conversation_id: 'c', count: 10 }), /main-one[\s\S]+A-one[\s\S]+B-one/);
   s.load({ branch: 'main', conversation_id: 'c' });
@@ -71,7 +71,7 @@ test('a branch keeps only its own records, the graph keeps the ancestry and the 
 test('closing squashes one entry with its merge, is idempotent, and abandonment keeps the reason', () => {
   const { s, base } = fixture();
   save(s, 'parent');
-  s.branch({ action: 'create', branch: 'done', goal: 'done', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'done', goal: 'done', problem: 'P', ...COURSE, conversation_id: 'c' });
   s.save({
     branch: 'done',
     files: [],
@@ -95,7 +95,7 @@ test('closing squashes one entry with its merge, is idempotent, and abandonment 
     /^\* [0-9a-f]{5} [^\n]+ Merge branch 'done' \(main\)\n\|\\\n\| \* [0-9a-f]{5} [^\n]+ branch-result \(done\)\n/m,
   );
   assert.doesNotMatch(s.inspect({ action: 'map', conversation_id: 'c' }), /합침|끝남|지금:/);
-  s.branch({ action: 'create', branch: 'later', goal: 'later', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'later', goal: 'later', problem: 'P', ...COURSE, conversation_id: 'c' });
   save(s, 'to abandon');
   s.branch({ action: 'abandon', reason: 'User stopped this direction.', conversation_id: 'c' });
   assert.match(fs.readFileSync(path.join(base, 'history.md'), 'utf8'), /상태: 중단[\s\S]+이유: User stopped/);
@@ -108,16 +108,16 @@ test('closing squashes one entry with its merge, is idempotent, and abandonment 
 });
 test('no parent checkpoints, branch-of-empty-branch, branch name safety', () => {
   const { s, base } = fixture();
-  s.branch({ action: 'create', branch: 'empty', goal: 'empty', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'empty', goal: 'empty', problem: 'P', ...COURSE, conversation_id: 'c' });
   assert.match(declaration(base, 'empty'), /갈래: demo\/메인@없음/);
-  s.branch({ action: 'create', branch: 'child', goal: 'child', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'child', goal: 'child', problem: 'P', ...COURSE, conversation_id: 'c' });
   assert.match(declaration(base, 'child'), /갈래: demo\/empty@없음/); // the real parent, though it has no record
   save(s, 'child-first');
   const orphan = s.inspect({ action: 'map', conversation_id: 'c' });
   assert.match(orphan, /child-first \(child\)/);
   assert.doesNotMatch(orphan, /\|\//); // no fork point: the column just ends
-  assert.throws(() => s.branch({ action: 'create', branch: '../escape', goal: '../escape', problem: 'P', conversation_id: 'c' }));
-  assert.throws(() => s.branch({ action: 'create', branch: 'main', goal: 'main', problem: 'P', conversation_id: 'c' }));
+  assert.throws(() => s.branch({ action: 'create', branch: '../escape', goal: '../escape', problem: 'P', ...COURSE, conversation_id: 'c' }));
+  assert.throws(() => s.branch({ action: 'create', branch: 'main', goal: 'main', problem: 'P', ...COURSE, conversation_id: 'c' }));
 });
 test('graph caches record text with identifiers and relationships; md stays the source', () => {
   const { dir, s, base } = fixture();
@@ -369,7 +369,7 @@ test('files: a record’s files and the files they link, as a tree — each once
     1,
   );
   // A work branch: every record of it.
-  s.branch({ action: 'create', branch: 'docs', goal: 'docs', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'docs', goal: 'docs', problem: 'P', ...COURSE, conversation_id: 'c' });
   s.save({
     branch: 'docs',
     files: [],
@@ -468,7 +468,7 @@ test('entry opens a time alone, branch@time, an encoded or plain full ID', () =>
   s.save({ branch: null, files: [], summary: 'on main', history: 'MAIN_BODY', next: 'n', conversation_id: 'c' });
   const mainAt = new Date(time).toISOString();
   time += 60000;
-  s.branch({ action: 'create', branch: '무료답', goal: '무료답', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: '무료답', goal: '무료답', problem: 'P', ...COURSE, conversation_id: 'c' });
   s.save({
     branch: '무료답',
     files: [],
@@ -487,7 +487,7 @@ test('entry opens a time alone, branch@time, an encoded or plain full ID', () =>
   assert.match(open({ id: `demo/${encodeURIComponent('무료답')}@${at}` }), /BRANCH_BODY/);
   // The same time on two branches: the candidates, unless branch narrows it.
   s.load({ branch: 'main', conversation_id: 'c' });
-  s.branch({ action: 'create', branch: 'second', goal: 'second', problem: 'P', conversation_id: 'c' });
+  s.branch({ action: 'create', branch: 'second', goal: 'second', problem: 'P', ...COURSE, conversation_id: 'c' });
   fs.appendFileSync(
     path.join(dir, '.head/sessions/demo/history.md'),
     entry({ summary: 'also then', history: 'SECOND_BODY', next: 'n', stem: 'second', timestamp: at }),

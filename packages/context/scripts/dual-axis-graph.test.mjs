@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -298,7 +298,7 @@ const project = () => {
   const read = (args, id) => call('read', { branch: null, ...args }, id);
   call('create', { name: 'one', context: '# one\n\n방향' }, 'a');
   call('create', { name: 'two', context: '# two\n\n방향' }, 'ab');
-  const open = (id, branch, goal = branch) => call('branch', { action: 'create', branch, goal, problem: 'P' }, id);
+  const open = (id, branch, goal = branch) => call('branch', { action: 'create', branch, goal, problem: 'P', ...COURSE }, id);
   return { dir, s, call, open, save, read };
 };
 
@@ -356,7 +356,7 @@ test('read branch: a branch or main with who worked on it, and refusals', () => 
   call('load', { name: 'one', branch: 'A' }, 'ab');
   save('ab', 'A', 'A2');
   save('a', 'A', 'A3');
-  call('branch', { action: 'create', branch: 'empty', goal: 'empty', problem: 'P', parent: 'main' }, 'a');
+  call('branch', { action: 'create', branch: 'empty', goal: 'empty', problem: 'P', ...COURSE, parent: 'main' }, 'a');
   // Another conversation, on main, drops the empty branch: the entry is main's and its own.
   call('load', { name: 'one', branch: 'main' }, 'ab');
   call('branch', { action: 'abandon', branch: 'empty', reason: '필요 없음' }, 'ab');
@@ -554,7 +554,7 @@ test('moves: no step writes it, and a connection that has it loses it at the nex
   const steps = [
     () => call('load', { name: 'one' }, 'a'),
     () => save('a', 'A', 'A1'),
-    () => call('branch', { action: 'create', branch: 'B', goal: 'B', problem: 'P' }, 'a'),
+    () => call('branch', { action: 'create', branch: 'B', goal: 'B', problem: 'P', ...COURSE }, 'a'),
     () => save('a', 'B', 'B1'),
     () => call('branch', { action: 'abandon', reason: 'r' }, 'a'),
     () => save('a', 'A', 'A끝', { recap: 'r' }),

@@ -1,4 +1,4 @@
-import './test-env.mjs';
+import { COURSE } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,9 +15,9 @@ test('the host boundary isolates equal native IDs: each host has its own connect
     const a = sessions(root, { host: 'alpha' }),
       b = sessions(root, { host: 'bravo' });
     a.create({ name: 'demo', context: 'direction', conversation_id: 'same' });
-    a.branch({ action: 'create', branch: 'A', goal: 'A', problem: 'P', conversation_id: 'same' });
+    a.branch({ action: 'create', branch: 'A', goal: 'A', problem: 'P', ...COURSE, conversation_id: 'same' });
     b.load({ name: 'demo', conversation_id: 'same' });
-    b.branch({ action: 'create', branch: 'B', goal: 'B', problem: 'P', conversation_id: 'same' });
+    b.branch({ action: 'create', branch: 'B', goal: 'B', problem: 'P', ...COURSE, conversation_id: 'same' });
     a.save({ branch: 'A', files: [], summary: 'A', history: 'A body', next: 'A next', conversation_id: 'same' });
     b.save({ branch: 'B', files: [], summary: 'B', history: 'B body', next: 'B next', conversation_id: 'same' });
     assert.equal(a.connection('same').branch, 'A');
