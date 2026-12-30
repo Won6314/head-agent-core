@@ -156,7 +156,9 @@ export function nextStep({ stage, turn, last, error, taken }, address) {
 
 // ── A contract changed ── Each returns a new one; whether it may be is asked of stateOf before.
 // given: the four of the one who subcontracts; document: the output the document had, taken when none is given.
-// again: of work that ended: {at: when it did, document: the fields its document had, the course too} on the same branch, {branch} of one that was dropped for this one; null else.
+// What marks an output of work that ended among the earlier ones, for whoever opens the file.
+const oldOutput = (again) => (again?.at ? { note: '끝난 일의 아웃풋(지금 것이 아님)' } : {});
+// again: of work that ended: {at: when it did, [OLD_DOCUMENT]: the fields its document had, the course too} on the same branch, {branch} of one that was dropped for this one; null else.
 export function begin({ given, document = '', existing, again = null, by, at }) {
   const said = four(given),
     from = !said.output && document ? 'document' : null;
@@ -168,7 +170,7 @@ export function begin({ given, document = '', existing, again = null, by, at }) 
       by,
       at,
       from,
-      earlier: said.output && document ? [{ output: document, from: 'document', at }] : [],
+      earlier: said.output && document ? [{ output: document, from: 'document', at, ...oldOutput(again) }] : [],
     },
     existing,
     ...(again ? { again } : {}),
@@ -191,7 +193,10 @@ export function correct(c, { given, by, at }) {
       by,
       at,
       from: changed.output ? null : was.from,
-      earlier: [...earlier, ...(blanksOf(was).length < FIELDS.length ? [was] : [])],
+      earlier: [
+        ...earlier,
+        ...(blanksOf(was).length < FIELDS.length ? [{ ...was, ...(changed.output && was.from === 'document' && oldOutput(c.again)) }] : []),
+      ],
     },
   };
 }
@@ -298,8 +303,10 @@ export function forGiver(c, state, { line, upper = '' }) {
     ]);
   return out([...top, ...both(c), ...mergedText(state), ...questionsText(c)]);
 }
+// Named so that whoever opens the file does not take it for the contract of now.
+export const OLD_DOCUMENT = '끝난 일의 문서(지금 것이 아님)';
 const AGAIN =
-  '끝난 일을 다시 맡긴 트랙입니다. 두 글이 다르면 맡긴 쪽이 이번에 적은 것이 지금 것입니다. 사용자 말씀과 어긋나 보이면 합치기 전에 관리자에게 물으세요.';
+  '끝난 일을 다시 맡긴 트랙입니다. 두 글이 다르면 맡긴 쪽이 이번에 적은 것이 지금 것입니다. 끝난 일의 설명에 있던 값은 사용자 말씀이 아닙니다. 따옴표로 옮겨진 사용자 말씀과 어긋나 보일 때만 합치기 전에 관리자에게 물으세요.';
 // For the one who took it, and whoever else is on the branch. held: whether the branch has a line; without one nothing is
 // kept back any more. seated: whether this conversation is the one on that line.
 export function forTaker(c, state, { line, held, seated }) {
