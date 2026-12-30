@@ -69,6 +69,13 @@ export const crashedSince = (project, tf, ref, since) =>
     (e) => e.event === '이상 종료' && e.conversation === address(ref) && (!since || Date.parse(e.at) > Date.parse(since.at)),
   );
 
+// What a contract that begins again and was not agreed on yet says of that ({at} or {branch}, core/contract.mjs begin), when the
+// conversation does not know of it; null else.
+export function startsAgain(found, since) {
+  const { again, given } = found?.contract || {};
+  return again && !found.state.everAgreed && (!since || Date.parse(given.at) > Date.parse(since.at)) ? again : null;
+}
+
 const SHOWN = 10;
 const CLOSINGS = ['닫음', '이상 종료', '내보냄'];
 const CLOSED_BY = { 마감: '일을 마치고 닫음', 기다림: '기다리려고 닫음', '갈아 끼움': '다른 대화로 바꾸며 닫음' };
@@ -121,7 +128,7 @@ function contractLine(project, { session, branch }, since, { begun, ended, befor
   return `- 계약: ${line}. ${said}. 문서: ${file}`;
 }
 // What a conversation brought back is told first. member: its line now; was: the track it was on ({session, branch}); since:
-// knewUntil; begun: a contract begins; ended: the branch had been closed; crashed: it had died; place: what a member is told.
+// knewUntil; begun: a contract begins (startsAgain: one that began before it was told so); ended: the branch had been closed; crashed: it had died; place: what a member is told.
 export function firstMessage(project, tf, { member, was, why, since, begun, ended, crashed, prompt, place }) {
   const time = clock(locations(project).timezone),
     dir = path.join(locations(project).topics, validName(was.session)),
@@ -137,7 +144,7 @@ export function firstMessage(project, tf, { member, was, why, since, begun, ende
     `${knew}${closedLine(project, tf, address(member))} 마지막 턴 뒤에 바뀐 것이 있을 수 있습니다. 기억하는 상황과 아래가 다르면 아래가 맞습니다.`,
     `- 트랙: ${member.session}/${member.branch}`,
     `- 지금 관리자: ${address(managerNow(allTfs(project), tf))}. 보고는 이 주소로만 합니다.`,
-    contractLine(project, member, since, { begun, ended, before: another ? was.branch : '' }),
+    contractLine(project, member, since, { begun, ended, before: another ? was.branch : startsAgain(contractOf(project, member), since)?.branch }),
     ...recordLines(project, was, since),
     ...(crashed ? ['- 하던 턴과 백그라운드 일은 끊겼습니다. 어디까지 되었는지 결과부터 확인하세요.'] : []),
     ...(another ? [`- 전의 브랜치 '${was.branch}'은 중단되었습니다. 기록과 문서: ${tilde(path.join(dir, 'history.md'))}, ${tilde(docFile(dir, was.branch))}`] : []),
