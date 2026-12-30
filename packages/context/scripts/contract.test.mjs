@@ -316,15 +316,22 @@ test('a track that ended, subcontracted again: the description of now comes firs
   const { id } = t.spawn('T', { ...GIVEN, output: '비밀 새 아웃풋', prompt: '새 설명' });
   assert.equal(briefing(), `새 설명\n\n${old()}\n\nT 설명\n`);
   assert.match(t.doc('T'), /^\*\*끝난 일의 아웃풋\(지금 것이 아님\)\*\*\n옛 아웃풋$/m);
-  assert.doesNotMatch(t.doc('T'), /^\*\*아웃풋\*\*$/m);
+  for (const row of ['끝난 일의 사용자 말씀(지금 것이 아님):', '끝난 일의 아직 모르는 것(지금 것이 아님):', '**끝난 일의 하지 않을 것(지금 것이 아님)**', '**끝난 일의 과정(지금 것이 아님)**'])
+    assert.ok(t.doc('T').includes(`\n${row}\n`), row);
+  assert.doesNotMatch(t.doc('T'), /^(\*\*(아웃풋|하지 않을 것|과정)\*\*|사용자 말씀:|아직 모르는 것:|처음 받은 설명: .*)$/m);
+  assert.match(t.doc('T'), /^이번에 받은 설명\(맨 앞\): /m);
+  t.refuse(() => t.branch(id, 'create', 'T', TAKEN), /course로 새로/);
   const told = [T.hookText(t.dir, { host: 'claude', id }), t.branch(id, 'contract', 'T'), t.s.load({ name: 's1', branch: 'T', conversation_id: id })].join('\n');
   assert.doesNotMatch(told + t.doc('T') + briefing(), /비밀/);
   assert.match(told, /이번에 받은 설명은/);
   assert.doesNotMatch(told, /맡긴 쪽이 이번에 적은 것이 지금 것입니다/);
-  assert.match(t.branch(id, 'create', 'T', TAKEN), /맡긴 쪽이 이번에 적은 것이 지금 것입니다[^]*비밀 새 아웃풋/);
+  assert.match(t.branch(id, 'create', 'T', { ...TAKEN, course: '새 과정' }), /맡긴 쪽이 이번에 적은 것이 지금 것입니다[^]*비밀 새 아웃풋/);
   t.merge(id, 'T', { output: '새 아웃풋' });
-  assert.equal(readCourse(t.doc('T')).output, '새 아웃풋');
-  assert.doesNotMatch(t.doc('T'), /옛 아웃풋/);
+  const { output, course } = readCourse(t.doc('T'));
+  assert.deepEqual([output, course], ['새 아웃풋', '새 과정']);
+  assert.doesNotMatch(t.doc('T'), /옛 아웃풋|끝난 일의|^과정$/m);
+  // What the document said before is in the contract.
+  assert.deepEqual([t.contract('T').again.document.output, t.contract('T').again.document.course], ['옛 아웃풋', '과정']);
   // One more said of the same work stays with it, and a third time puts another in front.
   t.do('mgr', 'vacate', { role: 'T', discard: true });
   t.again('T', '더할 말');
