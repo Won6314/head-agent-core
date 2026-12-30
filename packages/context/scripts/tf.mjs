@@ -46,13 +46,13 @@ import { registered as agyRegistered } from '../hosts/antigravity/register.mjs';
 import { AGY as AGY_NAME } from '../hosts/antigravity/process.mjs';
 import { appData } from '../hosts/antigravity/wake-key.mjs';
 import * as T from '../core/tf.mjs';
-import { crashedSince, firstMessage, knewUntil, recalled, takenBy } from '../core/tf-recall.mjs';
+import { crashedSince, firstMessage, knewUntil, recalled, startsAgain, takenBy } from '../core/tf-recall.mjs';
 import { ON, askStates, stateName, wakesByTurn } from '../core/conversation-state.mjs';
 import { FIELDS } from '../core/contract.mjs';
 import { backgroundOf, backgroundUnknown } from '../core/self-report.mjs';
 import { closedLast } from '../core/tf-history.mjs';
 import { aimOf, docFile, readCourse } from '../core/branch-doc.mjs';
-import { ABANDONED, isOpen as branchOpen, openAt } from '../core/lifecycle.mjs';
+import { ABANDONED, isOpen as branchOpen, openAt, withBelow } from '../core/lifecycle.mjs';
 import { onTrack, placeOf, sessionFacts, trackFacts } from '../core/tf-track.mjs';
 import {
   binOf,
@@ -458,6 +458,13 @@ function takeOut(who, tf, member, o) {
 }
 const CLOSING_WAIT = 6000;
 const endText = ({ end, into }) => (into ? `${end}: ${into}` : end);
+// The branches still open below a track's own.
+function openUnder(project, { session, branch }) {
+  const { headers = new Map() } = sessionFacts(project, session),
+    all = [...headers].map(([name, { parent, status }]) => ({ name, parent, status })),
+    line = withBelow(all, [branch]);
+  return all.filter((b) => b.name !== branch && line.has(b.name) && branchOpen(b.status)).map((b) => b.name);
+}
 // What came of it, read again from the roster and the branch.
 function takenOut(who, tf, member, leaving, r) {
   const { project } = who,
@@ -465,16 +472,19 @@ function takenOut(who, tf, member, leaving, r) {
     tfs = T.allTfs(project),
     line = T.seated(tfs.find((t) => t.name === tf.name)).find((m) => m.track_id === member.track_id),
     facts = T.trackNow(project, member),
-    place = `${member.session}/${member.branch}`;
+    place = `${member.session}/${member.branch}`,
+    below = facts.closed ? openUnder(project, member) : [],
+    left = below.length ? [`\n아래에 열린 브랜치가 있습니다: ${below.join(', ')}. 이어 맡기거나 끝내세요.`] : [];
   if (line && facts.closed === '')
     return `'${role}'을 내보내지 못했습니다. 그사이 구성원이 저장해 브랜치 '${place}'가 다시 열려 있습니다. 줄은 명단에 그대로이고 대화${line.id ? '도 닫지 않았습니다' : '는 닫았습니다'}.`;
-  if (line && r.busy) return `'${role}'의 브랜치 '${place}'는 끝났고 대화를 닫는 중입니다. 끝나면 줄이 빠집니다.`;
+  if (line && r.busy) return `'${role}'의 브랜치 '${place}'는 끝났고 대화를 닫는 중입니다. 끝나면 줄이 빠집니다.${left.join('')}`;
   if (line)
-    return `'${role}'의 브랜치 '${place}'는 끝났으나 ${T.notClosed(r.unsure)}: ${r.why || line.closing?.why || line.leaving?.why}. 줄은 "닫거나 쉬게 하지 못한 대화"에 남고 관리자의 다음 턴에 다시 닫습니다.`;
+    return `'${role}'의 브랜치 '${place}'는 끝났으나 ${T.notClosed(r.unsure)}: ${r.why || line.closing?.why || line.leaving?.why}. 줄은 "닫거나 쉬게 하지 못한 대화"에 남고 관리자의 다음 턴에 다시 닫습니다.${left.join('')}`;
   const closed = r.act === 'close' || !member.id || Boolean(closedLast(project, addressOf(member))),
     after = [
       ...(facts.closed && facts.open ? [`작업 todo ${facts.open}건은 백로그로 갔습니다.`] : []),
       `다시 볼 때: history --role ${/\s/.test(role) ? JSON.stringify(role) : role}`,
+      ...left,
     ].join(' ');
   if (closed)
     return `'${role}'을 내보냈습니다(${endText(leaving)}). 브랜치 '${place}'를 끝냈고 ${member.id ? `대화를 닫았습니다(${r.how || '이미 닫힘'})` : '대화는 없었습니다'}. ${after}`;
@@ -506,7 +516,10 @@ function letGo(who, tf, member, { end, into, reason }) {
 function recallable({ project }, own, ref, { force, spawn }) {
   const at = `${ref.host}:${ref.id}`,
     there = own && !own.slot,
-    fact = there && T.running(project, own) ? ON : askStates(project, [ref]).get(at),
+    works = !own && T.running(project, ref) ? placeOf(project, ref.host, ref.id) || {} : null;
+  if (works)
+    T.E.E85(`그 대화는 지금 다른 일을 하고 있습니다(${works.session ? `${works.session}/${works.at || works.branch}` : '작업 브랜치 모름'}). 떠 있는 대화를 묶으려면 add입니다.`);
+  const fact = there && T.running(project, own) ? ON : askStates(project, [ref]).get(at),
     { state, resumable, why, moved_to: to } = fact;
   if (there && (state === 'on' || state === 'asleep') && T.untoldOf(own)) return { untold: true };
   if (there && (state === 'on' || state === 'asleep'))
@@ -533,7 +546,8 @@ function recallTarget({ project }, tf, found, own, o) {
   const header = headers.get(branch),
     dropped = header?.status === ABANDONED && !(own && !own.slot);
   if (!header) T.E.E85(noTrack(addressOf(found.ref), session));
-  if (given(o.branch) && !dropped) T.E.E85('--branch는 중단한 브랜치의 대화를 부를 때만 줍니다.');
+  // Said again of one that has the branch it was given already.
+  if (given(o.branch) && !dropped && String(o.branch).trim() !== own?.branch) T.E.E85('--branch는 중단한 브랜치의 대화를 부를 때만 줍니다.');
   if (dropped && !own && !given(o.branch)) T.E.E85('중단한 브랜치는 다시 열리지 않습니다. --branch <새 이름>을 주세요.');
   const target = own ? { session: own.session, branch: own.branch } : { session, branch: dropped ? validName(String(o.branch).trim()) : branch },
     line = own || T.current(tf).find((m) => m.session === target.session && m.branch === target.branch) || null,
@@ -550,15 +564,18 @@ function recallTarget({ project }, tf, found, own, o) {
   };
 }
 
+// What it is to do: what was given before, and what is given now after it; the same said again is not added.
+const prompted = (was, more) => (was && more?.trim() && !`\n${was}`.endsWith(`\n${more.trim()}`) ? `${was.trim()}\n${more.trim()}` : was || more?.trim());
+
 // The first message of a conversation brought back, made of what its line keeps for it (untold) and sent; the line keeps that until
 // it has gone, so that a recall cut off before it is made good by calling it again. Returns the answer. again: it was brought back
-// before; prompt: another one than was given then; notes: what the answer says besides.
+// before; prompt: one more than was given then; notes: what the answer says besides.
 async function tellFirst(who, name, member, { again = false, prompt, notes = '' }) {
   const { project } = who,
     at = addressOf(member),
     tf = T.allTfs(project).find((t) => t.name === name),
     { of: _of, ...kept } = T.untoldOf(member),
-    text = firstMessage(project, tf, { member, ...kept, ...(prompt && { prompt }), place: seatedText(who, tf, member, { goesOn: false }) });
+    text = firstMessage(project, tf, { member, ...kept, prompt: prompted(kept.prompt, prompt), place: seatedText(who, tf, member, { goesOn: false }) });
   let failed;
   for (const wait of [0, 2000, 2000]) {
     if (wait) await deps.pause(wait);
@@ -1100,8 +1117,9 @@ export const actions = {
     const to = recallTarget(who, tf, found, own, o),
       busy = takenBy(project, tf, to.target, ref);
     if (busy) T.E.E86(busy.line, busy.state);
-    // One never told of the time before still knows no more than it did then.
-    const since = own && T.untoldOf(own) ? own.untold.since : knewUntil(project, ref, to.was.session),
+    // One never told of the time before still knows no more than it did then, and is to be told all it was to be then.
+    const kept = own && T.untoldOf(own),
+      since = kept ? kept.since : knewUntil(project, ref, to.was.session),
       store = sessions(project, { host: who.host }),
       draft = draftOf(o),
       drafted = FIELDS.filter((key) => given(draft[key])),
@@ -1114,7 +1132,8 @@ export const actions = {
         T.E.E85(error.message);
       }
     if (plan?.contract.empty.length) T.E.E79(plan.contract.empty, '불러오지');
-    const begun = plan?.contract.kind === 'new',
+    let begun = plan?.contract.kind === 'new' || Boolean(kept?.begun);
+    const fresh = plan?.contract.kind === 'new',
       slot = randomUUID(),
       onTf = (fn) =>
         T.withTf(project, (ctx) => {
@@ -1145,7 +1164,17 @@ export const actions = {
       if (r?.error) throw new Error(`켜지 못했습니다: ${r.error.message}`);
       woken = r?.answer.resumed === true && !r.answer.already && fact.state !== 'on';
       if (to.fresh) store.openTrack({ ...to.target, ...to.wanted, ...draft, plan, prompt, by: addressOf(who), ...(to.was.branch !== to.target.branch && { before: to.was.branch }) });
-      seat = onTf((ctx, again) => T.broughtBack(ctx, again, { slot, ...ref, why, told: { since, prompt, was: to.was, begun, ended: to.ended, crashed: fact.state === 'crashed' || crashedSince(project, tf, ref, since) } }));
+      const again = startsAgain(store.contractOf(to.target), since);
+      begun ||= Boolean(again);
+      const told = {
+        since,
+        prompt: prompted(kept?.prompt, prompt),
+        was: kept?.was || to.was,
+        begun,
+        ended: to.ended || Boolean(kept?.ended || again?.at),
+        crashed: fact.state === 'crashed' || Boolean(kept?.crashed) || crashedSince(project, tf, ref, since),
+      };
+      seat = onTf((ctx, again) => T.broughtBack(ctx, again, { slot, ...ref, why, told }));
       if (!seat) throw new Error('그사이 줄이 바뀌었습니다');
     } catch (error) {
       const shut = woken ? closeConversation(project, tf.name, { ...ref, role }, deps) : null;
@@ -1155,8 +1184,8 @@ export const actions = {
       );
     }
     const notes = [
-      begun ? ' 계약을 새로 맺습니다.' : '',
-      !begun && drafted.length
+      fresh ? ' 계약을 새로 맺습니다.' : '',
+      !fresh && drafted.length
         ? store.contractOf(seat)
           ? DRAFT_UNUSED(drafted, role)
           : ` ${drafted.map((key) => `--${key}`).join('·')}은 쓰지 않았습니다. 이미 있는 줄이고 계약이 없습니다.`

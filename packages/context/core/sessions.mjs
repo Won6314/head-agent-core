@@ -51,7 +51,7 @@ import {
 import * as C from './contract.mjs';
 import { takeBranchNotices } from './branch-notice.mjs';
 import { checkGoal } from './branch-check.mjs';
-import { isOpen, isMerge, openAt, lineageOf, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
+import { isOpen, isMerge, openAt, lineageOf, withBelow, OPEN, CLOSED, ABANDONED } from './lifecycle.mjs';
 import { trailOf } from './trail.mjs';
 import {
   openTodos,
@@ -1053,8 +1053,9 @@ export function sessions(
       const header = doc.headers.get(branch);
       if (!header) throw new Error(`작업 브랜치 '${session}/${branch}'이 없습니다.`);
       if (!isOpen(header.status)) return { result: { already: true } };
-      // The conversation on it went on after that (since): not ended.
-      if (since && doc.own(branch).some((e) => e.conversation === member && !e.behalf && Date.parse(e.timestamp) > Date.parse(since)))
+      // The conversation on it went on after that (since), on it or on a branch below it: not ended.
+      const line = withBelow([...doc.headers].map(([name, { parent }]) => ({ name, parent })), [branch]);
+      if (since && [...line].flatMap((stem) => doc.own(stem)).some((e) => e.conversation === member && !e.behalf && Date.parse(e.timestamp) > Date.parse(since)))
         return { result: { goesOn: true } };
       const lower = belowTrack(project, { session, branch });
       if (lower) TF_REFUSED.E67(lower, '내보내지', '먼저 그 TF를 닫은 뒤 다시 하세요.');

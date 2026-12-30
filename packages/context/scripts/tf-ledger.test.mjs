@@ -615,3 +615,62 @@ test('a conversation being brought back starts: its start hook leaves it on the 
     Object.assign(deps, { sendTo, resumeWith });
   }
 });
+
+test('a track an older core closed and took off its line is in the history as ended, by who closed it and when, once; one it took off open or dropped as taken out', () => {
+  for (const [how, want] of [['끝남', ['마감 claude:A']], ['중단', ['내보냄 claude:A 옛 판이 뺌']], ['열림', ['내보냄 claude:A 옛 판이 뺌']], ['닫는 중', ['마감 claude:A']]]) {
+    const t = working(),
+      files = ['tf.json', 'history.jsonl'].map((name) => path.join(t.dir, '.head/tf/tf1', name)),
+      was = files.map((file) => fs.readFileSync(file, 'utf8')),
+      left = (members) => {
+        // The older core keeps what it does not know, and writes no history.
+        fs.writeFileSync(files[1], was[1]);
+        fs.writeFileSync(files[0], JSON.stringify({ ...JSON.parse(was[0]), members, recent: t.roster().recent }));
+      };
+    if (how === '중단') t.s.branch({ action: 'abandon', branch: 'T', reason: '그만', conversation_id: 'A' });
+    else if (how !== '열림') t.s.save({ branch: 'T', files: [], summary: '끝', history: 'x', recap: '다 했음', conversation_id: 'A' });
+    T.syncTracks(t.dir);
+    if (how === '닫는 중') {
+      left(t.roster().members);
+      T.radarTurn(t.dir, { host: 'claude', id: 'mgr' });
+      fs.writeFileSync(files[0], JSON.stringify({ ...t.roster(), members: [] }));
+    } else left([]);
+    for (const again of [1, 2]) T.radarTurn(t.dir, { host: 'claude', id: 'mgr' }) + T.fillText(t.dir);
+    // Its records are of a clock behind the roster's.
+    const ends = historyOf(t.dir, 'tf1').filter((e) => !['맡김', '대화가 붙음'].includes(e.event));
+    assert.deepEqual(ends.map((e) => [e.event, e.conversation, e.how].filter(Boolean).join(' ')), want, how);
+    if (want[0].startsWith('마감')) {
+      const [e] = ends;
+      assert.deepEqual([e.by, e.reason, e.late, e.record.at === e.at], [{ who: 'member', address: 'claude:A' }, '다 했음', true, true], how);
+    }
+  }
+});
+
+test('a conversation that died before its first message went: called again, that message has all it was to say, the new prompt after the one before', async () => {
+  const { sendTo, pause } = deps;
+  try {
+    for (const [end, more] of [['끝남', {}], ['그만둠', { branch: 'T2' }]]) {
+      const t = working({ contract: true }),
+        env = environment(t.dir, 'tf_state', 'tf_resume', 'tf_close'),
+        sent = [],
+        recall = (o) => t.do('mgr', 'recall', { conversation: 'claude:A', why: '다시', ...DRAFT, ...more, ...o }),
+        ok = { close: { A: { ok: true, closed: true } }, resume: { A: { ok: true, resumed: true } } };
+      env.says({ ...ok, state: { A: { state: 'closed', resumable: true } } });
+      t.out({ end });
+      deps.pause = async () => {};
+      deps.sendTo = async () => {
+        throw new Error('닿지 않음');
+      };
+      await recall({ prompt: '꼭 할 일 X' });
+      env.says({ ...ok, state: { A: { state: 'crashed', resumable: true } } });
+      deps.sendTo = async (_project, _to, text) => void sent.push(text);
+      const said = await recall({ prompt: '더할 일 Y' });
+      assert.match(said, /합친 글에 옛 값이 섞이기 쉬우니/, end);
+      assert.match(sent[0], /계약을 새로 맺습니다\. [^\n]*옛것입니다/, end);
+      assert.match(sent[0], /이 트랙의 기록: [1-9]/, end);
+      assert.match(sent[0], /이어서 할 일: 꼭 할 일 X\n더할 일 Y/, end);
+      assert.equal(/전의 브랜치 'T'은 중단되었습니다/.test(sent[0]), end === '그만둠');
+    }
+  } finally {
+    Object.assign(deps, { sendTo, pause });
+  }
+});

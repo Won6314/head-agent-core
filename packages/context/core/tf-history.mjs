@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { connectedTranscript, locations, noSymlink, optionalRead, parsePreviousRef, readLoose, validName } from './storage.mjs';
 import { contractFile } from './contract.mjs';
-import { isMerge } from './lifecycle.mjs';
+import { ABANDONED, isMerge } from './lifecycle.mjs';
 import { endingOf, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { recordOf as claudeRecord } from '../hosts/claude/turn.mjs';
 import { recordOf as codexRecord } from '../hosts/codex/turn.mjs';
@@ -98,15 +98,40 @@ function changes(was, now, why) {
   return out.sort((x, y) => ORDER.indexOf(x.event) - ORDER.indexOf(y.event));
 }
 const TOOL = { who: 'tool' };
-// What an older core changed, told of the lines as they are on disk: when only where the line itself says it.
-function lateChanges(tf, disk) {
+const managersOf = (tf) => new Set([keyOf(tf.manager), ...(tf.manager?.previous || []).map((p) => keyOf(parsePreviousRef(p, tf.manager.host)))]);
+const givenOut = (events, id) => events.find((e) => e.track_id === id && e.event === '맡김')?.at;
+// Whether recent says that a line given out at `since` was let go.
+const letGoSince = (tf, line, since) =>
+  (tf.recent || []).some((r) => {
+    const said = saidRecent(r);
+    return said?.event === '내보냄' && said.role === line.role && (!said.session || samePlace(said, line)) && !(Date.parse(r.at) < Date.parse(since));
+  });
+// How the branch of a line history knows was closed, for one an older core ended or took off: {by, reason, at}, or null when it is
+// not closed, or the line is off it (gone) for another reason: its branch was dropped, or recent says that it was let go.
+function endedLate(project, tf, id, gone) {
+  const was = tf.logged[id],
+    end = was.branch ? endingOf(sessionFacts(project, was.session), was) : null;
+  if (!end) return null;
+  const dropped = () => sessionFacts(project, was.session).headers.get(was.branch).status === ABANDONED;
+  if (gone && (dropped() || letGoSince(tf, was, givenOut(eventsOf(project, tf.name), id)))) return null;
+  return { by: end.by ? { who: managersOf(tf).has(end.by) ? 'manager' : 'member', address: end.by } : TOOL, reason: end.text, at: end.since };
+}
+// What an older core changed, told of the lines as they are on disk: when only where the line itself, or how its branch was closed,
+// says it. Whether the conversation of one that ended was closed is not known.
+function lateChanges(project, tf, disk) {
   const at = {
     맡김: ({ how }, { added }) => (how ? null : added),
     '기다리기 시작함': ({ line }) => line.waiting.at,
     닫음: (e) => e.at,
-    마감: (_e, { ended }) => ended,
+    마감: (e, times) => e.at || times?.ended,
   };
-  return changes(tf.logged || {}, disk.shapes, (id) => ({ by: TOOL, out: tf.logged?.[id]?.leaving ? {} : { how: '옛 판이 뺌' } })).map((e) => ({
+  const why = (id) => {
+    const was = tf.logged?.[id],
+      now = disk.shapes[id],
+      end = was && !was.ended && !was.leaving && (!now || now.ended) ? endedLate(project, tf, id, !now) : null;
+    return { by: TOOL, out: was?.leaving ? {} : { how: '옛 판이 뺌' }, ...(end && { end }) };
+  };
+  return changes(tf.logged || {}, disk.shapes, why).map((e) => ({
     ...e,
     at: at[e.event]?.(e, disk.times[e.track_id]) || null,
     late: true,
@@ -182,7 +207,7 @@ export function log(project, tf, { disk = { shapes: {}, times: {} }, why, at }) 
   const waiting = append(project, tf.name, tf.outbox || []) ? [] : tf.outbox;
   for (const m of lines(tf)) m.track_id ||= randomUUID();
   const now = shapesOf(tf, disk.shapes),
-    events = [...lateChanges(tf, disk), ...changes(disk.shapes, now, why).map((e) => ({ ...e, at: e.at || at }))];
+    events = [...lateChanges(project, tf, disk), ...changes(disk.shapes, now, why).map((e) => ({ ...e, at: e.at || at }))];
   tf.logged = now;
   tf.outbox = [...waiting, ...events.map((e) => written(project, tf, e))];
   return () => append(project, tf.name, tf.outbox);
@@ -236,7 +261,7 @@ export function workedOn(project, { session, branch = null, legacy }, conversati
 function fillable(project, tf) {
   const known = eventsOf(project, tf.name),
     now = lines(tf),
-    managers = new Set([keyOf(tf.manager), ...(tf.manager?.previous || []).map((p) => keyOf(parsePreviousRef(p, tf.manager.host)))]),
+    managers = managersOf(tf),
     found = [],
     unread = new Set();
   const conversationsOf = (m) => [...new Set((m.previous || []).map((p) => keyOf(parsePreviousRef(p, m.host))).filter(Boolean))];
@@ -299,13 +324,15 @@ function fillable(project, tf) {
       sure = { session, branch },
       // The end of a line still on its way out: its own history tells it.
       leaving = event === '마감' && now.some((m) => (m.leaving || m.closing) && samePlace(m, sure) && !(Date.parse(m.added_at) > Date.parse(r.at))),
+      // The end of one an older core took off that was told as taken out: dropped, or opened again since.
+      asOut = (e) => event === '마감' && e.late && !e.at && !letGoSince(tf, e, givenOut(known, e.track_id)) && !(Date.parse(r.at) < Date.parse(givenOut(known, e.track_id))),
       // Written down as it happened already.
       told = known.some(
         (e) =>
           !e.filled &&
           ['마감', '내보냄'].includes(e.event) &&
           (session ? samePlace(e, sure) : e.role === role) &&
-          (id && e.record ? e.record.id === id : Math.abs(Date.parse(e.at) - Date.parse(r.at)) < 10000),
+          (asOut(e) || (id && e.record ? e.record.id === id : Math.abs(Date.parse(e.at) - Date.parse(r.at)) < 10000)),
       );
     if (leaving) continue;
     if (told) {
@@ -403,8 +430,8 @@ function eventsOf(project, name) {
   for (const e of [...parsed(optionalRead(file)), ...(readLoose(tf)?.outbox || [])]) if (!events.has(e.id)) events.set(e.id, e);
   return [...events.values()];
 }
-// Every event of a TF in the order it happened; one whose time is not known comes right after its track was given out, and not at
-// all when filling in found the time of the same.
+// Every event of a TF in the order it happened; one whose time is not known comes right after its track was given out, the end of
+// the track after all else of it, and not at all when filling in found the time of the same.
 export function historyOf(project, name) {
   const files = ['history.jsonl', 'tf.json'].map((file) => tfPath(project, name, file)),
     version = files.map(versionOf).join('/'),
@@ -414,11 +441,16 @@ export function historyOf(project, name) {
     kind = (e) => JSON.stringify([e.track_id, e.event, e.conversation, e.event === '대화가 바뀜' ? e.previous : null]),
     timed = new Set(events.filter((e) => e.filled && e.at).map(kind)),
     all = events.filter((e) => e.at || !timed.has(kind(e))),
-    given = new Map();
-  for (const e of all) if (e.event === '맡김' && e.at && !given.has(e.track_id)) given.set(e.track_id, e.at);
-  const time = (e) => Date.parse(e.at ?? given.get(e.track_id)) || 0,
+    given = new Map(),
+    latest = new Map(),
+    off = (e) => !e.at && e.event === '내보냄';
+  for (const e of all) {
+    if (e.event === '맡김' && e.at && !given.has(e.track_id)) given.set(e.track_id, e.at);
+    if (e.at && !(Date.parse(latest.get(e.track_id)) > Date.parse(e.at))) latest.set(e.track_id, e.at);
+  }
+  const time = (e) => Date.parse(e.at ?? (off(e) ? latest : given).get(e.track_id)) || 0,
     // The first conversation came with the track.
-    rank = (e) => (!e.at ? 2 : e.event === '맡김' ? 0 : e.event === '대화가 붙음' && e.at === given.get(e.track_id) ? 1 : 3),
+    rank = (e) => (off(e) ? 4 : !e.at ? 2 : e.event === '맡김' ? 0 : e.event === '대화가 붙음' && e.at === given.get(e.track_id) ? 1 : 3),
     sorted = all.sort((a, b) => time(a) - time(b) || rank(a) - rank(b));
   read.set(files[0], { version, events: sorted });
   return sorted;
