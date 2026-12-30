@@ -388,8 +388,13 @@ export const E = {
       `'${role}'을 내보내지 않았습니다. 기한 지난 작업 todo가 ${count}건 있습니다. todo done·defer·drop에 name: "${session}", branch: "${branch}"를 주어 정리한 뒤 다시 하세요.`,
     ),
   E88: (role) => fail('E88', `wait에는 --discard가 없습니다. 바꾸지 않았습니다. vacate --role ${role} --discard를 쓰세요.`),
-  E87: (role, why) =>
-    fail('E87', `'${role}'을 휴면으로 두지 못했습니다: ${why}. 대화는 켜 두었고 관리자의 다음 턴에 다시 합니다.`),
+  E87: (role, { why, unsure }) =>
+    fail(
+      'E87',
+      unsure
+        ? `'${role}'이 휴면이 되었는지 확인하지 못했습니다: ${why}. 관리자의 다음 턴에 다시 맞춥니다.`
+        : `'${role}'을 휴면으로 두지 못했습니다: ${why}. 대화는 켜 두었고 관리자의 다음 턴에 다시 합니다.`,
+    ),
   // Bringing an old conversation back (recall).
   E85: (why) => fail('E85', `불러오지 않았습니다. ${why}`),
   E86: (m, state) =>

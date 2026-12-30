@@ -354,7 +354,7 @@ function restMember(who, o, { close = false } = {}) {
   const key = T.withTf(who.project, (ctx) => T.waitTrack(ctx, mine(ctx, who).tf, member, what, { close }));
   if (!key) T.E.E11(role);
   const r = closeLine(who.project, tf.name, key, { by: deps, who: managerBy(who) });
-  if (!r.done && r.rest) T.E.E87(role, r.why);
+  if (!r.done && r.rest) T.E.E87(role, r);
   if (!r.done)
     T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.');
   if (r.act === 'rest' && r.already && rests) return asleepText;

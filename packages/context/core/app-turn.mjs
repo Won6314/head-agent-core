@@ -246,6 +246,10 @@ export const restWith = (project, command, file, run = spawnSync) =>
 // it is on now, {already:true} it was.
 export const resumeWith = (project, command, file, run = spawnSync) =>
   askWith(project, command, file, { run, timeout: 100000, name: '다시 켜기', known: (a) => a.resumed === true || a.already === true });
+// A command that ended without the answer it was asked for (its time was up, it was cut off, or what it says is that it got none):
+// whether it did what it was asked is not known then (error.unsure). Refused with a reason, it did not.
+const NO_ANSWER = /안에 답하지 않았습니다|답하기 전에 .*끊겼습니다|답을 읽지 못했습니다|ECONNRESET/;
+const unsure = (text) => Object.assign(new Error(text), { unsure: true });
 function askWith(project, command, file, { run, timeout, name, known }) {
   const r = run(command[0], [...command.slice(1), file], {
     cwd: project,
@@ -254,11 +258,12 @@ function askWith(project, command, file, { run, timeout, name, known }) {
     timeout,
     windowsHide: true,
   });
-  if (r.error?.code === 'ETIMEDOUT') return { error: new Error(`${name} 명령이 ${timeout / 1000}초 안에 답하지 않았습니다`) };
+  if (r.error?.code === 'ETIMEDOUT') return { error: unsure(`${name} 명령이 ${timeout / 1000}초 안에 답하지 않았습니다`) };
   if (r.error) return { error: r.error };
   if (r.status !== 0) {
     const said = String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean).pop();
-    return { error: new Error(said || (r.signal ? `${name} 명령이 멈췄습니다(${r.signal})` : `${name} 명령이 ${r.status}로 끝났습니다`)) };
+    if (said && !NO_ANSWER.test(said)) return { error: new Error(said) };
+    return { error: unsure(said || (r.signal ? `${name} 명령이 멈췄습니다(${r.signal})` : `${name} 명령이 ${r.status}로 끝났습니다`)) };
   }
   const last = String(r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop();
   try {
@@ -267,7 +272,7 @@ function askWith(project, command, file, { run, timeout, name, known }) {
   } catch {
     /* told below */
   }
-  return { error: new Error(`${name} 명령의 답을 읽지 못했습니다: ${last || '(빈 답)'}`) };
+  return { error: unsure(`${name} 명령의 답을 읽지 못했습니다: ${last || '(빈 답)'}`) };
 }
 // One command of the project asked about a member's conversation, by the request file it is given.
 function askAbout(project, tf, { role, host, id }, op, command, ask, more = {}) {
@@ -309,12 +314,12 @@ export function closeConversation(project, name, member, by = {}, who = 'manager
   return { closed: true, how: '도는 프로세스가 없음' };
 }
 // The conversation of a line at rest put to sleep, where the project has a command for it and its app sleeps: {already: whether
-// it slept before}; {why} when that failed, and it is left on; false: it is to be closed.
+// it slept before}; {why} when that failed, and it is left on (unsure: or sleeps, not known); false: it is to be closed.
 function putToSleep(project, name, member, by = {}) {
   const command = tfRestCommand(project, member.host);
   if (!command) return false;
   const { error, answer } = askAbout(project, name, member, 'rest', command, by.restWith || restWith);
-  if (error) return { why: error.message };
+  if (error) return { why: error.message, unsure: Boolean(error.unsure) };
   if (answer.rested !== true) return false;
   keepState(project, name, member, 'asleep');
   return { already: answer.already === true };
@@ -333,7 +338,7 @@ export const finishLeaving = (project, { session, branch, role, host, id, leavin
   sessions(project, { host: by.split(':')[0] }).finishTrack({ session, branch, end, reason, into, role, member: address({ host, id }), by });
 // One try at a line being closed (core/tf.mjs closingKey), decided anew. One being taken out whose branch is not ended
 // yet has that done first; once it is, a branch opened again is another's work and stays. {done: true, act, how?, already?} when it is over with;
-// {done: false, why, held?, rest?}: rest, it could not be put to sleep; held, waiting a moment does not help (the reason is on the line already).
+// {done: false, why, held?, rest?, unsure?}: rest, it could not be put to sleep (unsure: whether it was is not known); held, waiting a moment does not help (the reason is on the line already).
 function tryClose(project, name, key, by, who) {
   const lineNow = () => {
     syncTracks(project, { tf: name });
@@ -357,7 +362,7 @@ function tryClose(project, name, key, by, who) {
   }
   const decision = closeDecision(project, row);
   const asleep = decision.act === 'close' && row.closing.kind === 'wait' && !row.closing.close && putToSleep(project, name, row, by);
-  if (asleep?.why) return { done: false, rest: true, why: asleep.why };
+  if (asleep?.why) return { done: false, rest: true, why: asleep.why, unsure: asleep.unsure };
   if (asleep)
     // Its branch ended while it was put to sleep: it is closed after all.
     return settle(project, name, row, { act: 'rest' }, who) === false ? tryClose(project, name, key, by, who) : { done: true, act: 'rest', already: asleep.already };
