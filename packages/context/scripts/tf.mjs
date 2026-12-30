@@ -16,6 +16,8 @@
 //            --answer N --text T | --reopen WHAT   (alone: both sides and the merged one; the four: this side, before the other is in)
 //   board --part P … · status [--key K | --role R]
 //   address <R|관리자>   (R: a line's name, its <session>/<branch>, or a work branch no other line has)
+//   history [--name N] [--role R | --conversation ADDR | --track ID] [--all]   (what happened to the tracks of a TF, open or
+//         closed; any conversation of the project)
 //   marks [--name N] · told --name N (--key K | --role R) [--via X]   (any conversation of the project, 0.10.4)
 // It finds the conversation itself (the nearest app among its ancestors and the conversation id
 // that app gives its shell) and the project: the folder the app recorded for that conversation (the
@@ -136,16 +138,18 @@ export function caller({
 // choices, its items decided together, its or a member line's grounds), --settles, --unknown and --target (what an ask
 // settles, what is not known, what is approved by looking at it), --words, --unknown and --exclusions (of a contract) may
 // be given more than once; their values are
-// kept as a list then. --off and --discard take no value. Keys may have a hyphen (--check-at).
+// kept as a list then. --off, --discard and --all of history take no value. Keys may have a hyphen (--check-at).
 const MANY = new Set(['close', 'keep', 'member', 'option', 'item', 'ref', 'settles', 'unknown', 'target', 'words', 'exclusions']);
 const FLAGS = new Set(['off', 'discard']);
+// --all is a choice with close, and nothing else with history.
+const isFlag = (action, name) => FLAGS.has(name) || (action === 'history' && name === 'all');
 function parse(argv) {
   const [action, ...rest] = argv;
   const options = {},
     words = [];
   for (let i = 0; i < rest.length; i++) {
     const m = /^--([a-z][a-z-]*)$/.exec(rest[i]);
-    if (m && FLAGS.has(m[1])) options[m[1]] = true;
+    if (m && isFlag(action, m[1])) options[m[1]] = true;
     else if (m) {
       const value = rest[i + 1] ?? '';
       options[m[1]] = MANY.has(m[1]) && Object.hasOwn(options, m[1]) ? [options[m[1]], value].flat() : value;
@@ -160,10 +164,14 @@ const connected = (project, host, id) => {
   const bound = store.connection(id);
   return bound?.session && store.names().includes(bound.session) ? bound : null;
 };
+// Who makes a change, for the history of the tracks.
+const managerBy = (who) => ({ who: 'manager', address: addressOf(who) });
+const memberBy = (who) => ({ who: 'member', address: addressOf(who) });
 // ②-0 4: the TF a management action works on, the one this conversation manages: {tf, seat: its place as a member of
 // another, or null}. None: E69 when it left the track that TF is below, E4 for a member only, E5 for a closed one, else
 // E16 (more: what E4 and E16 say after it).
 function mine(ctx, who, more) {
+  ctx.by = managerBy(who);
   T.reclaim(ctx, who);
   const { manages, member, waits, closed } = T.seatsOf(ctx.tfs, who.host, who.id);
   if (manages) return { tf: manages, seat: member };
@@ -269,9 +277,9 @@ const contractCommand = (role, rest = '') =>
 const DRAFT_UNUSED = (keys, role) =>
   ` ${keys.map((key) => `--${key}`).join('·')}은 쓰지 않았습니다. 있던 계약에서 이어 가며, 맡긴 쪽의 글을 고치려면 contract --role ${role}입니다.`;
 // The line of a conversation closed meanwhile, if it is still there.
-function removeLine(ctx, tf, was, reason, left) {
+function removeLine(ctx, tf, was, reason, left, how) {
   const member = T.seated(tf).find((m) => m.host === was.host && m.id === was.id && m.role === was.role);
-  if (member) T.removeMember(ctx, tf, member, reason, left);
+  if (member) T.removeMember(ctx, tf, member, reason, left, how);
 }
 // wait --role: refused with nothing changed when its conversation has work not saved or something running; else the
 // line rests and its conversation is closed at once, so a new one can be spawned right after. --discard: closed whatever
@@ -306,7 +314,7 @@ function restMember(who, o) {
   }
   const key = T.withTf(who.project, (ctx) => T.waitTrack(ctx, mine(ctx, who).tf, member, what));
   if (!key) T.E.E11(role);
-  const r = closeLine(who.project, tf.name, key, { by: deps });
+  const r = closeLine(who.project, tf.name, key, { by: deps, who: managerBy(who) });
   if (!r.done)
     T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.');
   if (r.act === 'cancel') T.E.E33(role, '그사이 다시 일하고 있습니다', '줄은 진행으로 두었습니다.');
@@ -339,6 +347,7 @@ export const actions = {
       store = sessions(who.project, { host: who.host });
     let plan;
     const placed = T.withTf(who.project, (ctx) => {
+      ctx.by = memberBy(who);
       const tf = ctx.get(name);
       if (!tf) T.E.E26(name);
       if (tf.status !== 'open') T.E.E5(tf);
@@ -411,7 +420,7 @@ export const actions = {
       const again = mine(ctx, who).tf;
       if (failed.length) {
         // The ones closed are off the roster (their conversations are gone); the rest and the TF stay.
-        for (const c of closed) removeLine(ctx, again, c.member, reason || 'TF 닫기', 'closed');
+        for (const c of closed) removeLine(ctx, again, c.member, reason || 'TF 닫기', 'closed', 'TF 닫음');
         return null;
       }
       return again;
@@ -428,10 +437,10 @@ export const actions = {
     // The ones being closed get one more try; the TF closes whatever comes of it.
     const unclosed = T.pendingClosers(who.project, who).flatMap(({ tf: name, key }) => {
       const m = T.seated(tf).find((x) => x.closing?.key === key);
-      const r = m && (m.closing.kind === 'end' || !left[m.role]) ? closeLine(who.project, name, key, { by: deps }) : { done: true };
+      const r = m && (m.closing.kind === 'end' || !left[m.role]) ? closeLine(who.project, name, key, { by: deps, who: managerBy(who) }) : { done: true };
       return r.done ? [] : [{ member: m, why: r.why }];
     });
-    T.withTf(who.project, (ctx) => T.close(ctx, mine(ctx, who).tf, reason));
+    T.withTf(who.project, (ctx) => T.close(ctx, mine(ctx, who).tf, reason, (m) => (m.id && m.closing?.kind !== 'end' && left[m.role]) || null));
     const kept = workers.filter((m) => left[m.role] === 'kept');
     const lines = [
       `관리 TF '${done.title}'을 닫았습니다. 구성원은 모두 명단에서 풀렸고 현황판은 닫힘으로 남습니다.`,
@@ -566,7 +575,10 @@ export const actions = {
     if (worked) T.E.E56(new Date(at).toISOString());
     if (!track.todo.due) T.E.E58(member);
     if (track.todo.overdue) T.E.E59(member, track.todo.overdue);
-    const key = T.withTf(who.project, (ctx) => T.waitTrack(ctx, ctx.get(tf.name), member, what));
+    const key = T.withTf(who.project, (ctx) => {
+      ctx.by = memberBy(who);
+      return T.waitTrack(ctx, ctx.get(tf.name), member, what);
+    });
     if (!key) T.E.E16();
     return `쉬기로 적었습니다: '${member.role}', 기다리는 것: ${what}, 가장 이른 기한 ${track.todo.due}. 이 턴이 끝나면 이 대화가 닫히고 줄은 기다림으로 남습니다. 다른 일을 더 하면 닫히지 않습니다.`;
   },
@@ -790,6 +802,26 @@ export const actions = {
     const text = T.statusText(who.project, tf, manages && member);
     if (manages) T.seeTf(who.project, tf, who);
     return text;
+  },
+  // What happened to the tracks of a TF: of the one named, else of the one this conversation manages or is a member of. Any
+  // conversation of the project may read it.
+  history(who, o) {
+    const tfs = T.allTfs(who.project),
+      { manages, member, closed } = T.seatsOf(tfs, who.host, who.id),
+      name = given(o.name) ? validName(String(o.name).trim()) : null,
+      tf = name ? tfs.find((t) => t.name === name) : manages || member?.tf || closed;
+    if (name && !tf) T.E.E26(name);
+    if (!tf)
+      throw new T.TfError(
+        'E0',
+        `어느 관리 TF의 이력인지 --name으로 주세요: ${tfs.map((t) => t.name).join(', ') || '(이 프로젝트에 관리 TF가 없습니다)'}.`,
+      );
+    const picks = ['role', 'conversation', 'track'].filter((key) => Object.hasOwn(o, key));
+    if (picks.length > 1) throw new T.TfError('E0', '--role, --conversation, --track 가운데 하나만 줍니다.');
+    for (const key of picks) if (!given(o[key])) T.E.E46(key);
+    const conversation = given(o.conversation) ? addressOf(target(who.project, String(o.conversation).trim())) : undefined;
+    const text = (key) => (given(o[key]) ? String(o[key]).trim() : undefined);
+    return T.historyText(who.project, tf, { role: text('role'), track: text('track'), conversation, all: Boolean(o.all) });
   },
   address(who, o, words) {
     const asked = String(words[0] ?? o.role ?? '').trim();

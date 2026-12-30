@@ -289,7 +289,7 @@ export function closeConversation(project, name, member, by = {}) {
 }
 // One try at a line being closed (core/tf.mjs closing.key), decided anew. {done: true, act, how?} when it is over with;
 // {done: false, why, held?}: held, waiting a moment does not help (the reason is on the line already).
-function tryClose(project, name, key, by) {
+function tryClose(project, name, key, by, who) {
   syncTracks(project, { tf: name });
   const row = allTfs(project)
     .filter((tf) => tf.name === name && tf.status === 'open')
@@ -300,24 +300,26 @@ function tryClose(project, name, key, by) {
   const decision = closeDecision(project, row);
   const closed = decision.act === 'close' ? closeConversation(project, name, row, by) : null;
   if (closed && !closed.closed) return { done: false, why: closed.why };
-  settle(project, name, row, decision);
+  settle(project, name, row, decision, who);
   return decision.act === 'hold'
     ? { done: false, held: true, ...decision }
     : { done: true, act: decision.act, how: closed?.how };
 }
-const settle = (project, name, row, decision) =>
+const settle = (project, name, row, decision, who) =>
   withTf(project, (ctx) => {
+    if (who) ctx.by = who;
     const tf = ctx.get(name);
     if (tf) settleClose(ctx, tf, row, decision);
   });
 const CLOSE_AFTER = [500, 1000, 2000, 4000, 8000, 15000, 30000];
 // Close the conversation of a line being closed, now (after: [0]) or once its turn is over; one runner a line. What
-// tryClose last said; a reason it could not be done is left on the line.
-export function closeLine(project, name, key, { by } = {}) {
+// tryClose last said; a reason it could not be done is left on the line. who: who has it closed ({who, address}; none: it
+// closes by itself), for its history.
+export function closeLine(project, name, key, { by, who } = {}) {
   const held = hold(closeBase(project, key));
   if (!held) return { done: false, why: '이미 닫는 중' };
   try {
-    const r = tryClose(project, name, key, by);
+    const r = tryClose(project, name, key, by, who);
     if (!r.done && !r.held) settle(project, name, { closing: { key } }, { act: 'hold', why: r.why });
     return r;
   } finally {

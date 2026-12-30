@@ -5,6 +5,7 @@ import { connectedTranscript, locations, noSymlink } from './storage.mjs';
 import { heldBy } from './lock.mjs';
 import { reportOf } from './self-report.mjs';
 import { today } from './todo.mjs';
+import { closedLast } from './tf-history.mjs';
 import * as claude from '../hosts/claude/turn.mjs';
 import * as codex from '../hosts/codex/turn.mjs';
 import * as antigravity from '../hosts/antigravity/turn.mjs';
@@ -129,8 +130,12 @@ export const ON = local('on');
 // The state as this computer shows it, with nothing asked of the environment that holds conversations.
 export function localState(project, host, id) {
   const held = quiet(() => heldNow(project, host, id));
-  // The Codex shared engine and an Antigravity front process outlive a closed conversation: held is no turn of it.
-  if (turnHeld(project, host, id) || held) return ON;
+  if (turnHeld(project, host, id) || (host === 'claude' && held)) return ON;
+  const end = closedLast(project, `${host}:${id}`);
+  if (end && !(Date.parse(lastTurn(project, host, id)?.ended) > Date.parse(end.at)))
+    return local('closed', { since: end.at, closed: { at: end.at, by: end.by.who } });
+  // Asked after that: the Codex shared engine and an Antigravity front process outlive a closed conversation.
+  if (held) return ON;
   if (wakesByTurn(project, host, id))
     return local('asleep', { since: lastTurn(project, host, id)?.ended || null, resumable: true });
   const lost = terminal(project, host, id) && !quiet(() => filed(project, host, id));
@@ -153,6 +158,8 @@ export const dayOf = (project, iso) =>
   Number.isFinite(Date.parse(iso)) ? today(locations(project).timezone, Date.parse(iso)).slice(5) : '';
 const inside = (...parts) => (parts.some(Boolean) ? `(${parts.filter(Boolean).join(', ')})` : '');
 const closing = (project, { closed, since }) => inside(dayOf(project, closed?.at || since), BY[closed?.by]);
+// Why a conversation was closed, as the history of its track says it.
+const CLOSED_FOR = { 마감: '일을 마치고 ', 기다림: '기다리려고 ', '갈아 끼움': '새 대화로 바꾸며 ' };
 const movedTo = ({ moved_to: to }) => (to ? `${to.host}:${to.id}(${stateName(to.state)})` : '');
 const word = (role) => (/\s/.test(role) ? JSON.stringify(role) : role);
 // The state as the roster shows it; role: the line it is on.
@@ -215,7 +222,7 @@ export async function refusal(project, { host, id, fact, from }) {
       .filter(Boolean)
       .join(' ');
   }
-  if (state === 'closed') return `이 대화는 닫았습니다${closing(project, fact)}. ${NOT_SENT} ${way()}`;
+  if (state === 'closed') return `이 대화는 ${CLOSED_FOR[closedLast(project, `${host}:${id}`)?.how] || ''}닫았습니다${closing(project, fact)}. ${NOT_SENT} ${way()}`;
   if (state === 'crashed') return `이 대화는 이상으로 꺼졌습니다. ${NOT_SENT} ${way()}${fact.resumable === false ? '' : ' 켠 뒤 말을 보내야 이어집니다.'}`;
   return `이 대화가 떠 있지 않고, 닫은 것인지 꺼진 것인지 알 수 없습니다. ${NOT_SENT} ${way()}`;
 }
