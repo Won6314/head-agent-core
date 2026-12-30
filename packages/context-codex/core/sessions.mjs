@@ -546,12 +546,14 @@ export function sessions(
     optionalRead(docFile(directory(session), branch)) ||
     docText(branch, { kind: header.kind || GOAL, aim: header.label || branch, contract: true });
   const contractJson = (where, contract) => ({ file: C.contractFile(where), text: `${JSON.stringify(contract, null, 2)}\n` });
-  const briefing = (where, prompt, fresh) => {
-    const file = C.briefingFile(where);
-    return { file, text: C.briefed(fresh ? '' : optionalRead(file), prompt, dayOf(nowIso())) };
+  const briefing = (where, prompt, { fresh, ended } = {}) => {
+    const file = C.briefingFile(where),
+      text = C.briefed(fresh ? '' : optionalRead(file), prompt, dayOf(nowIso()), { ended: ended && dayOf(ended) });
+    return text ? { file, text } : null;
   };
   // What subcontracting a branch comes to: {kind: 'new' (a contract begins) | 'goOn' (it has one that has not ended),
-  // from, existing: as core/contract.mjs begin, output: the document's, empty: the fields still needed}, or {refusal}.
+  // from, existing: as core/contract.mjs begin, output: the document's, empty: the fields still needed, over: the branch had
+  // been closed (ended: when its contract was, if it had one)}, or {refusal}.
   // Reads only: asked with the roster held, and again inside write.
   const contractPlan = (session, branch, header, draft) => {
     const plan = { kind: 'new', from: null, existing: false, output: '', empty: C.blanksOf(draft) };
@@ -565,6 +567,8 @@ export function sessions(
     return {
       ...plan,
       existing: Boolean(text),
+      over: header.status === CLOSED,
+      ended: c?.ended?.at || null,
       output,
       from: output && own ? 'document' : null,
       empty: plan.empty.filter((key) => key !== 'output' || !output),
@@ -578,19 +582,19 @@ export function sessions(
     if (row !== null) throw new Error(C.BAD_LINE(row));
   };
   // The files of a contract that begins: the one before kept, contract.json, the description, the document. aim: of a
-  // branch declared with it.
-  const beginContract = ({ session, branch, header, plan, draft, prompt, by, aim }) => {
+  // branch declared with it; ended: when the work before on it ended, before: the branch that was dropped for this one.
+  const beginContract = ({ session, branch, header, plan, draft, prompt, by, aim, ended, before }) => {
     const where = whereOf(session, branch),
       was = plan.fresh ? '' : optionalRead(C.contractFile(where)),
-      contract = C.begin({ given: draft, document: plan.output, existing: plan.existing, by, at: nowIso() }),
-      said = prompt && briefing(where, prompt, plan.fresh),
+      contract = C.begin({ given: draft, document: plan.output, existing: plan.existing, again: ended ? { at: ended } : before ? { branch: before } : null, by, at: nowIso() }),
+      said = (prompt || ended) && briefing(where, prompt, { fresh: plan.fresh, ended }),
       text = aim ? docText(branch, aim) : docOf(session, branch, header),
       line = stateText(C.stateOf(contract, text));
     return [
       ...(was ? [{ file: C.keptFile(where, was), text: was }] : []),
       contractJson(where, contract),
       ...(said ? [said] : []),
-      { file: docFile(where.dir, branch), text: contractDoc(text, { line, questions: [], briefing: said?.file }) },
+      { file: docFile(where.dir, branch), text: contractDoc(text, { line, questions: [], briefing: said?.file, ...(ended && { old: contract.given.from !== 'document' }) }) },
     ];
   };
   // The files of a contract gone on with: nothing once it is agreed on.
@@ -802,7 +806,8 @@ export function sessions(
           : c.taken
             ? '이제 두 글이 모두 보입니다. 맡은 쪽이 합칠 차례입니다: branch(action: "contract")로 읽고 merge.'
             : '맡은 쪽이 자기 글을 낼 때까지 보이지 않습니다.';
-        return { next, result: `맡긴 쪽의 글을 적었습니다. ${what}` };
+        // The output of the document was this side's until now.
+        return { next, ...(c.again?.at && c.given.from === 'document' && !next.given.from && { doc: { old: true } }), result: `맡긴 쪽의 글을 적었습니다. ${what}` };
       }
       if (act === 'agree') {
         const last = asked(state);
@@ -1705,7 +1710,7 @@ export function sessions(
     // as it is; opened again when closed. checkTrack decides that and has the goal checked, writing nothing; openTrack
     // writes it (plan: what checkTrack returned; without one, a branch there already, whose line goes on). Both return
     // the decision. A new track begins a contract with the one who subcontracts it (output, words, unknown,
-    // exclusions), or goes on with the one its branch has: contract is contractPlan's; when its `empty` names fields,
+    // exclusions; before: the branch that was dropped, whose work it goes on with), or goes on with the one its branch has: contract is contractPlan's; when its `empty` names fields,
     // the track is not to be opened. prompt: the description, by: that conversation.
     checkTrack({ session, branch, parent, output, words, unknown, exclusions, ...given }) {
       newBranchName(branch);
@@ -1726,7 +1731,7 @@ export function sessions(
       if (why) throw new Error(`목표를 되돌려받았습니다: ${why} 목표를 고쳐 다시 띄우세요.`);
       return { ...found, contract, aim };
     },
-    openTrack({ session, branch, parent, plan, prompt, by, output, words, unknown, exclusions, ...given }) {
+    openTrack({ session, branch, parent, plan, prompt, by, before, output, words, unknown, exclusions, ...given }) {
       return write(session, (doc) => {
         const header = doc.headers.get(branch),
           draft = { output, words, unknown, exclusions },
@@ -1738,7 +1743,18 @@ export function sessions(
         const there = contract.kind === 'goOn' && C.readContract(whereOf(session, branch));
         const files =
           contract.kind === 'new'
-            ? beginContract({ session, branch, header, plan: contract, draft, prompt, by, aim: plan.aim })
+            ? beginContract({
+                session,
+                branch,
+                header,
+                plan: contract,
+                draft,
+                prompt,
+                by,
+                aim: plan.aim,
+                ended: contract.over ? contract.ended || doc.own(branch).at(-1)?.timestamp || header.started : null,
+                before,
+              })
             : there && !there.error
               ? goOnContract({ session, branch, header, contract: there, prompt })
               : [];

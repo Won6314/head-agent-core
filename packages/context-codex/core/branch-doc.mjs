@@ -12,6 +12,8 @@ export const docFile = (dir, name) => path.join(dir, 'branches', `${validName(na
 // What stands for the course in a document opened for another conversation, until the one that does the work writes it.
 export const COURSE_UNWRITTEN = '(아직 쓰지 않음)';
 const OUTPUT = '**아웃풋**',
+  // The same field while it is still that of work that ended, subcontracted again with another output.
+  OLD_OUTPUT = '**끝난 일의 아웃풋(지금 것이 아님)**',
   INPUT = '**인풋**',
   EXCLUSIONS = '**하지 않을 것**',
   COURSE = '**과정**';
@@ -142,7 +144,7 @@ const PLAN_HEADING = '## 일하는 예상 과정',
   LABELS = [WORDS, UNKNOWN, MATERIAL],
   APART = { output: APART_MARK, words: APART_MARK, unknown: APART_MARK, exclusions: APART_MARK };
 // A line that would be read as the start of another field.
-export const isMark = (row) => [OUTPUT, INPUT, EXCLUSIONS, COURSE, ...LABELS].includes(row.trimEnd()) || row.startsWith('## ');
+export const isMark = (row) => [OUTPUT, OLD_OUTPUT, INPUT, EXCLUSIONS, COURSE, ...LABELS].includes(row.trimEnd()) || row.startsWith('## ');
 // The same text with such lines moved in, so that they are read as text.
 const asText = (value) => value.split('\n').map((row) => (isMark(row) ? `  ${row}` : row)).join('\n');
 const plain = (value) => value.replace(/\r\n?/g, '\n').trim();
@@ -203,7 +205,7 @@ function fieldsOf(rows) {
     // The output and the input run together when the heading of the input is gone: its labels begin it then.
     input = find([INPUT], course),
     inputFrom = input ?? find(LABELS, course),
-    marks = { output: find([OUTPUT], course), input: inputFrom, exclusions: find([EXCLUSIONS], course), course },
+    marks = { output: find([OUTPUT, OLD_OUTPUT], course), input: inputFrom, exclusions: find([EXCLUSIONS], course), course },
     starts = Object.values(marks).filter((at) => at !== undefined),
     range = (at, skip = 1) => [at + skip, Math.min(end, ...starts.filter((s) => s > at))];
   return {
@@ -252,8 +254,9 @@ export function readCourse(text) {
 }
 // The document changed, only what is given: line (what follows `계약: `), fields (the merged contract, in the place of
 // what stood there; an input from before contracts goes to the material whole), course, material (after what is
-// there, unless that ends with it), questions ([{n, text, holds, answer}]), briefing (the path of the first description).
-export function contractDoc(text, { line: state, fields, course, material, questions, briefing }) {
+// there, unless that ends with it), questions ([{n, text, holds, answer}]), briefing (the path of the first description),
+// old (whether the output there is that of work that ended: its heading says so).
+export function contractDoc(text, { line: state, fields, course, material, questions, briefing, old }) {
   const end = /\r\n/.test(text) ? '\r\n' : '\n',
     tooled = untooled(text),
     { rows } = tooled,
@@ -265,6 +268,8 @@ export function contractDoc(text, { line: state, fields, course, material, quest
     while (to > from && !rows[to - 1].trim()) to--;
     put(from, to, value);
   };
+  const output = old === undefined ? undefined : fieldsOf(rows)?.output;
+  if (output) put(output[0] - 1, output[0], old ? OLD_OUTPUT : OUTPUT);
   if ((fields || course || material) && !fieldsOf(rows)) put(rows.length, rows.length, `\n${PLAN_HEADING}`);
   if (course) {
     const at = fieldsOf(rows);

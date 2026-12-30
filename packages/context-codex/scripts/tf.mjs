@@ -1143,7 +1143,7 @@ export const actions = {
         throw new Error(`켜졌는지 확인하지 못했습니다: ${r.error.message}${r.asked.state === 'unknown' ? '' : `(지금 상태: ${stateName(r.asked.state)})`}`);
       if (r?.error) throw new Error(`켜지 못했습니다: ${r.error.message}`);
       woken = r?.answer.resumed === true && !r.answer.already && fact.state !== 'on';
-      if (to.fresh) store.openTrack({ ...to.target, ...to.wanted, ...draft, plan, prompt, by: addressOf(who) });
+      if (to.fresh) store.openTrack({ ...to.target, ...to.wanted, ...draft, plan, prompt, by: addressOf(who), ...(to.was.branch !== to.target.branch && { before: to.was.branch }) });
       seat = onTf((ctx, again) => T.broughtBack(ctx, again, { slot, ...ref, why, told: { since, prompt, was: to.was, begun, ended: to.ended, crashed: fact.state === 'crashed' || crashedSince(project, tf, ref, since) } }));
       if (!seat) throw new Error('그사이 줄이 바뀌었습니다');
     } catch (error) {
