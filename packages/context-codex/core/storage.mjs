@@ -257,6 +257,7 @@ export function line(value, label) {
 // backtick paths the graph follows), body and an optional next line. Only branch
 // close/abandon entries carry the tool-written marker lines (status/branch/record/reason)
 // that the graph turns into merge edges and the map shows as one higher-level event.
+// `behalf`, on a record that ended a track in place of the conversation on it: that conversation, or '없음'.
 // `stem` is the work branch the record belongs to, named at the end of its heading (none: main).
 export function entry({
   summary,
@@ -267,6 +268,7 @@ export function entry({
   record,
   reason,
   conversation,
+  behalf,
   files = [],
   stem = 'main',
   timestamp = new Date().toISOString(),
@@ -282,7 +284,7 @@ export function entry({
   next = typeof next === 'string' ? next.trim() : '';
   if (
     typeof history !== 'string' ||
-    /^##[ \t]+\d{4}-\d{2}-\d{2}|^(요약:|상태:|다음:|브랜치:|기록:|이유:|이름표:|참조파일:)/m.test(history)
+    /^##[ \t]+\d{4}-\d{2}-\d{2}|^(요약:|상태:|다음:|브랜치:|기록:|이유:|이름표:|참조파일:|대신 끝냄:)/m.test(history)
   )
     throw new Error('본문에 기록 제목 또는 예약 줄을 넣을 수 없습니다. 참조파일은 files로 줍니다.');
   if (history.split(/[\r\n\u2028\u2029]/).some((l) => l.startsWith(BRANCH_MARKER)))
@@ -290,6 +292,6 @@ export function entry({
   if (stem !== 'main') validName(stem);
   const marker = `${status ? `상태: ${status}\n${branch ? `브랜치: ${validName(branch)}\n` : ''}${record ? `기록: ${record}\n` : ''}${reason ? `이유: ${line(reason, 'reason')}\n` : ''}` : ''}`;
   const refs = files.length ? `참조파일: ${files.map((f) => `\`${f}\``).join(', ')}\n` : '';
-  const conversationLine = conversation ? `대화: ${conversation}\n` : '';
+  const conversationLine = `${conversation ? `대화: ${conversation}\n` : ''}${behalf ? `대신 끝냄: ${line(behalf, 'behalf')}\n` : ''}`;
   return `\n\n## ${timestamp}${stemSuffix(stem)}\n\n요약: ${summary}\n${marker}${conversationLine}${refs}\n${history.trim()}\n${next ? `\n다음: ${next}\n` : ''}\n`;
 }

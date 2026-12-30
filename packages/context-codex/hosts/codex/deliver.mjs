@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import { isMac, socketThere } from '../../core/platform.mjs';
 import { withEngine } from './engine.mjs';
 import { readPresence, engineFrom, queue } from './threads.mjs';
-import { isTerminal, ended } from './turn.mjs';
 import { resumeOrQueue } from '../../core/app-turn.mjs';
+import { refusal, sendGate, wakesByTurn } from '../../core/conversation-state.mjs';
 
 // A message to a Codex conversation of this project, from another conversation (a Claude
 // conversation's SendMessage, or a Codex conversation's send tool). On the shared engine its
@@ -19,11 +19,14 @@ import { resumeOrQueue } from '../../core/app-turn.mjs';
 // take it (no binary, the command fails) it waits in the inbox as before.
 // A conversation run from a terminal (the shared engine or a window's own) whose engine is gone
 // gets it by one command-line turn instead of waiting ('resumed', core/app-turn.mjs); resume: false
-// never takes that branch (a runner handing a message on).
+// never takes that branch (a runner handing a message on). One that cannot take a message (core/conversation-state.mjs
+// sendGate) is refused before anything waits for it.
 // Returns how it went: 'started', 'app-queued', 'resumed' or 'queued'.
 export async function deliverToCodex(project, threadId, text, { from, fromName, resume = true } = {}) {
   const presence = readPresence(project, threadId);
   if (!presence) throw new Error(`이 프로젝트에서 연 Codex 대화가 아닙니다: codex:${threadId}`);
+  const fact = sendGate(project, 'codex', threadId);
+  if (fact) throw new Error(await refusal(project, { host: 'codex', id: threadId, fact, from }));
   const at = engineFrom(presence);
   if (at.mode === 'shared' && socketThere(at.socket)) {
     await withEngine(at, (engine) => sendToThread(engine, { source: from, threadId, prompt: text }));
@@ -37,7 +40,7 @@ export async function deliverToCodex(project, threadId, text, { from, fromName, 
       console.error(`head-context: Codex 대기열에 넣지 못해 편지함에 넣습니다: ${error.message}`);
     }
   }
-  if (resume && isTerminal(presence) && ended(presence)) {
+  if (resume && wakesByTurn(project, 'codex', threadId)) {
     const how = resumeOrQueue(project, 'codex', threadId, { from, from_name: fromName, text });
     if (how) return how;
   }

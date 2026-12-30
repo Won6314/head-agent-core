@@ -5,8 +5,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { atomicJSON, atomicText, readLoose } from './storage.mjs';
-import { tfCloseCommand } from './project.mjs';
-import { hold, heldBy } from './lock.mjs';
+import { tfCloseCommand, tfRestCommand, tfResumeCommand } from './project.mjs';
+import { sessions } from './sessions.mjs';
+import { hold } from './lock.mjs';
+import { heldElsewhere, heldNow, keepState, turnBase, turnHeld, writeOpRequest } from './conversation-state.mjs';
 import { childEnv, isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
 import {
@@ -19,16 +21,18 @@ import {
   seated,
   running,
   syncTracks,
+  address,
   closeDecision,
+  closingKey,
   settleClose,
-  writeCloseRequest,
+  closerOf,
   closeBase,
-  turnBase,
   requestFile,
   memberEnv,
   modelLine,
   resolveMovedAddress,
   movedText,
+  movedSend,
   PLUGIN_ROOT,
 } from './tf.mjs';
 import * as claudeTurn from '../hosts/claude/turn.mjs';
@@ -55,7 +59,7 @@ export const TURN_HEAD = '다른 대화에서 온 메시지:';
 export const turnInput = (messages) => `${TURN_HEAD}\n${messages.map(asMessage).join('\n\n')}`;
 export const ADAPTERS = { claude: claudeTurn, codex: codexTurn, antigravity: agyTurn };
 const nowIso = () => new Date().toISOString();
-export { childEnv };
+export { childEnv, heldNow, turnHeld };
 
 // The app's command: HEAD_CONTEXT_BIN_<CLAUDE|CODEX|AGY> (tests), then PATH, then (Claude) the
 // installer's place, (Codex) the binary the project's newest Codex presence names.
@@ -133,15 +137,6 @@ const waiting = (project, host, id) => {
     return false;
   }
 };
-// A turn of ours runs on this conversation now (its turn lock has a living owner).
-export const turnHeld = (project, host, id) => {
-  try {
-    return heldBy(turnBase(project, host, id));
-  } catch {
-    return false;
-  }
-};
-
 // Where a runner starts: on Linux with a user systemd, in a scope of its own (`systemd-run --user
 // --scope`), so it is not in the process group of whoever started it — stopping that conversation's
 // unit (a holder restarted) would stop the runner and the turn it runs. Without it (no systemd-run,
@@ -232,31 +227,61 @@ export function startWith(project, command, file, run = spawnSync) {
 }
 
 // A TF member's conversation closed by the project's own closer (project.mjs tfCloseCommand, 0.10.4): the command
-// with the request file last ({op:'close', project, tf, role, host, id}), waited for (up to one minute). Exit 0 with
+// with the request file last ({op:'close', project, tf, role, host, id, by: 'manager' | 'tool'}), waited for (up to one minute). Exit 0 with
 // one JSON line on stdout: {closed:true} it closed the conversation, {held:false} it does not hold it (the caller goes
 // on its own way). Otherwise its reason as the last line on stderr (e.g. the conversation is running a turn).
 // {answer} or {error}.
-export function closeWith(project, command, file, run = spawnSync) {
+export const closeWith = (project, command, file, run = spawnSync) =>
+  askWith(project, command, file, { run, timeout: 60000, name: '닫기', known: (a) => a.closed === true || a.held === false });
+// The same for putting it to sleep (project.mjs tfRestCommand; {op: 'rest', ...}, up to a minute and a half): {rested:true} it
+// sleeps now, {supported:false} its app has no sleep, {held:false} it does not hold it.
+export const restWith = (project, command, file, run = spawnSync) =>
+  askWith(project, command, file, {
+    run,
+    timeout: 90000,
+    name: '휴면',
+    known: (a) => a.rested === true || a.supported === false || a.held === false,
+  });
+// The same for turning it on again (project.mjs tfResumeCommand; {op: 'resume', ..., force?}, up to a hundred seconds): {resumed:true}
+// it is on now, {already:true} it was.
+export const resumeWith = (project, command, file, run = spawnSync) =>
+  askWith(project, command, file, { run, timeout: 100000, name: '다시 켜기', known: (a) => a.resumed === true || a.already === true });
+// A command that ended without the answer it was asked for (its time was up, it was cut off, or what it says is that it got none):
+// whether it did what it was asked is not known then (error.unsure). Refused with a reason, it did not.
+const NO_ANSWER = /안에 답하지 않았습니다|답하기 전에 .*끊겼습니다|답을 읽지 못했습니다|ECONNRESET/;
+const unsure = (text) => Object.assign(new Error(text), { unsure: true });
+function askWith(project, command, file, { run, timeout, name, known }) {
   const r = run(command[0], [...command.slice(1), file], {
     cwd: project,
     env: childEnv(),
     encoding: 'utf8',
-    timeout: 60000,
+    timeout,
     windowsHide: true,
   });
+  if (r.error?.code === 'ETIMEDOUT') return { error: unsure(`${name} 명령이 ${timeout / 1000}초 안에 답하지 않았습니다`) };
   if (r.error) return { error: r.error };
   if (r.status !== 0) {
     const said = String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean).pop();
-    return { error: new Error(said || (r.signal ? `닫기 명령이 멈췄습니다(${r.signal})` : `닫기 명령이 ${r.status}로 끝났습니다`)) };
+    if (said && !NO_ANSWER.test(said)) return { error: new Error(said) };
+    return { error: unsure(said || (r.signal ? `${name} 명령이 멈췄습니다(${r.signal})` : `${name} 명령이 ${r.status}로 끝났습니다`)) };
   }
   const last = String(r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop();
   try {
     const answer = JSON.parse(last);
-    if (answer && (answer.closed === true || answer.held === false)) return { answer };
+    if (answer && known(answer)) return { answer };
   } catch {
     /* told below */
   }
-  return { error: new Error(`닫기 명령의 답을 읽지 못했습니다: ${last || '(빈 답)'}`) };
+  return { error: unsure(`${name} 명령의 답을 읽지 못했습니다: ${last || '(빈 답)'}`) };
+}
+// One command of the project asked about a member's conversation, by the request file it is given.
+function askAbout(project, tf, { role, host, id }, op, command, ask, more = {}) {
+  const file = writeOpRequest(project, op, randomUUID(), { op, project, tf, role, host, id, ...more });
+  try {
+    return ask(project, command, file);
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
 }
 
 // Close a member's conversation the way the one holding it can (0.10.4). Never forced: a turn running, or an app or
@@ -266,26 +291,16 @@ export function closeWith(project, command, file, run = spawnSync) {
 //      the conversation it holds (it refuses one running a turn), or says it does not hold it.
 //   3. another process holds it (a terminal, a desktop app): not closed — nothing here stops them.
 //   4. nothing holds it (a command-line conversation between turns): no process to close.
+// The closer keeps what was closed and by whom (who: 'manager', who had it closed, or 'tool', by itself): one closed though
+// it does not hold it is told to it once more (op 'closed').
 // {closed:true, how} | {closed:false, why}. by: what a test puts in place of closeWith and heldNow.
-export function closeConversation(project, name, member, by = {}) {
+export function closeConversation(project, name, member, by = {}, who = 'manager') {
   if (running(project, member)) return { closed: false, why: '명령줄 턴을 돌고 있습니다(그 턴이 끝난 뒤 다시 하세요)' };
   if (!member.id) return { closed: true, how: '아직 대화가 뜨지 않아 닫을 것이 없음' };
   const command = tfCloseCommand(project, member.host);
+  const ask = (op) => askAbout(project, name, member, op, command, by.closeWith || closeWith, { by: who });
   if (command) {
-    const file = writeCloseRequest(project, randomUUID(), {
-      op: 'close',
-      project,
-      tf: name,
-      role: member.role,
-      host: member.host,
-      id: member.id,
-    });
-    let r;
-    try {
-      r = (by.closeWith || closeWith)(project, command, file);
-    } finally {
-      fs.rmSync(file, { force: true });
-    }
+    const r = ask('close');
     if (r.error) return { closed: false, why: r.error.message };
     if (r.answer.closed) return { closed: true, how: '이 프로젝트의 닫기 명령으로 닫음' };
   }
@@ -294,39 +309,85 @@ export function closeConversation(project, name, member, by = {}) {
       closed: false,
       why: '다른 곳(터미널·앱)이 이 대화를 쥐고 있어 이 스크립트가 닫지 못합니다(그 앱에서 닫은 뒤 다시 하세요)',
     };
+  // An older one knows no such request: whatever it answers is no matter.
+  if (command) ask('closed');
   return { closed: true, how: '도는 프로세스가 없음' };
 }
-// One try at a line being closed (core/tf.mjs closing.key), decided anew. {done: true, act, how?} when it is over with;
-// {done: false, why, held?}: held, waiting a moment does not help (the reason is on the line already).
-function tryClose(project, name, key, by) {
-  syncTracks(project, { tf: name });
-  const row = allTfs(project)
-    .filter((tf) => tf.name === name && tf.status === 'open')
-    .flatMap(seated)
-    .find((m) => m.closing?.key === key);
+// The conversation of a line at rest put to sleep, where the project has a command for it and its app sleeps: {already: whether
+// it slept before}; {why} when that failed, and it is left on (unsure: or sleeps, not known); false: it is to be closed.
+function putToSleep(project, name, member, by = {}) {
+  const command = tfRestCommand(project, member.host);
+  if (!command) return false;
+  const { error, answer } = askAbout(project, name, member, 'rest', command, by.restWith || restWith);
+  if (error) return { why: error.message, unsure: Boolean(error.unsure) };
+  if (answer.rested !== true) return false;
+  keepState(project, name, member, 'asleep');
+  return { already: answer.already === true };
+}
+// A conversation on a line turned on again by the project's command: {answer} or {error}; null when it names none. force: one
+// that another replaced too.
+export function resumeConversation(project, name, member, { force = false } = {}, by = {}) {
+  const command = tfResumeCommand(project, member.host);
+  if (!command) return null;
+  const r = askAbout(project, name, member, 'resume', command, by.resumeWith || resumeWith, force ? { force } : {});
+  if (!r.error) keepState(project, name, member, 'on');
+  return r;
+}
+// The work branch of a line the manager takes out (core/tf.mjs takeOut), ended in its name.
+export const finishLeaving = (project, { session, branch, role, host, id, leaving: { end, reason, into, by } }) =>
+  sessions(project, { host: by.split(':')[0] }).finishTrack({ session, branch, end, reason, into, role, member: address({ host, id }), by });
+// One try at a line being closed (core/tf.mjs closingKey), decided anew. One being taken out whose branch is not ended
+// yet has that done first; once it is, a branch opened again is another's work and stays. {done: true, act, how?, already?} when it is over with;
+// {done: false, why, held?, rest?, unsure?}: rest, it could not be put to sleep (unsure: whether it was is not known); held, waiting a moment does not help (the reason is on the line already).
+function tryClose(project, name, key, by, who) {
+  const lineNow = () => {
+    syncTracks(project, { tf: name });
+    return allTfs(project)
+      .filter((tf) => tf.name === name && tf.status === 'open')
+      .flatMap(seated)
+      .find((m) => closingKey(m) === key);
+  };
+  let row = lineNow();
   if (!row) return { done: true, act: null };
   if (row.id && running(project, row)) return { done: false, why: '턴을 돌고 있음' };
+  if (row.leaving && row.closing?.kind !== 'end') {
+    try {
+      finishLeaving(project, row);
+    } catch (error) {
+      return { done: false, why: error.message };
+    }
+    row = lineNow();
+    if (!row) return { done: true, act: null };
+    if (!row.closing) return { done: false, why: '작업 세션 기록을 읽지 못함' };
+  }
   const decision = closeDecision(project, row);
-  const closed = decision.act === 'close' ? closeConversation(project, name, row, by) : null;
+  const asleep = decision.act === 'close' && row.closing.kind === 'wait' && !row.closing.close && putToSleep(project, name, row, by);
+  if (asleep?.why) return { done: false, rest: true, why: asleep.why, unsure: asleep.unsure };
+  if (asleep)
+    // Its branch ended while it was put to sleep: it is closed after all.
+    return settle(project, name, row, { act: 'rest' }, who) === false ? tryClose(project, name, key, by, who) : { done: true, act: 'rest', already: asleep.already };
+  const closed = decision.act === 'close' ? closeConversation(project, name, row, by, closerOf(row, who || { who: 'tool' }).who) : null;
   if (closed && !closed.closed) return { done: false, why: closed.why };
-  settle(project, name, row, decision);
+  settle(project, name, row, decision, who);
   return decision.act === 'hold'
     ? { done: false, held: true, ...decision }
     : { done: true, act: decision.act, how: closed?.how };
 }
-const settle = (project, name, row, decision) =>
+const settle = (project, name, row, decision, who) =>
   withTf(project, (ctx) => {
+    if (who) ctx.by = who;
     const tf = ctx.get(name);
-    if (tf) settleClose(ctx, tf, row, decision);
+    return tf ? settleClose(ctx, tf, row, decision) : true;
   });
 const CLOSE_AFTER = [500, 1000, 2000, 4000, 8000, 15000, 30000];
 // Close the conversation of a line being closed, now (after: [0]) or once its turn is over; one runner a line. What
-// tryClose last said; a reason it could not be done is left on the line.
-export function closeLine(project, name, key, { by } = {}) {
+// tryClose last said, or {done: false, busy: true} while another runner has the line; a reason it could not be done is left on the line. who: who has it closed ({who, address}; none: it
+// closes by itself), for its history.
+export function closeLine(project, name, key, { by, who } = {}) {
   const held = hold(closeBase(project, key));
-  if (!held) return { done: false, why: '이미 닫는 중' };
+  if (!held) return { done: false, busy: true, why: '이미 닫는 중' };
   try {
-    const r = tryClose(project, name, key, by);
+    const r = tryClose(project, name, key, by, who);
     if (!r.done && !r.held) settle(project, name, { closing: { key } }, { act: 'hold', why: r.why });
     return r;
   } finally {
@@ -412,6 +473,9 @@ export async function sendTo(project, address, text, { from = 'head-context', fr
     { redirected, to } = moved;
   if (redirected && to === from) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
   text = movedText(moved, text);
+  return movedSend(moved, () => sendOn(project, to, text, { from, fromName, resume }));
+}
+async function sendOn(project, to, text, { from, fromName, resume }) {
   const host = to.split(':')[0];
   if (host === 'claude') {
     const { claudePeer } = await import('../hosts/claude/peer.mjs');
@@ -453,16 +517,6 @@ async function handOver(project, host, id) {
   }
   t.done();
 }
-// Whether another process holds the conversation now. Claude: a living registry entry not ours;
-// Codex and Antigravity: its presence says its process runs.
-function heldElsewhere(project, host, id, ours) {
-  if (host === 'claude') return claudeTurn.heldNow(id, ours);
-  const presence = host === 'codex' ? codexThreads.readPresence(project, id) : agyThreads.readPresence(project, id);
-  return Boolean(presence) && !ADAPTERS[host].ended(presence);
-}
-// Whether a process (an app, a terminal, an environment's holder) holds the conversation now — a turn runner of
-// ours aside (turnHeld says that).
-export const heldNow = (project, host, id) => heldElsewhere(project, host, id, []);
 // One child to its end: {code, stdout, stderr}. No time limit.
 function runChild(bin, args, { cwd, env }, started) {
   return new Promise((resolve) => {

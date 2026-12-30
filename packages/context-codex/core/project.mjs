@@ -142,6 +142,12 @@ export const tfSpawnCommand = (project, host) => tfCommand(project, 'tf_spawn', 
 // The same for closing a member's conversation (tf_close.<host>, 0.10.4): an environment that holds conversations
 // (e.g. mobile chat) closes the ones it holds (scripts/tf.mjs remove --close, close --close).
 export const tfCloseCommand = (project, host) => tfCommand(project, 'tf_close', host);
+// The same for asking what state conversations are in (tf_state.<host>, core/conversation-state.mjs askStates).
+export const tfStateCommand = (project, host) => tfCommand(project, 'tf_state', host);
+// The same for putting a conversation to sleep until a message wakes it (tf_rest.<host>, core/app-turn.mjs).
+export const tfRestCommand = (project, host) => tfCommand(project, 'tf_rest', host);
+// The same for turning one that is off on again (tf_resume.<host>, core/app-turn.mjs).
+export const tfResumeCommand = (project, host) => tfCommand(project, 'tf_resume', host);
 const tfCommand = (project, key, host) => commandOf(readConfig(files(project).config)[key]?.[host]);
 // The project's own check of a work branch's goal before it is declared (branch_check, core/branch-check.mjs).
 export const branchCheckCommand = (project) => commandOf(readConfig(files(project).config).branch_check);
