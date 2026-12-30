@@ -38,7 +38,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { processOf } from '../core/platform.mjs';
 import { sessions } from '../core/sessions.mjs';
-import { guide, tfResumeCommand, tfSpawnCommand } from '../core/project.mjs';
+import { guide, tfRestCommand, tfResumeCommand, tfSpawnCommand } from '../core/project.mjs';
 import { line, locations, optionalRead, validName } from '../core/storage.mjs';
 import { registry, registryOf, sessionIdForSocket } from '../hosts/claude/process.mjs';
 import { registered as codexRegistered } from '../hosts/codex/register.mjs';
@@ -242,7 +242,8 @@ function target(project, address) {
 const addressOf = (who) => `${who.host}:${who.id}`;
 // What runs outside this process; a test replaces it.
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-export const deps = { startNew, startWith, closeWith, restWith, resumeWith, heldNow, startClosers, sendTo, pause };
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export const deps = { startNew, startWith, closeWith, restWith, resumeWith, heldNow, startClosers, sendTo, pause, sleep };
 
 // 0.10.4 remove: which member, and with --close or --keep what becomes of its conversation. One member, one choice.
 function removal(o) {
@@ -302,7 +303,8 @@ function removeLine(ctx, tf, was, reason, left, how, into) {
 }
 // wait --role and vacate (close): refused with nothing changed when its conversation has work not saved or something
 // running; else the line rests, its conversation asleep, or (close, or an app without sleep) closed at once, so a new one can
-// be spawned right after. One at rest already stays as it is; only what it waits for is written again.
+// be spawned right after. One that rests and sleeps stays as it is; only what it waits for is written again. One that was turned
+// on since is put to sleep again; whether it was cannot always be told, then the command that does it says.
 // --discard: closed whatever it left undone; the line, and a TF below it, stay for the next one.
 function restMember(who, o, { close = false } = {}) {
   const { tf } = T.withTf(who.project, (ctx) => mine(ctx, who));
@@ -314,7 +316,13 @@ function restMember(who, o, { close = false } = {}) {
   if (!member.branch) T.E.E53(role);
   if (T.running(who.project, member)) T.E.E61(role);
   const what = given(o.for) ? line(String(o.for), 'for') : undefined;
-  if (!close && T.isResting(member) && !T.restOver(who.project, member)) {
+  const rests = !close && T.isResting(member) && !T.restOver(who.project, member),
+    { state, answered, source } = rests ? askStates(who.project, [member]).get(addressOf(member)) : {},
+    told = answered || source === 'local';
+  if (rests && told && !['on', 'asleep'].includes(state) && tfRestCommand(who.project, member.host))
+    throw new T.TfError('E0', `'${role}'의 대화는 지금 ${stateName(state)}입니다. 쉬게 할 대화가 없어 바꾸지 않았습니다.`);
+  const asleepText = `'${role}'은 이미 휴면입니다.${what ? ` 기다리는 것: ${what}.` : ''}`;
+  if (rests && (state === 'asleep' || !tfRestCommand(who.project, member.host))) {
     if (what)
       T.withTf(who.project, (ctx) => {
         const { tf } = mine(ctx, who),
@@ -323,7 +331,7 @@ function restMember(who, o, { close = false } = {}) {
         m.waiting = { ...m.waiting, for: what };
         ctx.save(tf);
       });
-    return `'${role}'은 이미 휴면입니다.${what ? ` 기다리는 것: ${what}.` : ''}`;
+    return asleepText;
   }
   const lower = T.belowTrack(who.project, member);
   if (o.discard) {
@@ -349,6 +357,7 @@ function restMember(who, o, { close = false } = {}) {
   if (!r.done && r.rest) T.E.E87(role, r.why);
   if (!r.done)
     T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.');
+  if (r.act === 'rest' && r.already && rests) return asleepText;
   if (r.act === 'rest') return `'${role}'을 휴면으로 두었습니다. 말을 보내면 켜집니다.`;
   if (r.act === 'cancel') T.E.E33(role, '그사이 다시 일하고 있습니다', '줄은 진행으로 두었습니다.');
   if (r.act === 'release') return `'${role}'의 브랜치가 닫혀 있어 줄을 명단에서 뺐습니다. 그 대화는 다른 곳에서 일해 그대로 두었습니다.`;
@@ -412,9 +421,15 @@ function takeOut(who, tf, member, o) {
     if (!over && error instanceof T.TfError) throw error;
     if (!over) throw new T.TfError('E0', `'${role}'을 내보내지 못했습니다: ${error.message}. 명단과 브랜치는 그대로입니다.`);
   }
-  const r = closeLine(project, tf.name, key, { by: deps, who: by });
+  // Another runner may have the line, on its way to closing it: its end is waited for, a few seconds.
+  let r = closeLine(project, tf.name, key, { by: deps, who: by });
+  for (let left = CLOSING_WAIT; r.busy && left > 0; left -= 250) {
+    deps.sleep(250);
+    r = closeLine(project, tf.name, key, { by: deps, who: by });
+  }
   return takenOut(who, tf, member, leaving, r);
 }
+const CLOSING_WAIT = 6000;
 const endText = ({ end, into }) => (into ? `${end}: ${into}` : end);
 // What came of it, read again from the roster and the branch.
 function takenOut(who, tf, member, leaving, r) {
@@ -424,10 +439,11 @@ function takenOut(who, tf, member, leaving, r) {
     line = T.seated(tfs.find((t) => t.name === tf.name)).find((m) => m.track_id === member.track_id),
     facts = T.trackNow(project, member),
     place = `${member.session}/${member.branch}`;
-  if (line && line.closing?.kind !== 'end')
+  if (line && facts.closed === '')
     return `'${role}'을 내보내지 못했습니다. 그사이 구성원이 저장해 브랜치 '${place}'가 다시 열려 있습니다. 줄은 명단에 그대로이고 대화${line.id ? '도 닫지 않았습니다' : '는 닫았습니다'}.`;
+  if (line && r.busy) return `'${role}'의 브랜치 '${place}'는 끝났고 대화를 닫는 중입니다. 끝나면 줄이 빠집니다.`;
   if (line)
-    return `'${role}'의 브랜치 '${place}'는 끝났으나 대화를 닫지 못했습니다: ${r.why || line.closing.why}. 줄은 "닫거나 쉬게 하지 못한 대화"에 남고 관리자의 다음 턴에 다시 닫습니다.`;
+    return `'${role}'의 브랜치 '${place}'는 끝났으나 대화를 닫지 못했습니다: ${r.why || line.closing?.why || line.leaving?.why}. 줄은 "닫거나 쉬게 하지 못한 대화"에 남고 관리자의 다음 턴에 다시 닫습니다.`;
   const closed = r.act === 'close' || !member.id || Boolean(closedLast(project, addressOf(member))),
     after = [
       ...(facts.closed && facts.open ? [`작업 todo ${facts.open}건은 백로그로 갔습니다.`] : []),

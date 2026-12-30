@@ -114,7 +114,7 @@ export function firstMessage(project, tf, { member, was, why, since, begun, ende
   return [
     `[관리 TF '${tf.title}'] 이 대화를 다시 불렀습니다. 까닭: ${why}`,
     '',
-    `${knew}${closedLine(project, tf, address(member))} 마지막 턴 뒤에 바뀐 것이 있어 기억하는 상황이 지금과 다를 수 있습니다.`,
+    `${knew}${closedLine(project, tf, address(member))} 마지막 턴 뒤에 바뀐 것이 있을 수 있습니다. 기억하는 상황과 아래가 다르면 아래가 맞습니다.`,
     `- 트랙: ${member.session}/${member.branch}`,
     `- 지금 관리자: ${address(managerNow(allTfs(project), tf))}. 보고는 이 주소로만 합니다.`,
     contractLine(project, member, since, { begun, ended }),

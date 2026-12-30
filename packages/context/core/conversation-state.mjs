@@ -261,6 +261,13 @@ export function keepStates(project, tf, facts) {
   atomicJSON(keptFile(project, tf), now);
   return shown(was) !== shown(now);
 }
+// What a command of the environment just did to one conversation (state: 'on' | 'asleep'), kept as its last answer: what is drawn
+// before the next question says so too.
+export function keepState(project, tf, who, state) {
+  const now = Date.now(),
+    fact = { ...local(state), since: state === 'asleep' ? isoOf(now) : null, resumable: true, asked: now, source: 'command', answered: true };
+  atomicJSON(keptFile(project, tf), { ...keptStates(project, tf), [keyOf(who)]: fact });
+}
 // The state now of a conversation whose last answer is `kept` (none: not asked): an answer from before its last turn
 // ended is an old one.
 export function stateNow(project, host, id, kept) {

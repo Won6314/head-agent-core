@@ -1686,6 +1686,15 @@ export function resolveMovedAddress(project, target, { from } = {}) {
 }
 // The message as it goes to where resolveMovedAddress sends it.
 export const movedText = ({ lead }, text) => (lead ? `${lead}\n\n${text}` : text);
+// The sending of it: a refusal says of which conversation it is when that is the one that took over.
+export async function movedSend({ redirected, lead, to }, send) {
+  try {
+    return await send();
+  } catch (error) {
+    if (redirected && !lead) error.message = error.message.replace(/^이 대화(는|가) /, `이 대화는 새 대화 ${to}로 넘어갔고, 그 대화$1 `);
+    throw error;
+  }
+}
 // A time the person named (--check-at): "YYYY-MM-DD HH:MM[:SS]" is this computer's time; anything else must
 // carry its zone (ISO 8601 with Z or ±hh:mm). Kept as ISO (UTC).
 export function timeOf(value) {
@@ -2213,6 +2222,9 @@ function memberLine(project, m, kept) {
   if (!blocks) return head;
   return [head, ...block('상세', m.detail ? m.detail.split('\n') : []), ...block('근거', refLines(m.refs))].join('\n');
 }
+const stuckLine = (project, m) =>
+  `- ${trackOf(m)} · 대화 ${address(m)} · ${stuckKind(project, m) === 'wait' ? '휴면으로 두지 못함: ' : ''}${stuck(m).why} · 시도 ${stuck(m).tried_at}`;
+const stuckHead = (n) => `## 닫거나 쉬게 하지 못한 대화 (${n})`;
 function statusLines(project, tf, above) {
   const tfs = around(project, tf),
     kept = keptStates(project, tf.name),
@@ -2233,7 +2245,7 @@ function statusLines(project, tf, above) {
   const recent = (tf.recent || []).map(
     (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}, branch: null` : ''}${r.ask ? ` · 안건 전체 ${answeredFile(project, tf, r.ask)}` : ''}`,
   );
-  const closing = unclosed(tf).map((m) => `- ${trackOf(m)} · 대화 ${address(m)} · ${stuckKind(project, m) === 'wait' ? '휴면으로 두지 못함: ' : ''}${stuck(m).why} · 시도 ${stuck(m).tried_at}`);
+  const closing = unclosed(tf).map((m) => stuckLine(project, m));
   return { head, asks, members, recent, closing };
 }
 function joinStatus({ head, asks, members, recent, closing }) {
@@ -2245,7 +2257,7 @@ function joinStatus({ head, asks, members, recent, closing }) {
     ...members,
     `## 최근`,
     ...recent,
-    ...(closing.length ? [`## 닫거나 쉬게 하지 못한 대화 (${closing.length})`, ...closing] : []),
+    ...(closing.length ? [stuckHead(closing.length), ...closing] : []),
   ].join('\n');
 }
 // above ({tf, member}): the reader's place in another TF, when it has one beside this.
@@ -2253,7 +2265,8 @@ export const statusText = (project, tf, above = null) => joinStatus(statusLines(
 // status --key K / --role R: one ask or one current member line, whole (the role as the radar writes it too).
 export function statusItem(project, tf, o) {
   const { item } = marked(tf, o);
-  return given(o.key) ? askLine(item) : memberLine(project, item, keptStates(project, tf.name));
+  if (given(o.key)) return askLine(item);
+  return [memberLine(project, item, keptStates(project, tf.name)), ...(stuck(item) ? [stuckHead(1), stuckLine(project, item)] : [])].join('\n');
 }
 // ── history: what happened to the tracks of a TF, open or closed ──
 const TRACKS_SHOWN = 20;

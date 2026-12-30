@@ -3,7 +3,7 @@ import { registered, callerOf } from './register.mjs';
 import { antigravityLive } from './threads.mjs';
 import { antigravityPeer } from './peer.mjs';
 import { sessionIdForSocket } from '../claude/process.mjs';
-import { resolveMovedAddress, movedText } from '../../core/tf.mjs';
+import { resolveMovedAddress, movedSend, movedText } from '../../core/tf.mjs';
 
 export function serveAntigravity({ peers = [] } = {}) {
   return serve({
@@ -44,7 +44,7 @@ export function serveAntigravity({ peers = [] } = {}) {
           if (!peer) throw new Error(`보낼 곳을 알 수 없습니다: ${target}`);
           return JSON.stringify({
             threadId: target,
-            delivery: await peer.send(target, movedText(moved, prompt), { project, from }),
+            delivery: await movedSend(moved, () => peer.send(target, movedText(moved, prompt), { project, from })),
             ...(moved.redirected ? { redirected_from: rawTarget, note: moved.note } : {}),
           });
         },

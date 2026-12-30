@@ -10,7 +10,7 @@ import { deliverToCodex } from '../hosts/codex/deliver.mjs';
 import { antigravityPeer } from '../hosts/antigravity/peer.mjs';
 import { claudePeer } from '../hosts/claude/peer.mjs';
 import { sessionIdForSocket } from '../hosts/claude/process.mjs';
-import { resolveMovedAddress, movedText } from '../core/tf.mjs';
+import { resolveMovedAddress, movedSend, movedText } from '../core/tf.mjs';
 const [project, rawTo = '', from, fromName] = process.argv.slice(2);
 const say = (answer) => console.log(JSON.stringify(answer));
 
@@ -46,7 +46,7 @@ async function relay() {
     throw new Error('사용법: relay.mjs <project> codex:<thread id> <from> [<from name>]');
   if (!project || !from) throw new Error('project와 from이 필요합니다.');
   if (to === from) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
-  const how = await deliver(to, movedText(moved, text()));
+  const how = await movedSend(moved, () => deliver(to, movedText(moved, text())));
   return {
     delivered: true,
     how,

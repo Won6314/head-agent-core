@@ -8,7 +8,7 @@ import { atomicJSON, atomicText, readLoose } from './storage.mjs';
 import { tfCloseCommand, tfRestCommand, tfResumeCommand } from './project.mjs';
 import { sessions } from './sessions.mjs';
 import { hold } from './lock.mjs';
-import { heldElsewhere, heldNow, turnBase, turnHeld, writeOpRequest } from './conversation-state.mjs';
+import { heldElsewhere, heldNow, keepState, turnBase, turnHeld, writeOpRequest } from './conversation-state.mjs';
 import { childEnv, isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
 import {
@@ -32,6 +32,7 @@ import {
   modelLine,
   resolveMovedAddress,
   movedText,
+  movedSend,
   PLUGIN_ROOT,
 } from './tf.mjs';
 import * as claudeTurn from '../hosts/claude/turn.mjs';
@@ -307,25 +308,31 @@ export function closeConversation(project, name, member, by = {}, who = 'manager
   if (command) ask('closed');
   return { closed: true, how: '도는 프로세스가 없음' };
 }
-// The conversation of a line at rest put to sleep, where the project has a command for it and its app sleeps: true; {why} when
-// that failed, and it is left on; false: it is to be closed.
+// The conversation of a line at rest put to sleep, where the project has a command for it and its app sleeps: {already: whether
+// it slept before}; {why} when that failed, and it is left on; false: it is to be closed.
 function putToSleep(project, name, member, by = {}) {
   const command = tfRestCommand(project, member.host);
   if (!command) return false;
   const { error, answer } = askAbout(project, name, member, 'rest', command, by.restWith || restWith);
-  return error ? { why: error.message } : answer.rested === true;
+  if (error) return { why: error.message };
+  if (answer.rested !== true) return false;
+  keepState(project, name, member, 'asleep');
+  return { already: answer.already === true };
 }
 // A conversation on a line turned on again by the project's command: {answer} or {error}; null when it names none. force: one
 // that another replaced too.
 export function resumeConversation(project, name, member, { force = false } = {}, by = {}) {
   const command = tfResumeCommand(project, member.host);
-  return command && askAbout(project, name, member, 'resume', command, by.resumeWith || resumeWith, force ? { force } : {});
+  if (!command) return null;
+  const r = askAbout(project, name, member, 'resume', command, by.resumeWith || resumeWith, force ? { force } : {});
+  if (!r.error) keepState(project, name, member, 'on');
+  return r;
 }
 // The work branch of a line the manager takes out (core/tf.mjs takeOut), ended in its name.
 export const finishLeaving = (project, { session, branch, role, host, id, leaving: { end, reason, into, by } }) =>
   sessions(project, { host: by.split(':')[0] }).finishTrack({ session, branch, end, reason, into, role, member: address({ host, id }), by });
 // One try at a line being closed (core/tf.mjs closingKey), decided anew. One being taken out whose branch is not ended
-// yet has that done first; once it is, a branch opened again is another's work and stays. {done: true, act, how?} when it is over with;
+// yet has that done first; once it is, a branch opened again is another's work and stays. {done: true, act, how?, already?} when it is over with;
 // {done: false, why, held?, rest?}: rest, it could not be put to sleep; held, waiting a moment does not help (the reason is on the line already).
 function tryClose(project, name, key, by, who) {
   const lineNow = () => {
@@ -353,7 +360,7 @@ function tryClose(project, name, key, by, who) {
   if (asleep?.why) return { done: false, rest: true, why: asleep.why };
   if (asleep)
     // Its branch ended while it was put to sleep: it is closed after all.
-    return settle(project, name, row, { act: 'rest' }, who) === false ? tryClose(project, name, key, by, who) : { done: true, act: 'rest' };
+    return settle(project, name, row, { act: 'rest' }, who) === false ? tryClose(project, name, key, by, who) : { done: true, act: 'rest', already: asleep.already };
   const closed = decision.act === 'close' ? closeConversation(project, name, row, by, closerOf(row, who || { who: 'tool' }).who) : null;
   if (closed && !closed.closed) return { done: false, why: closed.why };
   settle(project, name, row, decision, who);
@@ -369,11 +376,11 @@ const settle = (project, name, row, decision, who) =>
   });
 const CLOSE_AFTER = [500, 1000, 2000, 4000, 8000, 15000, 30000];
 // Close the conversation of a line being closed, now (after: [0]) or once its turn is over; one runner a line. What
-// tryClose last said; a reason it could not be done is left on the line. who: who has it closed ({who, address}; none: it
+// tryClose last said, or {done: false, busy: true} while another runner has the line; a reason it could not be done is left on the line. who: who has it closed ({who, address}; none: it
 // closes by itself), for its history.
 export function closeLine(project, name, key, { by, who } = {}) {
   const held = hold(closeBase(project, key));
-  if (!held) return { done: false, why: '이미 닫는 중' };
+  if (!held) return { done: false, busy: true, why: '이미 닫는 중' };
   try {
     const r = tryClose(project, name, key, by, who);
     if (!r.done && !r.held) settle(project, name, { closing: { key } }, { act: 'hold', why: r.why });
@@ -461,6 +468,9 @@ export async function sendTo(project, address, text, { from = 'head-context', fr
     { redirected, to } = moved;
   if (redirected && to === from) throw new Error('이 대화 자신에게는 보낼 수 없습니다.');
   text = movedText(moved, text);
+  return movedSend(moved, () => sendOn(project, to, text, { from, fromName, resume }));
+}
+async function sendOn(project, to, text, { from, fromName, resume }) {
   const host = to.split(':')[0];
   if (host === 'claude') {
     const { claudePeer } = await import('../hosts/claude/peer.mjs');

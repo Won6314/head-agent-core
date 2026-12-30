@@ -9,6 +9,7 @@ import { sessions } from '../core/sessions.mjs';
 import * as T from '../core/tf.mjs';
 import { historyOf } from '../core/tf-history.mjs';
 import { closeLine, finishLeaving } from '../core/app-turn.mjs';
+import { hold } from '../core/lock.mjs';
 import { startReport, endReport } from '../core/self-report.mjs';
 import { actions, deps } from './tf.mjs';
 import { wakesByTurn } from '../core/conversation-state.mjs';
@@ -434,5 +435,26 @@ test('what was before there was a history, filled in: twice is once; after a fir
       ['마감', null, null, at(20)],
       ['대화가 붙음', 'claude:A', null, saved],
     ], String(first));
+  }
+});
+
+test('a track taken out while another runner has its line: its end is waited for; still not over, it is said to be closing, never that the branch was opened again', () => {
+  const { sleep } = deps;
+  try {
+    for (const over of [true, false]) {
+      const t = working(),
+        key = T.withTf(t.dir, (ctx) => T.waitTrack(ctx, ctx.get('tf1'), t.roster().members[0], '답')),
+        runner = hold(T.closeBase(t.dir, key));
+      deps.sleep = () => {
+        if (over) runner.release();
+      };
+      const said = t.out();
+      if (over) assert.match(said, /^'T'을 내보냈습니다\(끝남\)\. .*대화를 닫았습니다/);
+      else assert.match(said, /^'T'의 브랜치 's1\/T'는 끝났고 대화를 닫는 중입니다/);
+      assert.deepEqual([t.roster().members.length, t.branch(), t.records()], [over ? 0 : 1, '끝남', 2]);
+      if (!over) runner.release();
+    }
+  } finally {
+    deps.sleep = sleep;
   }
 });
