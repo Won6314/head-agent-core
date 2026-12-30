@@ -6,7 +6,7 @@ import { ABANDONED, isMerge } from './lifecycle.mjs';
 import { clock } from './map-view.mjs';
 import { today } from './todo.mjs';
 import { dayOf, lastTurn } from './conversation-state.mjs';
-import { historyOf, partiesOf, recordId } from './tf-history.mjs';
+import { historyOf, partiesOf, recordId, workedOn } from './tf-history.mjs';
 import { ownRecords, sessionFacts } from './tf-track.mjs';
 import { E, address, contractOf, managerNow, allTfs, namedLine, seated, stateOn } from './tf.mjs';
 
@@ -21,8 +21,10 @@ export function recalled(project, tf, { ref, role, track }) {
     lines = seated(tf),
     at = (line, { session, branch, role } = line) => ({ line: line || null, session, branch, role }),
     // Where the conversation itself worked, which on an older line is not always the line's branch: that line is none of its then.
+    // The next one's event says where that one worked.
     ofEvent = (e, who) => {
-      const own = events.findLast((x) => x.track_id === e.track_id && x.branch && x.conversation === who) || e,
+      const its = events.filter((x) => x.track_id === e.track_id && x.conversation === who),
+        own = its.findLast((x) => x.branch) || its.at(-1) || e,
         line = lines.find((m) => m.track_id === e.track_id);
       return at(line && line.session === own.session && line.branch === own.branch ? line : null, own);
     };
@@ -33,7 +35,11 @@ export function recalled(project, tf, { ref, role, track }) {
     if (!on && !last && !had) E.E84(address(ref));
     // One left by a recall cut off: the track it was on before that.
     if (on && !on.slot) return { ref, ...at(on) };
-    return { ref, ...(last ? ofEvent(last, address(ref)) : at(on || had)), ...(on && { line: on }) };
+    const before = () => {
+      const { source: _source, ...place } = workedOn(project, had, address(ref));
+      return at(place.branch === had.branch ? had : null, { ...place, role: had.role });
+    };
+    return { ref, ...(last ? ofEvent(last, address(ref)) : on ? at(on) : before()), ...(on && { line: on }) };
   }
   const line = role && namedLine(tf, role);
   if (role && !line) E.E11(role);

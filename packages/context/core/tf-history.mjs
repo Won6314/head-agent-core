@@ -14,7 +14,7 @@ import { recordOf as agyRecord } from '../hosts/antigravity/turn.mjs';
 //     address?}, tf, track_id, role, session, branch, conversation, previous ('<host>:<id>' or null), record: {id, at} | null
 //     (the track's last one, or the one that closed it), contract, transcript (files, null when not there), how?, reason?,
 //     into?, left?, late? (an older core changed the line; seen afterwards), filled? (put in later from what was kept of the time
-//     before there was a history), source? ('기록': worked out from who left records on the branch)}
+//     before there was a history), source? (what of it was worked out, and from what: GUESSED)}
 // The events come from comparing the roster history last knew with the roster as it is, in the one place that saves a
 // TF (core/tf.mjs withTf); only what a comparison cannot tell (why, by whom, whether a conversation was closed) is handed
 // in by who made the change. For that tf.json keeps:
@@ -191,9 +191,10 @@ export function log(project, tf, { disk = { shapes: {}, times: {} }, why, at }) 
 // ── Filling in what was before ── (scripts/tf.mjs history-fill)
 // From four places: the lines on the roster now; the lines older cores let go (.head/backup/tf-<TF>-before-tracks.json, and
 // the ones still in tf.json that no saving has moved there yet); recent; and the records on the branch of each such track. What a
-// place does not say is not guessed, but for the last: who left a record there was on the track then (source: '기록').
+// place does not say is not guessed, but for the last: who left a record there was on the track then.
 // Before tracks a line was not one branch: where a conversation of before worked is asked of it (workedOn), not of the line.
 // An event's id comes from what it is of, so filling in again adds nothing.
+export const GUESSED = { 기록: '기록에서 짐작', '브랜치: 기록': '브랜치는 기록에서 짐작', '브랜치: 연결 파일': '브랜치는 연결 파일에서 짐작' };
 export const FILLED_FROM = { line: '지금 줄', backup: '백업', recent: '최근', record: '기록' };
 const LEFT = { closed: '대화 닫음', kept: '대화 남김' };
 const LEFT_SAID = Object.fromEntries(Object.entries(LEFT).map(([left, text]) => [text, left]));
@@ -217,19 +218,18 @@ function saidRecent(r) {
     left = LEFT_SAID[rest[0]];
   return { role, ...(track && place(track)), event: '내보냄', how: left && LEFT[left], left, reason: rest.slice(left ? 1 : 0).join(' · '), at: r.at };
 }
-// The work branch a conversation of an older line worked on: {session, branch, from}. By its records in that session: on the
-// line's own branch, else the last one it left while it was on the line; else by its connection file, when that is in the same
-// session; else the line's ('' when it has none).
-export function workedOn(project, { session, branch, added_at, removed_at }, conversation) {
-  const place = (branch, from) => ({ session, branch, from }),
+// The work branch a conversation of a line worked on: {session, branch, source? (GUESSED)}. A line that was a track from the start
+// says it. On an older one (legacy) it is asked of the conversation: the branch of its last record in that session, else the one
+// in its connection file when that is in the same session, else the line's. One that session does not have is not known (null).
+export function workedOn(project, { session, branch = null, legacy }, conversation) {
+  const { headers, entries = [] } = session ? sessionFacts(project, session) : {},
     { host, id } = parsePreviousRef(conversation) || {},
-    { entries = [] } = session ? sessionFacts(project, session) : {},
-    own = entries.filter((e) => e.conversation === conversation && e.stem !== 'main' && !isMerge(e) && !e.behalf),
-    during = own.findLast((e) => Date.parse(e.timestamp) >= Date.parse(added_at) && !(Date.parse(e.timestamp) > Date.parse(removed_at)));
-  if (branch && own.some((e) => e.stem === branch)) return place(branch, 'record');
-  if (during) return place(during.stem, 'record');
+    place = (branch, source) => ({ session, branch: branch && headers && !headers.has(branch) ? null : branch, ...(source && { source }) });
+  if (!legacy) return place(branch);
+  const last = entries.findLast((e) => e.conversation === conversation && e.stem !== 'main' && !isMerge(e) && !e.behalf);
+  if (last) return place(last.stem, '브랜치: 기록');
   const at = host ? placeOf(project, host, id) : null;
-  return at?.branch && at.session === session ? place(at.branch, 'connection') : place(branch ?? null, branch ? 'line' : '');
+  return at?.branch && at.session === session ? place(at.branch, '브랜치: 연결 파일') : place(branch);
 }
 // The events of a TF that can be filled in and its history does not have: {events (not yet written), added and there: how many
 // by where they come from, unread: the sessions that could not be read}.
@@ -269,7 +269,10 @@ function fillable(project, tf) {
   };
   // Given out when there was a history: all of it is there.
   const whole = (id) => known.some((e) => e.track_id === id && e.event === '맡김' && !e.how && !e.late && !e.filled);
-  const tracks = now.map((m) => ({ track_id: m.track_id, line: m, now: true, whole: whole(m.track_id) }));
+  const before = linesBefore(project, tf),
+    // Older still when a conversation came to it since, which makes it a track like any other (core/tf.mjs sit).
+    older = (m) => Boolean(m.legacy) || before.some((x) => x.added_at === m.added_at && x.role === m.role),
+    tracks = now.map((m) => ({ track_id: m.track_id, line: { ...m, legacy: older(m) }, now: true, whole: whole(m.track_id) }));
   for (const track of tracks.filter((t) => !t.whole)) {
     const m = track.line,
       { conv } = shapeOf(m, tf.logged?.[track.track_id]),
@@ -280,10 +283,10 @@ function fillable(project, tf) {
     if (first) say('line', track, '대화가 붙음', { at: m.added_at, conversation: first });
     if (conv && conv !== first) say('line', track, '대화가 붙음', { conversation: conv });
   }
-  for (const m of linesBefore(project, tf)) {
+  for (const m of before) {
     if (now.some((x) => x.added_at === m.added_at && x.role === m.role)) continue;
     const { role, session, branch, added_at } = m,
-      track = { track_id: `f-${hash(tf.name, role, session, added_at)}`, line: { role, session, branch, added_at, removed_at: m.removed_at }, gone: Boolean(m.removed_at) },
+      track = { track_id: `f-${hash(tf.name, role, session, added_at)}`, line: { role, session, branch, added_at, legacy: true }, gone: Boolean(m.removed_at) },
       conversation = m.id ? `${m.host}:${m.id}` : null;
     tracks.push(track);
     begun('backup', track, conversationsOf(m), conversation);
@@ -340,8 +343,10 @@ function fillable(project, tf) {
   }
   const on = new Set(now.map((m) => keyOf(m.id && m)));
   for (const { source, event } of found)
-    if (['line', 'backup'].includes(source) && event.conversation && !on.has(event.conversation))
-      event.line = { ...event.line, ...workedOn(project, event.line, event.conversation) };
+    if (['line', 'backup'].includes(source) && event.conversation && !on.has(event.conversation)) {
+      const { source: from, ...place } = workedOn(project, event.line, event.conversation);
+      Object.assign(event, { line: { ...event.line, ...place } }, from && place.branch && { source: from });
+    }
   return { ...missing(known, found), tracks: new Set(tracks.map((t) => t.track_id)).size, unread: [...unread] };
 }
 // Which of the events found are to go in: not one there already with its time; nor one without a time where there is one of the

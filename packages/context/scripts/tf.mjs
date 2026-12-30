@@ -488,6 +488,9 @@ function recallable({ project }, own, ref, { force, spawn }) {
     T.E.E85('이 프로젝트에는 대화를 다시 켜는 명령(tf_resume)이 없습니다.');
   return { fact };
 }
+// Of one whose work branch is not known, or is not there: what to do instead.
+const noTrack = (at, session) =>
+  `이 대화가 일한 작업 브랜치를 알 수 없어 앉힐 트랙이 없습니다. history --conversation ${at}로 맡았던 일을 보고 새 대화에 맡기세요: spawn --session ${session || '<세션>'} --branch <브랜치> --prompt <첫 지시>.`;
 // Where it goes and what is to be declared there: {line (null: a new one), target: {session, branch}, fresh (a track subcontracted
 // again), wanted (the declaration of a new branch), was: the track it was on, ended}. A branch that was dropped is not opened
 // again: its goal and problem go on under a new name, below the same open branch.
@@ -498,7 +501,7 @@ function recallTarget({ project }, tf, found, own, o) {
   if (error) T.E.E85(`작업 세션 기록을 읽지 못했습니다: ${error}`);
   const header = headers.get(branch),
     dropped = header?.status === ABANDONED && !(own && !own.slot);
-  if (!header) T.E.E85(`작업 브랜치 '${session}/${branch}'의 선언이 없습니다.`);
+  if (!header) T.E.E85(noTrack(addressOf(found.ref), session));
   if (given(o.branch) && !dropped) T.E.E85('--branch는 중단한 브랜치의 대화를 부를 때만 줍니다.');
   if (dropped && !own && !given(o.branch)) T.E.E85('중단한 브랜치는 다시 열리지 않습니다. --branch <새 이름>을 주세요.');
   const target = own ? { session: own.session, branch: own.branch } : { session, branch: dropped ? validName(String(o.branch).trim()) : branch },
@@ -1026,7 +1029,7 @@ export const actions = {
     const own = T.seated(tf).find((m) => addressOf(m) === at) || null;
     if (own && T.closingKey(own)) T.E.E85(T.CLOSING_NOW);
     if (own && T.starting(project, own)) T.E.E18(own.role);
-    if (!found.branch) T.E.E85('이 대화가 맡았던 줄에 작업 브랜치가 적혀 있지 않아 어느 트랙에 앉힐지 정할 수 없습니다.');
+    if (!found.branch) T.E.E85(noTrack(at, found.session));
     const { fact, said } = recallable(who, own, ref, { force: Boolean(o.force), spawn: T.spawnOn(found.line?.role, found) });
     if (said) return said;
     const to = recallTarget(who, tf, found, own, o),

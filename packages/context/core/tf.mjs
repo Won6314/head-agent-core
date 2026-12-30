@@ -2317,7 +2317,7 @@ const eventLine = (e, time, t) =>
     ...(e.branch && !sameTrack(e, t) ? [`브랜치 ${trackOf(e)}`] : []),
     ...(e.record ? [`기록 ${e.record.id}`] : []),
     ...(e.late || e.filled ? ['나중에 채움'] : []),
-    ...(e.source === '기록' ? ['기록에서 짐작'] : []),
+    ...(H.GUESSED[e.source] ? [H.GUESSED[e.source]] : []),
   ].join(' · ')}`;
 // The tracks of a TF, the ones something happened to last first (all: every one of them), or the ones chosen (one of
 // role, conversation, track: the start of its ID) with all that happened to them.
