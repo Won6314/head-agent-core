@@ -328,6 +328,15 @@ export function sendGate(project, host, id, { timeout = ASK } = {}) {
 }
 // The state of one that a message did not reach.
 export const unreached = (project, host, id) => stateOf(project, host, id, ASK);
+// The same for one that left no presence (nothing tells how to reach it), as what its sender is told; '' for one whose state
+// is not known and that no history has.
+export async function refusalUnknown(project, { host, id, from }) {
+  if (!project || !id) return '';
+  const { trackOfConversation, closedTfOf } = await import('./tf.mjs');
+  const fact = unreached(project, host, id);
+  if (fact.state === 'unknown' && !trackOfConversation(project, { host, id }) && !closedTfOf(project, { host, id })) return '';
+  return refusal(project, { host, id, fact, from });
+}
 // What the sender (from: its address) of a message that did not go is told: what became of the conversation, and how its
 // work goes on.
 export async function refusal(project, { host, id, fact, from }) {
@@ -340,7 +349,7 @@ export async function refusal(project, { host, id, fact, from }) {
     { state, moved_to: to } = fact,
     tf = (rest) => `node ${SCRIPT} ${rest}`;
   const spawn = () =>
-    `${spawnAfter(track.role ? word(track.role) : undefined, track, { on: track.on, script: tf('') })}.`;
+    `${spawnAfter(track.role ? word(track.role) : undefined, track, { on: track.on, lost: fact.resumable === false, script: tf('') })}.`;
   const way = () => {
     if (fact.resumable === false) {
       const lost = `다시 켤 수 없습니다${fact.why ? `(${fact.why})` : ''}.`;

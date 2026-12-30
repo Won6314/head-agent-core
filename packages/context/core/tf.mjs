@@ -249,7 +249,7 @@ export const E = {
         : state === 'closed' || state === 'crashed'
           ? `그 대화를 이으려면 recall --role ${m.role} --why <까닭>이고, `
           : '이어 시키려면 그 대화에 보내고, ';
-    fail('E50', `'${m.role}'에는 이미 대화가 있습니다(${m.host}:${m.id}, ${stateName(state)}). ${on}새 대화로 바꾸려면 먼저 vacate --role ${m.role}로 닫으세요.`);
+    fail('E50', `'${m.role}'에는 이미 대화가 있습니다(${m.host}:${m.id}, ${stateName(state)}). ${on}새 대화로 바꾸려면 먼저 vacate --role ${m.role}${resumable === false ? ' --discard' : ''}로 닫으세요.`);
   },
   E51: () =>
     fail(
@@ -419,9 +419,10 @@ export const E = {
 };
 export const spawnOn = (role, track) =>
   role === undefined ? `spawn --session ${track.session} --branch ${track.branch}` : `spawn --role ${role}`;
-// How a line whose conversation cannot take a message goes on from the records; on: that conversation is on it still.
-export const spawnAfter = (role, track, { on, script = '' }) =>
-  `${on ? `${script}vacate --role ${role} 다음 ` : ''}${script}${spawnOn(role, track)} --prompt <첫 지시>`;
+// How a line whose conversation cannot take a message goes on from the records; on: that conversation is on it still; lost: it
+// cannot be turned on again, and what it left unsaved cannot be told.
+export const spawnAfter = (role, track, { on, lost = false, script = '' }) =>
+  `${on ? `${script}vacate --role ${role}${lost ? ' --discard' : ''} 다음 ` : ''}${script}${spawnOn(role, track)} --prompt <첫 지시>`;
 // A conversation that was not closed, as far as is known.
 export const notClosed = (unsure) => (unsure ? '대화가 닫혔는지 확인하지 못했습니다' : '대화를 닫지 못했습니다');
 // The way out for a conversation that is of no use any more; the line and a TF below it stay.
@@ -2044,9 +2045,23 @@ export function askTf(project, tf, timeout = ASK) {
   quietly(() => {
     const facts = askStates(project, asked, { timeout }),
       changed = keepStates(project, tf.name, facts);
-    if (!noteStates(project, tf.name, facts) && changed) drawNow(project, tf.name);
+    if (!noteStates(project, tf.name, facts) && (changed || dueUndrawn(project, tf.name))) drawNow(project, tf.name);
   });
   return allTfs(project).find((t) => t.name === tf.name) || tf;
+}
+// Whether the board as drawn last shows another set of lines to go on with than there is now: a date came, and nothing was saved.
+function dueUndrawn(project, name) {
+  const text = optionalRead(path.join(tfDir(project, name), 'board.js')),
+    due = (rows) => JSON.stringify(rows.filter((r) => r.resume).map((r) => r.track_id));
+  if (!text) return false;
+  const tf = allTfs(project).find((t) => t.name === name);
+  let drawn;
+  try {
+    drawn = due(JSON.parse(text.slice('tfBoard('.length, text.lastIndexOf(');'))).rows);
+  } catch {
+    return false; // not one this draws
+  }
+  return drawn !== due(boardData(project, tf).rows);
 }
 // What the member's report says of its app process, context size, automatic compaction and last error
 // (core/self-report.mjs); null for what is not known.

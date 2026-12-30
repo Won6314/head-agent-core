@@ -325,7 +325,9 @@ function restMember(who, o, { close = false } = {}) {
     told = answered || source === 'local';
   if (rests && told && !['on', 'asleep'].includes(state) && tfRestCommand(who.project, member.host))
     throw new T.TfError('E0', `'${role}'의 대화는 지금 ${stateName(state)}입니다. 쉬게 할 대화가 없어 바꾸지 않았습니다.`);
-  const asleepText = `'${role}'은 이미 휴면입니다.${what ? ` 기다리는 것: ${what}.` : ''}`;
+  // With no date to look again it is one to look at before long.
+  const dated = close || trackFacts(who.project, member).todo?.due ? '' : '\n다시 볼 날짜가 없어 3일 뒤 "내보낼지 볼 것"에 뜹니다. 오래 기다릴 일이면 todo add에 due를 주세요.';
+  const asleepText = `'${role}'은 이미 휴면입니다.${what ? ` 기다리는 것: ${what}.` : ''}${dated}`;
   if (rests && (state === 'asleep' || !tfRestCommand(who.project, member.host))) {
     if (what)
       T.withTf(who.project, (ctx) => {
@@ -362,13 +364,13 @@ function restMember(who, o, { close = false } = {}) {
   if (!r.done)
     T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.', r.unsure);
   if (r.act === 'rest' && r.already && rests) return asleepText;
-  if (r.act === 'rest') return `'${role}'을 휴면으로 두었습니다. 말을 보내면 켜집니다.`;
+  if (r.act === 'rest') return `'${role}'을 휴면으로 두었습니다. 말을 보내면 켜집니다.${dated}`;
   if (r.act === 'cancel') T.E.E33(role, '그사이 다시 일하고 있습니다', '줄은 진행으로 두었습니다.');
   if (r.act === 'release') return `'${role}'의 브랜치가 닫혀 있어 줄을 명단에서 뺐습니다. 그 대화는 다른 곳에서 일해 그대로 두었습니다.`;
   if (r.act === 'finish') return `'${role}'의 대화는 다른 관리 TF의 관리자라 그대로 두고 줄에서만 뗐습니다.`;
   const stays = T.allTfs(who.project).some((t) => t.name === tf.name && T.seated(t).some((m) => m.role === role));
   if (!stays) return `'${role}'의 브랜치가 닫혀 있어 대화를 닫고 줄도 명단에서 뺐습니다.`;
-  return `'${role}'의 대화를 닫았습니다${r.how ? `(${r.how})` : ''}. 이어 가려면 spawn --role ${role} --prompt <첫 지시>입니다.`;
+  return `'${role}'의 대화를 닫았습니다${r.how ? `(${r.how})` : ''}. 이어 가려면 spawn --role ${role} --prompt <첫 지시>입니다.${dated}`;
 }
 
 // The line of a start or a recall that stopped before it was done, emptied: a conversation it had is closed first.
@@ -1087,7 +1089,7 @@ export const actions = {
     if (own && T.closingKey(own)) T.E.E85(T.CLOSING_NOW);
     if (own && T.starting(project, own)) T.E.E18(own.role);
     if (!found.branch) T.E.E85(noTrack(at, found.session));
-    const { fact, said, untold } = recallable(who, own, ref, { force: Boolean(o.force), spawn: T.spawnAfter(found.line?.role, found, { on: Boolean(own && !own.slot) }) });
+    const { fact, said, untold } = recallable(who, own, ref, { force: Boolean(o.force), spawn: T.spawnAfter(found.line?.role, found, { on: Boolean(own && !own.slot), lost: true }) });
     if (said) return said;
     if (untold) return tellFirst(who, tf.name, own, { again: true, ...(prompt && { prompt }) });
     const to = recallTarget(who, tf, found, own, o),

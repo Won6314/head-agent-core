@@ -531,3 +531,35 @@ test('a member that saved on its track after it was to be taken out: its branch 
       assert.deepEqual(t.told(), []);
     }
 });
+
+test('a message to a Codex or Antigravity conversation that left no presence is refused by what became of it; one nobody knows as not found', async () => {
+  const { sendTo } = await import('../core/app-turn.mjs');
+  for (const host of ['antigravity', 'codex']) {
+    const t = working(),
+      env = environment(t.dir, 'tf_state'),
+      config = path.join(t.dir, '.head/config.json'),
+      was = JSON.parse(fs.readFileSync(config, 'utf8')),
+      told = async (id) => sendTo(t.dir, `${host}:${id}`, '말', { from: 'claude:mgr' }).then(() => 'sent', (e) => e.message);
+    was.tf_state[host] = was.tf_state.claude;
+    put(config, JSON.stringify(was));
+    env.says({
+      state: {
+        C: { state: 'closed', closed: { at: '2026-12-30T03:00:00Z', by: 'user' }, resumable: true },
+        M: { state: 'moved', moved_to: { host, id: 'N', state: 'on' }, resumable: true },
+        S: { state: 'asleep', resumable: true },
+        X: { state: 'unknown', resumable: false, why: '대화 파일이 없음' },
+      },
+    });
+    assert.match(await told('C'), /^이 대화는 닫았습니다/);
+    assert.match(await told('M'), new RegExp(`^이 대화는 새 대화로 넘어갔습니다.*${host}:N`));
+    assert.match(await told('S'), /^이 대화는 휴면인데 지금 닿지 않습니다/);
+    assert.match(await told('X'), /찾을 수 없습니다|연 Codex 대화가 아닙니다/);
+    assert.equal(fs.existsSync(path.join(t.dir, '.head/state/inbox')), false);
+    // One the history knows, though its state is not known.
+    t.do('mgr', 'remove', { keep: 'T' });
+    const file = path.join(t.dir, '.head/tf/tf1/history.jsonl');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('claude:A', `${host}:X`));
+    fs.writeFileSync(path.join(t.dir, '.head/tf/tf1/tf.json'), JSON.stringify({ ...t.roster(), outbox: [] }));
+    assert.match(await told('X'), /^이 대화가 떠 있지 않고.*다시 켤 수 없습니다.*기록에서 이으세요/);
+  }
+});
