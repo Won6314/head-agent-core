@@ -906,7 +906,8 @@ export const actions = {
     T.quietly(() => T.syncTracks(who.project));
     let { manages, member, closed } = T.seatsNow(who.project, who);
     if (!manages && !member && !closed) manages = T.withTf(who.project, (ctx) => mine(ctx, who)).tf;
-    const tf = manages || member?.tf || closed;
+    let tf = manages || member?.tf || closed;
+    if (tf.status === 'open' && !given(o.key)) tf = T.askTf(who.project, tf);
     if (manages) deps.startClosers(who.project, T.pendingClosers(who.project, who));
     if (given(o.key) || given(o.role)) return T.statusItem(who.project, tf, o);
     const text = T.statusText(who.project, tf, manages && member);

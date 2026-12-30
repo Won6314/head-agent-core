@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { connectedTranscript, locations, noSymlink } from './storage.mjs';
+import { atomicJSON, connectedTranscript, locations, noSymlink, readLoose, validName } from './storage.mjs';
+import { tfStateCommand } from './project.mjs';
+import { childEnv } from './platform.mjs';
 import { heldBy } from './lock.mjs';
 import { reportOf } from './self-report.mjs';
 import { today } from './todo.mjs';
@@ -17,7 +21,9 @@ import { appData } from '../hosts/antigravity/wake-key.mjs';
 //   fact = {state: 'on' | 'asleep' | 'moved' | 'closed' | 'crashed' | 'unknown', since: ISO | null,
 //           moved_to: {host, id, state} | null, closed: {at, by: 'user' | 'manager' | 'tool'} | null,
 //           resumable: true | false | null (not known), why: why it is not | null,
-//           asked: epoch ms | null, source: 'local', answered: whether the environment holding it answered}
+//           asked: epoch ms | null, source: 'command' | 'local', answered: whether the environment holding it answered}
+// The environment that holds conversations (e.g. mobile chat) says it when the project names its command (.head/config.json
+// tf_state.<host>); what it says is shown as it is.
 // Another program (mobile chat) loads this file from any copy of the plugin and calls wakesByTurn: importing it does
 // nothing by itself, it imports by relative paths only, and never core/tf.mjs, core/app-turn.mjs or the Codex engine.
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'tf.mjs');
@@ -142,6 +148,120 @@ export function localState(project, host, id) {
   return local('unknown', lost ? { resumable: false, why: NO_FILE } : {});
 }
 
+// ── Asked of the environment that holds it ──
+// How long an answer is waited for: at a turn and a start of a manager, and by a command or a send.
+export const ASK_TURN = 1500;
+export const ASK = 5000;
+export const keyOf = ({ host, id }) => `${host}:${id}`;
+// The request a command of the project gets as its last argument (state/turn/<op>-<key>.json, owner-only).
+export function writeOpRequest(project, op, key, request) {
+  const file = turnFile(project, `${op}-${key}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(request, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+  return file;
+}
+const saidLast = (text) => String(text || '').trim().split(/\r?\n/).filter(Boolean).pop();
+// One question to one command: its states, or an error thrown. Killed when the time is up, whatever it does with a signal.
+function askOnce(project, command, conversations, { timeout, run }) {
+  const file = writeOpRequest(project, 'state', randomUUID(), { op: 'state', project, conversations });
+  let r;
+  try {
+    r = run(command[0], [...command.slice(1), file], {
+      cwd: project,
+      env: childEnv(),
+      encoding: 'utf8',
+      timeout,
+      killSignal: 'SIGKILL',
+      windowsHide: true,
+    });
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+  if (r.error) throw r.error.code === 'ETIMEDOUT' ? new Error(`${timeout / 1000}초 안에 답이 없습니다`) : r.error;
+  if (r.status !== 0) throw new Error(saidLast(r.stderr) || `명령이 ${r.signal || r.status}로 끝났습니다`);
+  let answer;
+  try {
+    answer = JSON.parse(saidLast(r.stdout));
+  } catch {
+    /* told below */
+  }
+  if (answer?.ok !== true || !Array.isArray(answer.states)) throw new Error('답을 읽지 못했습니다');
+  return answer.states;
+}
+const timeOf = (value) => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null);
+// One state of an answer as a fact, or null for one that says no state there is.
+function answeredFact(said, asked) {
+  if (!said || !Object.hasOwn(NAME, said.state)) return null;
+  const { state, since, moved_to: to, closed, resumable, why } = said;
+  return {
+    state,
+    since: timeOf(since),
+    moved_to: to?.host && to.id ? { host: to.host, id: to.id, state: to.state } : null,
+    closed: closed ? { at: timeOf(closed.at), by: Object.hasOwn(BY, closed.by) ? closed.by : null } : null,
+    resumable: typeof resumable === 'boolean' ? resumable : null,
+    why: why || null,
+    asked,
+    source: 'command',
+    answered: true,
+  };
+}
+// The states of these conversations ([{host, id}]): Map('<host>:<id>' → fact). Every app with the same command is asked in
+// one call, all of them within the timeout (ms); one whose app has none is told as this computer shows it. What is not
+// answered is unknown, and why goes to stderr. Never asked while a lock is held.
+export function askStates(project, conversations, { timeout = ASK, run = spawnSync } = {}) {
+  const facts = new Map(),
+    calls = new Map(),
+    asked = Date.now(),
+    commands = Object.fromEntries([...new Set(conversations.map((c) => c.host))].map((host) => [host, tfStateCommand(project, host)]));
+  for (const { host, id } of conversations) {
+    const command = commands[host];
+    if (!command) {
+      facts.set(keyOf({ host, id }), localState(project, host, id));
+      continue;
+    }
+    const call = JSON.stringify(command);
+    calls.set(call, [...(calls.get(call) || []), { host, id }]);
+  }
+  for (const [call, group] of calls) {
+    let states = [];
+    try {
+      const left = asked + timeout - Date.now();
+      if (left <= 0) throw new Error(`${timeout / 1000}초 안에 답이 없습니다`);
+      states = askOnce(project, JSON.parse(call), group, { timeout: left, run });
+    } catch (error) {
+      console.error(`head-context: 대화의 상태를 묻지 못했습니다: ${String(error.message).replace(/[\r\n]+/g, ' ')}`);
+    }
+    for (const who of group) {
+      const said = states.find((s) => s?.host === who.host && s.id === who.id);
+      facts.set(keyOf(who), answeredFact(said, asked) || local('unknown', { asked, source: 'command' }));
+    }
+  }
+  return facts;
+}
+const stateOf = (project, host, id, timeout) => askStates(project, [{ host, id }], { timeout }).get(keyOf({ host, id }));
+
+// The last answers for one TF (.head/state/tf-state/<TF>.json, {'<host>:<id>': fact}), for what is drawn while a lock is held.
+const keptFile = (project, tf) => noSymlink(path.join(locations(project).state, 'tf-state', `${validName(tf)}.json`));
+export const keptStates = (project, tf) => quiet(() => readLoose(keptFile(project, tf))) || {};
+// Kept anew. Returns whether any of them is another state than before.
+export function keepStates(project, tf, facts) {
+  const was = keptStates(project, tf),
+    now = Object.fromEntries([...facts].filter(([, fact]) => fact.source === 'command')),
+    shown = (kept) => JSON.stringify(Object.entries(kept).map(([key, { asked: _asked, ...fact }]) => [key, fact]));
+  if (!Object.keys(was).length && !Object.keys(now).length) return false;
+  atomicJSON(keptFile(project, tf), now);
+  return shown(was) !== shown(now);
+}
+// The state now of a conversation whose last answer is `kept` (none: not asked): an answer from before its last turn
+// ended is an old one.
+export function stateNow(project, host, id, kept) {
+  if (!kept) return localState(project, host, id);
+  const { ended } = lastTurn(project, host, id) || {};
+  if (!(Date.parse(ended) > kept.asked)) return kept;
+  if (quiet(() => heldNow(project, host, id))) return ON;
+  return wakesByTurn(project, host, id) ? local('asleep', { since: ended, resumable: true }) : kept;
+}
+
 // ── What is said of it ──
 const NAME = { on: '켜짐', asleep: '휴면', moved: '새 대화로 넘어감', closed: '닫음', crashed: '이상 종료', unknown: '확인 안 됨' };
 const BY = { user: '사용자', manager: '관리자', tool: '도구' };
@@ -178,13 +298,16 @@ export function stateText(project, fact, { role }) {
 
 // ── A message it cannot take ──
 // The fact that keeps a message from being sent to it, or null: asked before one goes where it would wait unread.
-export function sendGate(project, host, id) {
-  const fact = localState(project, host, id);
+export function sendGate(project, host, id, { timeout = ASK } = {}) {
+  if (turnHeld(project, host, id)) return null;
+  const fact = stateOf(project, host, id, timeout);
   if (fact.state === 'closed' || fact.state === 'moved') return fact;
   if (wakesByTurn(project, host, id)) return null;
   if (fact.state === 'crashed' || fact.resumable === false) return fact;
   return fact.state === 'unknown' && fact.answered && !quiet(() => heldNow(project, host, id)) ? fact : null;
 }
+// The state of one that a message did not reach.
+export const unreached = (project, host, id) => stateOf(project, host, id, ASK);
 // What the sender (from: its address) of a message that did not go is told: what became of the conversation, and how its
 // work goes on.
 export async function refusal(project, { host, id, fact, from }) {
@@ -198,7 +321,7 @@ export async function refusal(project, { host, id, fact, from }) {
     `${tf(track.role ? `spawn --role ${word(track.role)}` : `spawn --session ${track.session} --branch ${track.branch}`)} --prompt <첫 지시>.`;
   const way = () => {
     if (fact.resumable === false) {
-      const lost = `다시 켤 수 없습니다(${fact.why}).`;
+      const lost = `다시 켤 수 없습니다${fact.why ? `(${fact.why})` : ''}.`;
       if (!track) return `${lost} 관리 TF의 이력에 없는 대화입니다.`;
       return `${lost} 기록에서 이으세요: ${managed ? spawn() : `그 트랙의 관리자(${track.manager})에게 새 대화를 붙여 달라고 하세요.`}`;
     }

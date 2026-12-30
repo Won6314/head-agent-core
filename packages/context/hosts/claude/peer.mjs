@@ -1,7 +1,7 @@
 import { liveConversations } from './process.mjs';
 import { deliverToClaude, NotThereError } from './deliver.mjs';
 import { resumeOrQueue, turnHeld, queueFor } from '../../core/app-turn.mjs';
-import { localState, refusal, wakesByTurn } from '../../core/conversation-state.mjs';
+import { refusal, unreached, wakesByTurn } from '../../core/conversation-state.mjs';
 // Claude Code as another app sees it: its live conversations of a project, and a message to
 // one of them (claude:<conversation id>, or the uds:<socket> address). A send answers 'sent':
 // Claude Code gives no receipt. With the project known and a claude:<id> address:
@@ -25,7 +25,7 @@ export const claudePeer = {
     } catch (error) {
       if (!(error instanceof NotThereError)) throw error;
       if (!project || !id) throw new Error(`받는 Claude 대화가 지금 실행 중이 아닙니다: ${target}`);
-      const fact = localState(project, 'claude', id),
+      const fact = unreached(project, 'claude', id),
         over = fact.state === 'closed' || fact.state === 'moved';
       if (resume && !over && wakesByTurn(project, 'claude', id)) {
         const how = resumeOrQueue(project, 'claude', id, { from, from_name: fromName, text });

@@ -1055,7 +1055,7 @@ test('0.10.4 the project closer (tf_close.<host>): it closes what it holds, refu
     ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', ...OUT])),
     /^'하나'을 내보냈습니다\(끝남\)\. .*대화를 닫았습니다\(이 프로젝트의 닫기 명령으로 닫음\)/,
   );
-  assert.deepEqual(got()[0], { op: 'close', project: dir, tf: 'tf1', role: '하나', host: 'claude', id: 'b1' });
+  assert.deepEqual(got()[0], { op: 'close', project: dir, tf: 'tf1', role: '하나', host: 'claude', id: 'b1', by: 'manager' });
   assert.match(
     ok(tf(dir, 'claude', 'm1', ['remove', '--close', '둘', ...OUT])),
     /^'둘'의 브랜치 '.*'는 끝났으나 대화를 닫지 못했습니다: 모바일챗 닫기: 대화가 턴을 돌고 있습니다\./,
@@ -1063,6 +1063,7 @@ test('0.10.4 the project closer (tf_close.<host>): it closes what it holds, refu
   assert.ok(read(dir, 'tf1').members.find((m) => m.role === '둘'));
   // Not held there and nothing else holds it: no process to close.
   assert.match(ok(tf(dir, 'claude', 'm1', ['remove', '--close', '셋', ...OUT])), /\(도는 프로세스가 없음\)/);
+  assert.deepEqual(got().map((r) => `${r.op} ${r.id} ${r.by}`), ['close b1 manager', 'close b2 manager', 'close b3 manager', 'closed b3 manager']);
   // The request files are gone.
   assert.deepEqual(
     fs.readdirSync(path.join(dir, '.head/state/turn')).filter((f) => f.startsWith('close-')),

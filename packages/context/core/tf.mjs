@@ -17,7 +17,24 @@ import {
 } from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
 import * as H from './tf-history.mjs';
-import { ON, ago, dayOf, isoOf, lastTurn, localState, stateName, stateText, turnBase, turnFile } from './conversation-state.mjs';
+import {
+  ASK,
+  ASK_TURN,
+  ON,
+  ago,
+  askStates,
+  dayOf,
+  isoOf,
+  keepStates,
+  keptStates,
+  lastTurn,
+  stateName,
+  stateNow,
+  stateText,
+  turnBase,
+  turnFile,
+  wakesByTurn,
+} from './conversation-state.mjs';
 import { ABANDONED, isOpen as branchOpen, openAt } from './lifecycle.mjs';
 import { courseMissing, docFile, readCourse } from './branch-doc.mjs';
 import { FIELD_NAME, briefText, briefingFile, contractFile, contractState, nextStep, stageText } from './contract.mjs';
@@ -64,6 +81,8 @@ import { clock } from './map-view.mjs';
 //                recent: ask, on the line of an answer, names the file the ask is kept in.
 //                leaving {key, at, end: '끝남' | '흡수됨' | '그만둠', reason?, into?, by: the manager's address, discard?, why?,
 //                tried_at?}: the manager takes the track out: its branch is ended, then its conversation closed, then the line goes.
+//                gone {of: '<host>:<id>', state: 'closed' | 'crashed', at, by, seen_at}: what the environment holding the line's
+//                conversation said became of it (noteStates); of another conversation, nothing.
 //                track_id: on a member line, the track's own ID, whoever is on it. logged, outbox: core/tf-history.mjs.
 //   history.jsonl — what happened to the tracks (core/tf-history.mjs), written with tf.json.
 //   answered/<time>-<key>.js — tfAnswered(<JSON>): {version, id (the file's name), key, answer, answered_at, ask: the
@@ -767,6 +786,7 @@ export function withTf(project, fn) {
     const result = fn(ctx);
     align(ctx);
     for (const tf of saved.values()) {
+      for (const m of seated(tf)) if (m.gone && m.gone.of !== address(m)) delete m.gone;
       markLegacy(project, tfs, tf);
       dropReleased(project, tf);
       tf.updated_at = nowIso();
@@ -782,8 +802,8 @@ export function withTf(project, fn) {
 }
 // A member's turn ended: its TF's board is drawn again. Not worth waiting for: when the records are held the next
 // drawing catches up. Nothing for a conversation that is no member of an open TF.
-export function boardTurn(project, { host, id }) {
-  const mine = () => seatsOf(allTfs(project), host, id).member?.tf;
+export const boardTurn = (project, { host, id }) => drawIf(project, () => seatsOf(allTfs(project), host, id).member?.tf);
+function drawIf(project, mine) {
   if (!mine()) return;
   const held = hold(path.join(tfRoot(project), '.all'));
   if (!held) return;
@@ -1056,7 +1076,7 @@ export function reseat(ctx, tf, given, { host, id, slot, model, effort }) {
     member = taken(tf, role);
   if (!member) E.E11(role);
   if (!member.branch) E.E53(role);
-  if (member.id && !member.slot) E.E50(member, stateName(factOf(ctx.project, member).state));
+  if (member.id && !member.slot) E.E50(member, stateName(factOf(ctx.project, member, keptStates(ctx.project, tf.name)).state));
   if (member.slot && (Date.now() - Date.parse(member.slot_at) < STARTING || running(ctx.project, member))) E.E18(role);
   const { slot: _slot, slot_at: _slotAt, ...was } = structuredClone(member);
   sit(member, { host, id });
@@ -1375,6 +1395,10 @@ export function closeDecision(project, row) {
   if (names.length) return hold('background', `백그라운드 일이 돌고 있음: ${names.join(', ')}`, { names });
   return { act: 'close' };
 }
+// Who has the conversation of a line closed: the manager, who takes its track out or makes way for another on it, also
+// when that is gone on with later; else who does it now (by).
+export const closerOf = ({ leaving, closing }, by) =>
+  leaving ? { who: 'manager', address: leaving.by } : closing?.close && by.who !== 'manager' ? { who: 'manager' } : by;
 // What closeDecision said of a line (row), done to it; a conversation it said to close is closed by now.
 export function settleClose(ctx, tf, row, { act, why }) {
   const key = closingKey(row),
@@ -1382,7 +1406,7 @@ export function settleClose(ctx, tf, row, { act, why }) {
     // Taken out by the manager, unless its own end is in the history already.
     how = ({ closing, leaving, track_id }) =>
       closing?.kind === 'wait' ? (closing.close ? '갈아 끼움' : '기다림') : leaving && !tf.logged?.[track_id]?.ended ? '내보냄' : '마감',
-    closed = (line) => act === 'close' && ctx.why(line.track_id, { closed: { how: how(row), ...(row.leaving && { by: { who: 'manager', address: row.leaving.by } }) }, out: { left: 'closed' } });
+    closed = (line) => act === 'close' && ctx.why(line.track_id, { closed: { how: how(row), by: closerOf(row, ctx.by) }, out: { left: 'closed' } });
   if (!m) {
     // Its branch was opened again while its conversation was being closed.
     const back = act === 'close' && current(tf).find((x) => x.host === row.host && x.id === row.id);
@@ -1820,7 +1844,45 @@ export function lastReport(project, host, id) {
     : null;
 }
 // The state of the conversation on a line (core/conversation-state.mjs), or null: none on it, or one being started.
-const factOf = (project, m) => (!m.id || m.slot ? null : running(project, m) ? ON : localState(project, m.host, m.id));
+// kept: the last answers for its TF (keptStates).
+const factOf = (project, m, kept) =>
+  !m.id || m.slot ? null : running(project, m) ? ON : stateNow(project, m.host, m.id, kept[address(m)]);
+// What the environment holding the conversations says became of them (facts, askStates), put on their lines as gone, so that
+// the history has it: one closed or crashed, until it is on again. Not one being closed or started here, nor one that
+// crashed and yet takes a message by a turn run for it.
+function noteStates(project, name, facts) {
+  const said = (m) => {
+    const fact = m.id && !m.slot && !closingKey(m) ? facts.get(address(m)) : null;
+    if (fact?.state === 'on' || fact?.state === 'asleep') return m.gone ? 'back' : null;
+    if (!fact?.answered || !['crashed', 'closed'].includes(fact.state)) return null;
+    if (m.gone?.of === address(m) && m.gone.state === fact.state) return null;
+    return fact.state === 'crashed' && wakesByTurn(project, m.host, m.id) ? null : fact;
+  };
+  const tf = allTfs(project).find((t) => t.name === name);
+  if (!tf || !current(tf).some(said)) return false;
+  return withTf(project, (ctx) => {
+    const now = ctx.get(name);
+    for (const m of now ? current(now) : []) {
+      const fact = said(m);
+      if (fact === 'back') delete m.gone;
+      else if (fact)
+        m.gone = { of: address(m), state: fact.state, at: fact.closed?.at ?? fact.since, by: fact.closed?.by ?? null, seen_at: nowIso() };
+    }
+    if (now) ctx.save(now);
+    return true;
+  });
+}
+// The states of the conversations on a TF's lines asked (timeout: how long, ms), kept, and put on the lines; the board drawn
+// when they changed. No lock is held meanwhile. Returns the TF as it is then.
+export function askTf(project, tf, timeout = ASK) {
+  const asked = current(tf).filter((m) => m.id && !m.slot);
+  quietly(() => {
+    const facts = askStates(project, asked, { timeout }),
+      changed = keepStates(project, tf.name, facts);
+    if (!noteStates(project, tf.name, facts) && changed) drawIf(project, () => allTfs(project).find((t) => t.name === tf.name));
+  });
+  return allTfs(project).find((t) => t.name === tf.name) || tf;
+}
 // What the member's report says of its app process, context size, automatic compaction and last error
 // (core/self-report.mjs); null for what is not known.
 function physical(project, m) {
@@ -1847,12 +1909,12 @@ export const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 // 'away': on a branch that is not the track's, 'starting', 'none'), todo ({open, due, overdue} of the track or null),
 // next (the branch's), contract (trackFacts), state (factOf), resume (none on it and a date has come), closed (its branch, an older line's), unread (why the
 // session cannot be read).
-function viewOf(project, m, home) {
+function viewOf(project, m, kept, home) {
   const base = {
     name: radarRole(m.role),
     place: null,
     worker: m.slot ? 'starting' : m.id ? 'here' : 'none',
-    state: factOf(project, m),
+    state: factOf(project, m, kept),
   };
   const none = { todo: null, next: '', contract: null, resume: false, closed: false, unread: '' };
   if (!m.branch) return { ...base, ...none };
@@ -1887,6 +1949,7 @@ const shownState = ({ state, since, moved_to, closed, resumable, why }) => ({ st
 // ②-9 the board: board.html (the asset, written again when it differs) and board.js.
 // `folder`: where the conversations run (the project), for the command that goes on with one.
 export function boardData(project, tf) {
+  const kept = keptStates(project, tf.name);
   return {
     name: tf.name,
     title: tf.title,
@@ -1904,7 +1967,7 @@ export function boardData(project, tf) {
       why: stuck(m).why,
       tried_at: stuck(m).tried_at || null,
     })),
-    rows: current(tf).map((m) => [m, viewOf(project, m)]).map(([m, v]) => ({
+    rows: current(tf).map((m) => [m, viewOf(project, m, kept)]).map(([m, v]) => ({
       role: m.role,
       track_id: m.track_id || null,
       status: m.status,
@@ -1991,8 +2054,8 @@ function askLine(a) {
 }
 const todoLine = ({ open, due, overdue }) =>
   [`작업 todo ${open}건`, due && `가장 이른 기한 ${due}`, overdue && `기한 지난 ${overdue}건`].filter(Boolean).join(', ');
-function memberLine(project, m) {
-  const v = viewOf(project, m);
+function memberLine(project, m, kept) {
+  const v = viewOf(project, m, kept);
   const last = lastTurn(project, m.host, m.id);
   const report = lastReport(project, m.host, m.id);
   const blocks = m.refs || several(m.detail);
@@ -2025,6 +2088,7 @@ function memberLine(project, m) {
 }
 function statusLines(project, tf, above) {
   const tfs = around(project, tf),
+    kept = keptStates(project, tf.name),
     manager = address(managerOf(tfs, tf)) || (lineAbove(tfs, tf) ? `(지금 없음. 관리자에게 온 말은 ${address(managerNow(tfs, tf))}에게 감)` : '(없음)');
   const head = [
     `# 관리 TF '${tf.title}' (${tf.name}) — ${isOpen(tf) ? '열림' : `닫힘${tf.closed_at ? ` ${tf.closed_at}` : ''}`}`,
@@ -2038,7 +2102,7 @@ function statusLines(project, tf, above) {
       `체크포인트${c.title ? ` '${c.title}'` : ''}: 돌아옴 ${c.back}/${c.roles.length}${c.roles.length ? ` (${c.roles.map((r) => `${r.role} ${r.left ? '빠짐' : r.back ? '돌아옴' : '아직'}`).join(', ')})` : ''} · ${c.raised_at ? `올림 ${c.raised_at}${c.early ? ` (먼저: ${c.early})` : ''}` : '모으는 중(다 돌아오면 raise)'}`,
     );
   const asks = (tf.asks || []).map((a) => `- ${askLine(a)}`);
-  const members = current(tf).map((m) => `- ${memberLine(project, m)}`);
+  const members = current(tf).map((m) => `- ${memberLine(project, m, kept)}`);
   const recent = (tf.recent || []).map(
     (r) => `- [${r.kind}] ${r.track ? `${r.track}: ` : ''}${r.text}${r.record ? ` · read entry ${r.record}, branch: null` : ''}${r.ask ? ` · 안건 전체 ${answeredFile(project, tf, r.ask)}` : ''}`,
   );
@@ -2062,7 +2126,7 @@ export const statusText = (project, tf, above = null) => joinStatus(statusLines(
 // status --key K / --role R: one ask or one current member line, whole (the role as the radar writes it too).
 export function statusItem(project, tf, o) {
   const { item } = marked(tf, o);
-  return given(o.key) ? askLine(item) : memberLine(project, item);
+  return given(o.key) ? askLine(item) : memberLine(project, item, keptStates(project, tf.name));
 }
 // ── history: what happened to the tracks of a TF, open or closed ──
 const TRACKS_SHOWN = 20;
@@ -2087,9 +2151,9 @@ function trackOfEvents(project, tf, events) {
     stands: line ? (line.closing?.kind === 'end' ? '닫는 중' : '명단에 있음') : left ? [left.event, dayOf(project, left.at)].filter(Boolean).join(' ') + howOf(left) : '명단에 없음',
   };
 }
-function trackLines(project, t) {
+function trackLines(project, t, facts) {
   const ref = parsePreviousRef(t.conversation),
-    fact = ref && (running(project, ref) ? ON : localState(project, ref.host, ref.id)),
+    fact = ref && (running(project, ref) ? ON : facts.get(address(ref))),
     // Nothing to bring back: it is on its line and takes messages, or it cannot be opened again.
     there = !fact || fact.resumable === false || (address(t.line) === t.conversation && ['on', 'asleep'].includes(fact.state));
   return [
@@ -2106,7 +2170,8 @@ const eventLine = (e, time) =>
     `${e.at ? time(e.at) : '때 모름'} ${e.event}${howOf(e)}`,
     `${e.conversation || '대화 없음'}${e.previous ? ` ← ${e.previous}` : ''}`,
     WHO[e.by?.who] || WHO.tool,
-    ...(e.reason ? [flat(e.reason)] : []),
+    // Of a crash: when it was, as the environment holding it said (the event has when it was seen).
+    ...(e.reason ? [e.event === '이상 종료' ? `꺼진 때 ${time(e.reason)}` : flat(e.reason)] : []),
     ...(e.record ? [`기록 ${e.record.id}`] : []),
     ...(e.late ? ['나중에 채움'] : []),
   ].join(' · ')}`;
@@ -2132,10 +2197,12 @@ export function historyText(project, tf, { role, conversation, track, all = fals
       );
   if (!picked.length && conversation) E.E84(conversation);
   if (!picked.length && chosen) fail('E0', `이 TF의 이력에 '${named || track}' 트랙이 없습니다. 모두 보려면 history --name ${tf.name} --all입니다.`);
-  const shown = chosen || all ? picked : picked.slice(0, TRACKS_SHOWN);
+  const shown = chosen || all ? picked : picked.slice(0, TRACKS_SHOWN),
+    refs = new Map(shown.filter((t) => t.conversation).map((t) => [t.conversation, parsePreviousRef(t.conversation)])),
+    facts = askStates(project, [...refs.values()]);
   return [
     `# 이력: ${tf.title} (트랙 ${tracks.length}개)`,
-    ...shown.flatMap((t) => [...trackLines(project, t), ...(chosen ? t.events.map((e) => eventLine(e, time)) : [])]),
+    ...shown.flatMap((t) => [...trackLines(project, t, facts), ...(chosen ? t.events.map((e) => eventLine(e, time)) : [])]),
     ...(shown.length < picked.length ? [`외 ${picked.length - shown.length}개`] : []),
   ].join('\n');
 }
@@ -2175,8 +2242,8 @@ const transient = (s) =>
     .replace(/>/g, '')
     .replace(/(=\S*?)\/asleep/g, '$1');
 // The one place that reads how a member's conversation runs (its command-line turn lock and last turn).
-function memberToken(project, m, home) {
-  const v = viewOf(project, m, home);
+function memberToken(project, m, kept, home) {
+  const v = viewOf(project, m, kept, home);
   const turning = running(project, m);
   const word = m.id && TURN_FAILED.has(lastTurn(project, m.host, m.id)?.result) ? 'err' : RADAR_STATE[m.status] || m.status;
   // Its own report, when written after its row last changed (an ask warns).
@@ -2200,11 +2267,12 @@ function memberToken(project, m, home) {
 const endedLine = (r) =>
   `end: ${r.track} "${r.text}"${r.record ? ` read entry ${r.record}, branch: null` : ''}${r.must ? ` !must 필수 확인: "${r.must}"` : ''}`;
 export function radarRows(project, tf) {
-  const home = homeOf(project, tf);
+  const home = homeOf(project, tf),
+    kept = keptStates(project, tf.name);
   return {
     head: `[${radarHead(tf)}]`,
     asks: (tf.asks || []).map((a) => [a.key, askToken(a)]),
-    mem: current(tf).map((m) => [m.role, memberToken(project, m, home)]),
+    mem: current(tf).map((m) => [m.role, memberToken(project, m, kept, home)]),
     ended: unseenTracks(project, tf).map(endedLine),
     closing: unclosed(tf).map((m) => `close: ${trackOf(m)} 닫지 못함: ${stuck(m).why}`),
   };
@@ -2294,7 +2362,7 @@ export const dueSeen = (project, tf, m) => {
 // The radar a manager gets with its instructions (the start hook, promote): unmarked, and now seen. A radar that
 // cannot be read fails the caller (a start hook part tells it in one line); one not marked seen comes once more.
 export function startRadar(project, given, who) {
-  const tf = inLine(project, given);
+  const tf = askTf(project, inLine(project, given), ASK_TURN);
   const rows = radarRows(project, tf);
   seeTf(project, tf, who, rows);
   return radarText(rows);
@@ -2306,7 +2374,7 @@ export function radarTurn(project, { host, id }) {
   if (!fs.existsSync(path.join(project, '.head', 'tf'))) return '';
   const managed = seatsNow(project, { host, id }).manages;
   if (!managed) return '';
-  const tf = inLine(project, managed);
+  const tf = askTf(project, inLine(project, managed), ASK_TURN);
   const rows = radarRows(project, tf);
   const seen = seenOf(project, tf, host, id);
   if (unchanged(seen, rows)) return '';
@@ -2529,13 +2597,6 @@ export function writeRequest(project, slot, request) {
   return file;
 }
 export const requestFile = (project, slot) => turnFile(project, `new-${slot}.json`);
-// The request a close leaves for the project's closer (state/turn/close-<key>.json, owner-only, 0.10.4).
-export function writeCloseRequest(project, key, request) {
-  const file = turnFile(project, `close-${key}.json`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(request, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-  return file;
-}
 // The lock of the one that closes a line (closing.key).
 export const closeBase = (project, key) => turnFile(project, `close-${key}`);
 export const PLUGIN_ROOT = PLUGIN;

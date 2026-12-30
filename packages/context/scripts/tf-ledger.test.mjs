@@ -88,6 +88,66 @@ test('wakesByTurn: in each app a terminal conversation that is off and has its f
   assert.deepEqual(all(), [false, false, false]);
 });
 
+// The project's commands (tf_state, tf_rest, tf_close) as a stand-in that says answers[op][conversation id], an {error} as a refusal.
+// Returns what sets the answers, and what it was asked: 'op id'.
+function environment(dir, ...keys) {
+  const script = put(
+      path.join(dir, 'env.cjs'),
+      `const fs = require('fs'), at = (f) => require('path').join(__dirname, f), r = JSON.parse(fs.readFileSync(process.argv.at(-1), 'utf8')),
+  all = JSON.parse(fs.readFileSync(at('answers.json'), 'utf8'))[r.op] || {};
+const a = r.op === 'state' ? (all.error ? all : { ok: true, states: r.conversations.map((c) => ({ ...c, ...all[c.id] })) }) : all[r.id] || { ok: true };
+fs.appendFileSync(at('asked.txt'), r.op + ' ' + (r.conversations || [r]).map((c) => c.id) + (r.by ? ' ' + r.by : '') + '\\n');
+if (a.error) { console.error(a.error); process.exit(1); }
+console.log(JSON.stringify(a));
+`,
+    ),
+    config = path.join(dir, '.head/config.json'),
+    was = JSON.parse(fs.readFileSync(config, 'utf8'));
+  for (const key of keys) was[key] = { claude: [process.execPath, script] };
+  put(config, JSON.stringify(was));
+  return {
+    says: (answers) => put(path.join(dir, 'answers.json'), JSON.stringify(answers)),
+    asked: () => (fs.existsSync(path.join(dir, 'asked.txt')) ? fs.readFileSync(path.join(dir, 'asked.txt'), 'utf8').trim().split('\n') : []),
+  };
+}
+
+test('what the state command says goes on the line and in the history once: a crash and a closing; not when it fails, nor for a line being started, nor a crash of a conversation a turn wakes', () => {
+  const t = team(),
+    env = environment(t.dir, 'tf_state'),
+    turn = () => T.radarTurn(t.dir, { host: 'claude', id: 'mgr' }),
+    gone = () => t.roster().members[0].gone?.state,
+    since = () => t.events().slice(2);
+  env.says({ state: { error: '모바일챗이 꺼져 있음' } });
+  assert.doesNotMatch(turn(), /crashed|shut/);
+  assert.match(actions.status({ host: 'claude', id: 'mgr', project: t.dir }, {}, []), /claude:A · 확인 안 됨 ·/);
+  assert.deepEqual([gone(), since()], [undefined, []]);
+  // Told without a time of it.
+  env.says({ state: { A: { state: 'crashed', since: null, resumable: true } } });
+  t.put((tf) => (tf.members[0].slot = 'x'));
+  turn();
+  t.put((tf) => delete tf.members[0].slot);
+  assert.deepEqual([gone(), since()], [undefined, []]);
+  t.s.note('A', { entrypoint: 'cli', transcript_path: put(path.join(t.dir, 'A.jsonl'), '{}\n') });
+  assert.match(turn(), /T=run\/crashed!/);
+  assert.deepEqual([gone(), since()], [undefined, []]);
+  fs.rmSync(path.join(t.dir, 'A.jsonl'));
+  turn();
+  turn();
+  assert.deepEqual([gone(), since()], ['crashed', ['이상 종료 claude:A']]);
+  env.says({ state: { A: { state: 'on' } } });
+  turn();
+  assert.equal(gone(), undefined);
+  const at = new Date().toISOString();
+  env.says({ state: { A: { state: 'closed', since: at, closed: { at, by: 'user' }, resumable: true } } });
+  turn();
+  turn();
+  // Closed already: taking it off its line is no second closing.
+  t.change((ctx, tf) => T.discardTrack(ctx, tf, tf.members[0]));
+  assert.deepEqual(since(), ['이상 종료 claude:A', '닫음 claude:A 밖에서 닫음', '기다리기 시작함 claude:A']);
+  const [crash, closing] = historyOf(t.dir, 'tf1').slice(2);
+  assert.deepEqual([crash.reason, closing.by.who, closing.at], [undefined, 'user', at]);
+});
+
 test('history cut off after the roster was saved, a line half written: the next saving puts what is missing in once', () => {
   const t = team();
   const whole = t.lines();

@@ -16,7 +16,7 @@ import { recordOf as agyRecord } from '../hosts/antigravity/turn.mjs';
 // The events come from comparing the roster history last knew with the roster as it is, in the one place that saves a
 // TF (core/tf.mjs withTf); only what a comparison cannot tell (why, by whom, whether a conversation was closed) is handed
 // in by who made the change. For that tf.json keeps:
-//   logged — {<track_id>: {role, session, branch, conv, waiting, ended, leaving}}, a line as history last knew it;
+//   logged — {<track_id>: {role, session, branch, conv, waiting, ended, gone, leaving}}, a line as history last knew it;
 //   outbox — the events saved with the roster and not yet seen in the file.
 // Written under .head/tf/.all.lock only. This module does not load core/tf.mjs.
 const RECORD = { claude: claudeRecord, codex: codexRecord, antigravity: agyRecord };
@@ -46,6 +46,8 @@ function shapeOf(m, was) {
     waiting: m.waiting ?? null,
     // Of its own: a branch the manager ends is told once the line goes (내보냄).
     ended: m.closing?.kind === 'end' && (Boolean(was?.ended) || !m.leaving),
+    // Seen to be off (core/tf.mjs noteStates), while the same conversation is on the line.
+    gone: at && m.gone?.of === at ? { state: m.gone.state, at: m.gone.at, by: m.gone.by } : null,
     leaving: m.leaving ?? null,
   };
 }
@@ -56,7 +58,7 @@ export function seen(tf) {
   const times = lines(tf).map((m) => [m.track_id, { added: m.added_at, ended: m.closing?.since }]);
   return { shapes: shapesOf(tf), times: Object.fromEntries(times) };
 }
-const ORDER = ['맡김', '대화가 붙음', '대화가 바뀜', '기다리기 시작함', '마감', '닫음', '내보냄'];
+const ORDER = ['맡김', '대화가 붙음', '대화가 바뀜', '기다리기 시작함', '마감', '닫음', '이상 종료', '내보냄'];
 // What happened between two shapes of the roster. why(track_id): what the one who changed it says: {by, moved: {how} (the
 // conversation left the line), closed: {how, by} (its conversation was closed), out: {how, reason, into, left} (taken
 // off), end: {by, reason} (its branch was closed)}. Why a line was being taken out (leaving) is on the line itself.
@@ -75,9 +77,16 @@ function changes(was, now, why) {
     if (b?.waiting && b.waiting.at !== a?.waiting?.at)
       say('기다리기 시작함', { conversation: after || before, reason: b.waiting.for });
     if (!a?.ended && (b ? b.ended : end)) say('마감', { conversation: after || before, ...end });
+    // Seen closed already, and not on since: not told twice.
+    const shut = a?.gone?.state === 'closed',
+      off = b?.gone && b.gone.state !== a?.gone?.state ? b.gone : null;
+    if (off?.state === 'closed')
+      say('닫음', { conversation: after, how: '밖에서 닫음', by: off.by ? { who: off.by } : TOOL, at: off.at });
+    if (off?.state === 'crashed') say('이상 종료', { conversation: after, by: TOOL, reason: off.at });
     if (before && !after) {
-      if (closed) say('닫음', { conversation: before, ...closed });
-      else if (b) say('대화가 바뀜', { conversation: null, previous: before, ...moved });
+      if (closed) {
+        if (!shut) say('닫음', { conversation: before, ...closed });
+      } else if (b && (moved || !shut)) say('대화가 바뀜', { conversation: null, previous: before, ...moved });
     }
     const { end: how, reason, into, by: manager } = a?.leaving || {};
     if (!b && !a.ended && !end)
@@ -91,6 +100,7 @@ function lateChanges(tf, disk) {
   const at = {
     맡김: ({ how }, { added }) => (how ? null : added),
     '기다리기 시작함': ({ line }) => line.waiting.at,
+    닫음: (e) => e.at,
     마감: (_e, { ended }) => ended,
   };
   return changes(tf.logged || {}, disk.shapes, (id) => ({ by: TOOL, out: tf.logged?.[id]?.leaving ? {} : { how: '옛 판이 뺌' } })).map((e) => ({
@@ -168,7 +178,7 @@ export function log(project, tf, { disk = { shapes: {}, times: {} }, why, at }) 
   const waiting = append(project, tf.name, tf.outbox || []) ? [] : tf.outbox;
   for (const m of lines(tf)) m.track_id ||= randomUUID();
   const now = shapesOf(tf, disk.shapes),
-    events = [...lateChanges(tf, disk), ...changes(disk.shapes, now, why).map((e) => ({ ...e, at }))];
+    events = [...lateChanges(tf, disk), ...changes(disk.shapes, now, why).map((e) => ({ ...e, at: e.at || at }))];
   tf.logged = now;
   tf.outbox = [...waiting, ...events.map((e) => written(project, tf, e))];
   return () => append(project, tf.name, tf.outbox);
@@ -209,7 +219,7 @@ const names = (project) => {
   }
 };
 export const partiesOf = (e) => [e.conversation, e.previous].filter(Boolean);
-const MOVES = ['맡김', '대화가 붙음', '대화가 바뀜', '닫음'];
+const MOVES = ['맡김', '대화가 붙음', '대화가 바뀜', '닫음', '이상 종료'];
 // The event that closed a conversation ('<host>:<id>'), when nothing put it on a line after that; null else.
 export function closedLast(project, conversation) {
   const last = names(project)

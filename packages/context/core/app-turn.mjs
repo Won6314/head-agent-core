@@ -8,7 +8,7 @@ import { atomicJSON, atomicText, readLoose } from './storage.mjs';
 import { tfCloseCommand } from './project.mjs';
 import { sessions } from './sessions.mjs';
 import { hold } from './lock.mjs';
-import { heldElsewhere, heldNow, turnBase, turnHeld } from './conversation-state.mjs';
+import { heldElsewhere, heldNow, turnBase, turnHeld, writeOpRequest } from './conversation-state.mjs';
 import { childEnv, isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
 import {
@@ -25,7 +25,7 @@ import {
   closeDecision,
   closingKey,
   settleClose,
-  writeCloseRequest,
+  closerOf,
   closeBase,
   requestFile,
   memberEnv,
@@ -226,7 +226,7 @@ export function startWith(project, command, file, run = spawnSync) {
 }
 
 // A TF member's conversation closed by the project's own closer (project.mjs tfCloseCommand, 0.10.4): the command
-// with the request file last ({op:'close', project, tf, role, host, id}), waited for (up to one minute). Exit 0 with
+// with the request file last ({op:'close', project, tf, role, host, id, by: 'manager' | 'tool'}), waited for (up to one minute). Exit 0 with
 // one JSON line on stdout: {closed:true} it closed the conversation, {held:false} it does not hold it (the caller goes
 // on its own way). Otherwise its reason as the last line on stderr (e.g. the conversation is running a turn).
 // {answer} or {error}.
@@ -260,26 +260,24 @@ export function closeWith(project, command, file, run = spawnSync) {
 //      the conversation it holds (it refuses one running a turn), or says it does not hold it.
 //   3. another process holds it (a terminal, a desktop app): not closed — nothing here stops them.
 //   4. nothing holds it (a command-line conversation between turns): no process to close.
+// The closer keeps what was closed and by whom (who: 'manager', who had it closed, or 'tool', by itself): one closed though
+// it does not hold it is told to it once more (op 'closed').
 // {closed:true, how} | {closed:false, why}. by: what a test puts in place of closeWith and heldNow.
-export function closeConversation(project, name, member, by = {}) {
+export function closeConversation(project, name, member, by = {}, who = 'manager') {
   if (running(project, member)) return { closed: false, why: '명령줄 턴을 돌고 있습니다(그 턴이 끝난 뒤 다시 하세요)' };
   if (!member.id) return { closed: true, how: '아직 대화가 뜨지 않아 닫을 것이 없음' };
   const command = tfCloseCommand(project, member.host);
-  if (command) {
-    const file = writeCloseRequest(project, randomUUID(), {
-      op: 'close',
-      project,
-      tf: name,
-      role: member.role,
-      host: member.host,
-      id: member.id,
-    });
-    let r;
+  const ask = (op) => {
+    const { role, host, id } = member,
+      file = writeOpRequest(project, op, randomUUID(), { op, project, tf: name, role, host, id, by: who });
     try {
-      r = (by.closeWith || closeWith)(project, command, file);
+      return (by.closeWith || closeWith)(project, command, file);
     } finally {
       fs.rmSync(file, { force: true });
     }
+  };
+  if (command) {
+    const r = ask('close');
     if (r.error) return { closed: false, why: r.error.message };
     if (r.answer.closed) return { closed: true, how: '이 프로젝트의 닫기 명령으로 닫음' };
   }
@@ -288,6 +286,8 @@ export function closeConversation(project, name, member, by = {}) {
       closed: false,
       why: '다른 곳(터미널·앱)이 이 대화를 쥐고 있어 이 스크립트가 닫지 못합니다(그 앱에서 닫은 뒤 다시 하세요)',
     };
+  // An older one knows no such request: whatever it answers is no matter.
+  if (command) ask('closed');
   return { closed: true, how: '도는 프로세스가 없음' };
 }
 // The work branch of a line the manager takes out (core/tf.mjs takeOut), ended in its name.
@@ -318,7 +318,7 @@ function tryClose(project, name, key, by, who) {
     if (!row.closing) return { done: false, why: '작업 세션 기록을 읽지 못함' };
   }
   const decision = closeDecision(project, row);
-  const closed = decision.act === 'close' ? closeConversation(project, name, row, by) : null;
+  const closed = decision.act === 'close' ? closeConversation(project, name, row, by, closerOf(row, who || { who: 'tool' }).who) : null;
   if (closed && !closed.closed) return { done: false, why: closed.why };
   settle(project, name, row, decision, who);
   return decision.act === 'hold'
