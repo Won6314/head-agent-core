@@ -336,7 +336,7 @@ test('Codex send: to a Claude conversation, to a Codex one (woken or queued), an
     );
     r = await result({ threadId: 'claude:gone', prompt: 'x' });
     assert.equal(r.isError, true);
-    assert.match(r.content[0].text, /지금 실행 중이 아닙니다: claude:gone/);
+    assert.match(r.content[0].text, /^이 대화가 떠 있지 않고, 닫은 것인지 꺼진 것인지 알 수 없습니다\. 보내지 않았습니다\./);
     r = await result({ threadId: 'codex:caller', prompt: 'x' });
     assert.equal(r.isError, true);
   } finally {

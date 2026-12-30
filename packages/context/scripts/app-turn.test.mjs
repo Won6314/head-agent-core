@@ -14,6 +14,7 @@ import { claudePeer } from '../hosts/claude/peer.mjs';
 import { deliverToCodex } from '../hosts/codex/deliver.mjs';
 import { writePresence as codexPresence, drain } from '../hosts/codex/threads.mjs';
 import { antigravityPeer } from '../hosts/antigravity/peer.mjs';
+import { appData } from '../hosts/antigravity/wake-key.mjs';
 import { transcriptsOf } from '../hosts/claude/process.mjs';
 import { actions, deps } from './tf.mjs';
 import { runHook } from './hook-run.mjs';
@@ -139,6 +140,11 @@ function project() {
   return dir;
 }
 const note = (dir, host, id, info) => sessions(dir, { host }).note(id, info);
+// A Claude terminal conversation: its connection and its records.
+const terminal = (dir, id, info = { entrypoint: 'cli' }) => {
+  note(dir, 'claude', id, info);
+  transcript(dir, id, [{ type: 'user' }]);
+};
 const transcript = (dir, id, lines) => {
   const file = path.join(transcriptsOf(dir), `${id}.jsonl`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -155,6 +161,15 @@ const agyPresence = (dir, id, value) => {
     file,
     JSON.stringify({ host: 'antigravity', conversation_id: id, cwd: dir, at: new Date().toISOString(), ...value }),
   );
+  const db = path.join(appData(), 'conversations', `${id}.db`);
+  fs.mkdirSync(path.dirname(db), { recursive: true });
+  fs.writeFileSync(db, '');
+};
+// The records of a Codex conversation, for its presence.
+const rolloutOf = (dir, id) => {
+  const file = path.join(dir, `rollout-${id}.jsonl`);
+  fs.writeFileSync(file, '{}\n');
+  return file;
 };
 
 test('R1 R2 a Claude terminal conversation that ended: resumed by `claude -p --resume`, as a person, with its last permission mode', async () => {
@@ -237,7 +252,7 @@ test('R3 app conversations are left as they are: desktop entrypoint, desktop lis
     for (const id of ['d1', 'd2', 'm1', 'm2'])
       await assert.rejects(
         claudePeer.send(`claude:${id}`, 'x', { project: dir, from: 'codex:cx' }),
-        /받는 Claude 대화가 지금 실행 중이 아닙니다/,
+        /^Error: 이 대화가 떠 있지 않고, 닫은 것인지 꺼진 것인지 알 수 없습니다\. 보내지 않았습니다\. 관리 TF의 이력에 없는 대화입니다\./,
         id,
       );
   } finally {
@@ -252,7 +267,7 @@ test('R3 app conversations are left as they are: desktop entrypoint, desktop lis
 test('R4 a Claude copy (sdk-cli, not a person) is resumed without HEAD_CONTEXT_PERSON and stays a copy', async () => {
   const dir = project();
   plan();
-  note(dir, 'claude', 'w1', { entrypoint: 'sdk-cli' });
+  terminal(dir, 'w1', { entrypoint: 'sdk-cli' });
   assert.equal(await claudePeer.send('claude:w1', '확인', { project: dir, from: 'codex:cx' }), 'resumed');
   const [turn] = await until(() => log().length && log(), 'copy turn');
   assert.equal(turn.person, null);
@@ -300,6 +315,7 @@ test('R5 R6 Codex: an ended window or a shared engine without its socket is resu
     thread_id: 's1x',
     cwd: dir,
     engine: { mode: 'shared', socket: path.join(dir, 'gone.sock'), home: dir },
+    transcript_path: rolloutOf(dir, 's1x'),
   });
   assert.equal(await deliverToCodex(dir, 's1x', '공유', { from: 'claude:c9' }), 'resumed');
   const [shared] = await until(() => log().length && log(), 'shared turn');
@@ -380,7 +396,7 @@ test('C-1 the resumed input of a bypass conversation (a full-permission TF membe
 test('R8 a Claude conversation with a turn of ours running: messages wait in its inbox and the turns run one after another', async () => {
   const dir = project();
   plan({ sleepMs: 1200 });
-  note(dir, 'claude', 'c1', { entrypoint: 'cli' });
+  terminal(dir, 'c1');
   assert.equal(await claudePeer.send('claude:c1', '첫째', { project: dir, from: 'codex:cx' }), 'resumed');
   await until(() => turnHeld(dir, 'claude', 'c1'), 'turn running');
   assert.equal(await claudePeer.send('claude:c1', '둘째', { project: dir, from: 'codex:cx' }), 'queued');
@@ -417,7 +433,7 @@ test('R10 a failed or refused turn: the sender is told with the words that did n
   const dir = project();
   codexWindow(dir, 'sender');
   plan({ result: 'fail' });
-  note(dir, 'claude', 'c1', { entrypoint: 'cli' });
+  terminal(dir, 'c1');
   assert.equal(await claudePeer.send('claude:c1', '전할 말', { project: dir, from: 'codex:sender' }), 'resumed');
   await until(() => lockGone(dir, 'claude', 'c1') && results(dir, 'claude', 'c1').length, 'failed turn');
   assert.deepEqual(
@@ -451,7 +467,7 @@ test('R10 a failed or refused turn: the sender is told with the words that did n
   assert.equal(results(dir, 'claude', 'c1')[1].notified, false);
   // Codex refuses another writer: the words go to its engine or inbox, no notice.
   plan({ result: 'writer' });
-  codexPresence(dir, { thread_id: 'busy', cwd: dir, engine: { mode: 'embedded', pid: await dead(), home: dir } });
+  codexPresence(dir, { thread_id: 'busy', cwd: dir, engine: { mode: 'embedded', pid: await dead(), home: dir }, transcript_path: rolloutOf(dir, 'busy') });
   assert.equal(await deliverToCodex(dir, 'busy', '바쁜 대화에', { from: 'codex:sender' }), 'resumed');
   await until(() => results(dir, 'codex', 'busy').length && lockGone(dir, 'codex', 'busy'), 'writer turn');
   assert.equal(results(dir, 'codex', 'busy')[0].notified, false);
@@ -461,7 +477,7 @@ test('R10 a failed or refused turn: the sender is told with the words that did n
 test('R11 a member of a project-permission TF (Claude): the turn allows the TF script only', async () => {
   const dir = project();
   plan();
-  note(dir, 'claude', 'mm', { entrypoint: 'cli' });
+  terminal(dir, 'mm');
   sessions(dir, { host: 'claude' }).load({ name: 's1', conversation_id: 'mm' });
   T.withTf(dir, (ctx) => {
     const { tf } = T.promote(ctx, { name: 'tfp', permission: 'project', host: 'codex', id: 'mgr' });
@@ -481,7 +497,7 @@ test('R11 a member of a project-permission TF (Claude): the turn allows the TF s
 test('R12 someone else takes the conversation between turns: the rest is handed on and the runner stops; a message at release starts a new runner', async () => {
   const dir = project();
   const presenceFile = path.join(dir, '.head/state/presence/codex-h1.json');
-  codexPresence(dir, { thread_id: 'h1', cwd: dir, engine: { mode: 'embedded', pid: await dead(), home: dir } });
+  codexPresence(dir, { thread_id: 'h1', cwd: dir, engine: { mode: 'embedded', pid: await dead(), home: dir }, transcript_path: rolloutOf(dir, 'h1') });
   // While the first turn runs, a person opens the conversation in a window.
   const opened = {
     host: 'codex',
@@ -503,7 +519,7 @@ test('R12 someone else takes the conversation between turns: the rest is handed 
   );
   // A message that arrives as the lock is let go: a new runner picks it up.
   plan();
-  note(dir, 'claude', 'r1', { entrypoint: 'cli' });
+  terminal(dir, 'r1');
   queueFor('claude')(dir, 'r1', { from: 'codex:x', text: '먼저' });
   const h = hold(T.turnBase(dir, 'claude', 'r1'));
   await runTurns(dir, 'claude', 'r1', {
@@ -522,7 +538,7 @@ test('R12 someone else takes the conversation between turns: the rest is handed 
 test('result lines are kept to the last 500', async () => {
   const dir = project();
   plan();
-  note(dir, 'claude', 'c1', { entrypoint: 'cli' });
+  terminal(dir, 'c1');
   const file = path.join(dir, '.head/state/turn/claude-c1.jsonl');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(

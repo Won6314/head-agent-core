@@ -16,6 +16,7 @@ import {
   tilde,
 } from './storage.mjs';
 import { locked, hold, heldBy } from './lock.mjs';
+import { ON, ago, isoOf, lastTurn, localState, stateText, turnBase, turnFile } from './conversation-state.mjs';
 import { isOpen as branchOpen, openAt } from './lifecycle.mjs';
 import { courseMissing, docFile, readCourse } from './branch-doc.mjs';
 import { FIELD_NAME, briefText, briefingFile, contractFile, contractState, nextStep, stageText } from './contract.mjs';
@@ -376,7 +377,6 @@ export const W1 =
 const tfRoot = (project) => noSymlink(path.join(locations(project).root, 'tf'));
 export const tfDir = (project, name) => path.join(tfRoot(project), validName(name));
 export const boardFile = (project, name) => path.join(tfDir(project, name), 'board.html');
-const turnFile = (project, name) => noSymlink(path.join(locations(project).state, 'turn', name));
 const nowIso = () => new Date().toISOString();
 const trackOf = (m) => `${m.session}/${m.branch}`;
 
@@ -475,6 +475,18 @@ export const managerAddress = (project, name) =>
 // The same for one TF at hand: the others are read only when it is below another.
 const around = (project, tf) => (tf.under ? allTfs(project) : [tf]);
 const managerIn = (project, tf) => managerOf(around(project, tf), tf);
+// The track of an open TF a conversation is on, or was on: {title: that TF's, manager: who manages it now (its address), role: the
+// line's name, null when the track has no line any more, session, branch}, or null. For what the sender of a message is told.
+export const trackOfConversation = (project, who) =>
+  quietly(() => {
+    const tfs = allTfs(project),
+      was = (m) => (m.previous || []).some((entry) => is(parsePreviousRef(entry, m.host), who)),
+      on = (test) => tfs.filter(isOpen).flatMap((tf) => seated(tf).filter(test).map((m) => ({ tf, m })))[0],
+      found = on((m) => is(m, who)) || on(was);
+    if (!found) return null;
+    const { tf, m } = found;
+    return { title: tf.title, manager: address(managerNow(tfs, tf)), role: m.role, session: m.session, branch: m.branch };
+  }) || null;
 // The lines with a contract of the open TF a conversation manages, by name.
 export const tracksBelow = (project, { host, id }) =>
   quietly(() => {
@@ -1669,13 +1681,6 @@ export function marks(tfs, name = null) {
   }
   return out;
 }
-const ago = (iso, now = Date.now()) => {
-  const minutes = Math.floor((now - Date.parse(iso)) / 60000);
-  if (!(minutes >= 1)) return '1분 안';
-  if (minutes < 60) return `${minutes}분`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
-  return `${Math.floor(minutes / 1440)}일 ${Math.floor((minutes % 1440) / 60)}시간`;
-};
 // One mark as a line of text (status, marks).
 export function markLine(must, since) {
   return [
@@ -1689,7 +1694,7 @@ export function markLine(must, since) {
 
 // The state of one conversation's turn: whether one runs now (its own report says so, core/self-report.mjs, or a
 // command-line turn's lock has a living owner, core/app-turn.mjs, whatever the app) and how the last turn ended.
-export const turnBase = (project, host, id) => turnFile(project, `${host}-${id}`);
+export { lastTurn, turnBase };
 export function running(project, member) {
   try {
     if (member.id)
@@ -1703,41 +1708,6 @@ export function running(project, member) {
   }
   return false;
 }
-const isoOf = (ms) => {
-  try {
-    return ms ? new Date(ms).toISOString() : null;
-  } catch {
-    return null;
-  }
-};
-// The later of the command-line turn's result line ({since, ended, result: ok|failed|denied, ...}) and the
-// conversation's report ({result: ok|failed|interrupted, ended, derived?}). A report's last worked out from the
-// physical state (derived) tells how it is now: it counts as the later.
-export function lastTurn(project, host, id) {
-  if (!id) return null;
-  let file = null;
-  try {
-    const lines = fs
-      .readFileSync(turnBase(project, host, id) + '.jsonl', 'utf8')
-      .trim()
-      .split('\n');
-    file = JSON.parse(lines.at(-1));
-  } catch {
-    file = null;
-  }
-  const last = reportOf(project, { host, id })?.last;
-  const rep = last
-    ? {
-        result: last.outcome === 'error' ? 'failed' : last.outcome,
-        ended: isoOf(last.at),
-        ...(last.derived ? { derived: last.derived } : {}),
-      }
-    : null;
-  if (!rep) return file ?? null;
-  if (file == null || last.derived) return rep;
-  const ended = Date.parse(file.ended);
-  return !Number.isFinite(ended) || last.at >= ended ? rep : file;
-}
 // The conversation's own report of its last turn ({kind, line, at}): only when it is not running and its last turn
 // ended with a status line.
 export function lastReport(project, host, id) {
@@ -1746,6 +1716,8 @@ export function lastReport(project, host, id) {
     ? { kind: r.last.kind, line: r.last.line ?? null, at: r.last.at }
     : null;
 }
+// The state of the conversation on a line (core/conversation-state.mjs), or null: none on it, or one being started.
+const factOf = (project, m) => (!m.id || m.slot ? null : running(project, m) ? ON : localState(project, m.host, m.id));
 // What the member's report says of its app process, context size, automatic compaction and last error
 // (core/self-report.mjs); null for what is not known.
 function physical(project, m) {
@@ -1761,7 +1733,6 @@ const COMPACT_OFF = '경고: 자동 컴팩트가 꺼져 있음(DISABLE_AUTO_COMP
 function physicalLines(project, m) {
   const p = physical(project, m);
   return [
-    ...(p.alive === null ? [] : [`앱 프로세스: ${p.alive ? '살아 있음' : '없음'}`]),
     ...(p.tokens === null ? [] : [`컨텍스트 ${Math.round(p.tokens / 10000)}만 토큰`]),
     ...(p.error ? [`오류: ${p.error}`] : []),
     ...(p.autoCompactOff ? [COMPACT_OFF] : []),
@@ -1771,10 +1742,15 @@ export const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 // A member line as its work session tells it now, for everything that shows it: name (its work branch, with the session
 // when the manager works in another; its role without one), place ('<session>/<branch>' or null), worker ('here',
 // 'away': on a branch that is not the track's, 'starting', 'none'), todo ({open, due, overdue} of the track or null),
-// next (the branch's), contract (trackFacts), resume (none on it and a date has come), closed (its branch, an older line's), unread (why the
+// next (the branch's), contract (trackFacts), state (factOf), resume (none on it and a date has come), closed (its branch, an older line's), unread (why the
 // session cannot be read).
 function viewOf(project, m, home) {
-  const base = { name: radarRole(m.role), place: null, worker: m.slot ? 'starting' : m.id ? 'here' : 'none' };
+  const base = {
+    name: radarRole(m.role),
+    place: null,
+    worker: m.slot ? 'starting' : m.id ? 'here' : 'none',
+    state: factOf(project, m),
+  };
   const none = { todo: null, next: '', contract: null, resume: false, closed: false, unread: '' };
   if (!m.branch) return { ...base, ...none };
   const facts = trackFacts(project, m),
@@ -1800,6 +1776,9 @@ const homeOf = (project, tf) => {
 };
 // The conversations that could not be closed, with why.
 const unclosed = (tf) => seated(tf).filter((m) => m.closing?.why);
+
+// A state as the board says it, in the form the project's state command answers.
+const shownState = ({ state, since, moved_to, closed, resumable, why }) => ({ state, since, moved_to, closed, resumable, why });
 
 // ②-9 the board: board.html (the asset, written again when it differs) and board.js.
 // `folder`: where the conversations run (the project), for the command that goes on with one.
@@ -1832,6 +1811,7 @@ export function boardData(project, tf) {
       pending: Boolean(m.slot),
       place: v.place,
       worker: v.worker,
+      state: v.state && shownState(v.state),
       todo: v.todo,
       resume: v.resume,
       closed: v.closed,
@@ -1915,7 +1895,8 @@ function memberLine(project, m) {
     ...(v.place && m.role === m.branch ? [] : [m.role]),
     ...(v.place ? [v.place] : []),
     m.status,
-    v.worker === 'starting' ? '띄우는 중' : m.id ? `대화 ${address(m)}` : '대화 없음',
+    v.worker === 'starting' ? '띄우는 중' : m.id ? `대화 ${address(m)}` : `대화 없음${m.waiting ? '' : ' · 관리자가 붙일 차례'}`,
+    ...(v.state ? [stateText(project, v.state, { role: m.role })] : []),
     ...(v.worker === 'away' ? [`대화가 지금 '${v.at}'에 있음`] : []),
     ...(v.closed ? ['브랜치 닫힘'] : []),
     ...(v.unread ? [`세션 기록을 읽지 못함(${v.unread})`] : []),
@@ -1983,11 +1964,12 @@ export function statusItem(project, tf, o) {
 // (instructions/TF_MANAGER.md says how to read it):
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
 //   ask: <key>[!must] …
-//   mem: <track>=<state>[/<kind>][/away|/closed|/unread][/contract][>][~[due]][!][must][(<to-dos>[,<MM-DD>][,late<n>])] …
+//   mem: <track>=<state>[/<kind>][/away|/closed|/unread][/contract][/asleep|/moved|/shut|/crashed|/lost][>][~[due]][!][must][(<to-dos>[,<MM-DD>][,late<n>])] …
 //   end: <session>/<branch> "<recap>" read entry <record ID>, branch: null   each track closed since the manager last saw the TF
 //   close: <session>/<branch> 닫지 못함: <why>                 each conversation that could not be closed
 // <track>: the line's work branch, with its session when the manager works in another; a line without one, its role.
 // ~: no conversation on it; ~due: and its earliest date has come. (…): the work to-dos left on the branch.
+// /asleep to /lost: its conversation is off (STATE_MARK); /lost: it cannot be opened again.
 // /contract: a merged contract or a question of the track waits for the manager's answer.
 // /<kind>: the member's own report of its last turn (report, ask, done) written after its row last changed;
 // > (its turn running now) comes and goes by itself: the seen comparison leaves it out.
@@ -2004,8 +1986,14 @@ const radarHead = (tf) => {
 };
 const askToken = (a) => `${a.key}${a.must ? '!must' : ''}`;
 const PROJECTED = new Set(['report', 'ask', 'done']);
-// A running mark alone is no change (names and ask keys never hold '>': RADAR_MARKS, KEY).
-const transient = (s) => String(s ?? '').replace(/>/g, '');
+// What says of a conversation that it is off, beside its line.
+const STATE_MARK = { asleep: '/asleep', moved: '/moved', closed: '/shut', crashed: '/crashed' };
+const stateMark = (fact) => (fact?.resumable === false ? '/lost' : STATE_MARK[fact?.state] || '');
+// A running mark or falling asleep alone is no change (names and ask keys never hold '>' or '=': RADAR_MARKS, KEY).
+const transient = (s) =>
+  String(s ?? '')
+    .replace(/>/g, '')
+    .replace(/(=\S*?)\/asleep/g, '$1');
 // The one place that reads how a member's conversation runs (its command-line turn lock and last turn).
 function memberToken(project, m, home) {
   const v = viewOf(project, m, home);
@@ -2021,12 +2009,13 @@ function memberToken(project, m, home) {
   // A merged contract, a question, or the side of the one who subcontracted waits for the manager.
   const contract =
     v.contract && (v.contract.turn === 'given' || v.contract.questions || v.contract.stage === 'unread') ? '/contract' : '';
+  const off = stateMark(v.state);
   // A member still being started with no start lock: its start stopped.
   const stopped = v.worker === 'starting' && !turning;
-  const warn = WARN.has(word) || stopped || where || contract || v.resume || v.todo?.overdue || shown?.kind === 'ask';
+  const warn = WARN.has(word) || stopped || where || contract || (off && off !== STATE_MARK.asleep) || v.resume || v.todo?.overdue || shown?.kind === 'ask';
   const { open, due, overdue } = v.todo || {};
   const todo = v.todo ? `(${open}${due ? `,${due.slice(5)}` : ''}${overdue ? `,late${overdue}` : ''})` : '';
-  return `${v.name}=${word}${kindPart}${where}${contract}${turning ? '>' : ''}${none}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}${todo}`;
+  return `${v.name}=${word}${kindPart}${where}${contract}${off}${turning ? '>' : ''}${none}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}${todo}`;
 }
 const endedLine = (r) =>
   `end: ${r.track} "${r.text}"${r.record ? ` read entry ${r.record}, branch: null` : ''}${r.must ? ` !must 필수 확인: "${r.must}"` : ''}`;

@@ -1,0 +1,221 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { connectedTranscript, locations, noSymlink } from './storage.mjs';
+import { heldBy } from './lock.mjs';
+import { reportOf } from './self-report.mjs';
+import { today } from './todo.mjs';
+import * as claude from '../hosts/claude/turn.mjs';
+import * as codex from '../hosts/codex/turn.mjs';
+import * as antigravity from '../hosts/antigravity/turn.mjs';
+import { readPresence as codexPresence } from '../hosts/codex/threads.mjs';
+import { readPresence as agyPresence } from '../hosts/antigravity/threads.mjs';
+import { appData } from '../hosts/antigravity/wake-key.mjs';
+
+// The one place that says what state a conversation is in, for the roster, the board, the radar and the sends:
+//   fact = {state: 'on' | 'asleep' | 'moved' | 'closed' | 'crashed' | 'unknown', since: ISO | null,
+//           moved_to: {host, id, state} | null, closed: {at, by: 'user' | 'manager' | 'tool'} | null,
+//           resumable: true | false | null (not known), why: why it is not | null,
+//           asked: epoch ms | null, source: 'local', answered: whether the environment holding it answered}
+// Another program (mobile chat) loads this file from any copy of the plugin and calls wakesByTurn: importing it does
+// nothing by itself, it imports by relative paths only, and never core/tf.mjs, core/app-turn.mjs or the Codex engine.
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'tf.mjs');
+
+// ── A conversation's turns ──
+export const turnFile = (project, name) => noSymlink(path.join(locations(project).state, 'turn', name));
+// The turn lock of a conversation, and its result lines beside it (core/app-turn.mjs).
+export const turnBase = (project, host, id) => turnFile(project, `${host}-${id}`);
+// A turn of ours runs on this conversation now (its turn lock has a living owner).
+export const turnHeld = (project, host, id) => {
+  try {
+    return heldBy(turnBase(project, host, id));
+  } catch {
+    return false;
+  }
+};
+export const isoOf = (ms) => {
+  try {
+    return ms ? new Date(ms).toISOString() : null;
+  } catch {
+    return null;
+  }
+};
+// The later of the command-line turn's result line ({since, ended, result: ok|failed|denied, ...}) and the
+// conversation's report ({result: ok|failed|interrupted, ended, derived?}). A report's last worked out from the
+// physical state (derived) tells how it is now: it counts as the later.
+export function lastTurn(project, host, id) {
+  if (!id) return null;
+  let file = null;
+  try {
+    const lines = fs
+      .readFileSync(turnBase(project, host, id) + '.jsonl', 'utf8')
+      .trim()
+      .split('\n');
+    file = JSON.parse(lines.at(-1));
+  } catch {
+    file = null;
+  }
+  const last = reportOf(project, { host, id })?.last;
+  const rep = last
+    ? {
+        result: last.outcome === 'error' ? 'failed' : last.outcome,
+        ended: isoOf(last.at),
+        ...(last.derived ? { derived: last.derived } : {}),
+      }
+    : null;
+  if (!rep) return file ?? null;
+  if (file == null || last.derived) return rep;
+  const ended = Date.parse(file.ended);
+  return !Number.isFinite(ended) || last.at >= ended ? rep : file;
+}
+
+// ── Who holds it ──
+const HOSTS = {
+  claude: {
+    terminal: (project, id) => claude.isTerminal(project, id),
+    held: (project, id, ours) => claude.heldNow(id, ours),
+    file: (project, id) => claude.transcriptOf(project, id),
+  },
+  codex: {
+    terminal: (project, id) => codex.isTerminal(codexPresence(project, id)),
+    held: (project, id) => presenceHeld(codexPresence(project, id), codex),
+    // Where it was written: Codex refuses to resume one it moved to its archive.
+    file: (project, id) => codexPresence(project, id)?.transcript_path || connectedTranscript(project, 'codex', id),
+  },
+  antigravity: {
+    terminal: (project, id) => antigravity.isTerminal(agyPresence(project, id)),
+    held: (project, id) => presenceHeld(agyPresence(project, id), antigravity),
+    file: (project, id) => path.join(appData(), 'conversations', `${id}.db`),
+  },
+};
+const presenceHeld = (presence, turn) => Boolean(presence) && !turn.ended(presence);
+// Whether a process (an app, a terminal, an environment's holder) holds the conversation now. Claude: a living
+// registry entry; Codex and Antigravity: its presence says its process runs. ours: the pids of the turns we started.
+export const heldElsewhere = (project, host, id, ours) => HOSTS[host].held(project, id, ours);
+export const heldNow = (project, host, id) => heldElsewhere(project, host, id, []);
+const filed = (project, host, id) => {
+  const file = HOSTS[host].file(project, id);
+  return Boolean(file) && Boolean(fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+};
+const quiet = (fn) => {
+  try {
+    return fn();
+  } catch {
+    return false;
+  }
+};
+const terminal = (project, host, id) => quiet(() => HOSTS[host].terminal(project, id));
+// Whether a conversation that is off takes a message by one command-line turn run for it (core/app-turn.mjs): used at a
+// terminal or from the command line only, held by nothing, its file where the app resumes it from. Reads only and never
+// throws; what cannot be read is false. It does not look at whether the conversation was closed or replaced.
+export const wakesByTurn = (project, host, id) =>
+  terminal(project, host, id) && quiet(() => !heldNow(project, host, id) && filed(project, host, id));
+
+// ── What state it is in ──
+const NO_FILE = '대화 파일이 없음';
+const local = (state, more = {}) => ({
+  state,
+  since: null,
+  moved_to: null,
+  closed: null,
+  resumable: null,
+  why: null,
+  asked: null,
+  source: 'local',
+  answered: false,
+  ...more,
+});
+export const ON = local('on');
+// The state as this computer shows it, with nothing asked of the environment that holds conversations.
+export function localState(project, host, id) {
+  const held = quiet(() => heldNow(project, host, id));
+  // The Codex shared engine and an Antigravity front process outlive a closed conversation: held is no turn of it.
+  if (turnHeld(project, host, id) || held) return ON;
+  if (wakesByTurn(project, host, id))
+    return local('asleep', { since: lastTurn(project, host, id)?.ended || null, resumable: true });
+  const lost = terminal(project, host, id) && !quiet(() => filed(project, host, id));
+  return local('unknown', lost ? { resumable: false, why: NO_FILE } : {});
+}
+
+// ── What is said of it ──
+const NAME = { on: '켜짐', asleep: '휴면', moved: '새 대화로 넘어감', closed: '닫음', crashed: '이상 종료', unknown: '확인 안 됨' };
+const BY = { user: '사용자', manager: '관리자', tool: '도구' };
+export const stateName = (state) => NAME[state] || NAME.unknown;
+export const ago = (iso, now = Date.now()) => {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60000);
+  if (!(minutes >= 1)) return '1분 안';
+  if (minutes < 60) return `${minutes}분`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
+  return `${Math.floor(minutes / 1440)}일 ${Math.floor((minutes % 1440) / 60)}시간`;
+};
+// A time as the month and day of the project ('' for none).
+export const dayOf = (project, iso) =>
+  Number.isFinite(Date.parse(iso)) ? today(locations(project).timezone, Date.parse(iso)).slice(5) : '';
+const inside = (...parts) => (parts.some(Boolean) ? `(${parts.filter(Boolean).join(', ')})` : '');
+const closing = (project, { closed, since }) => inside(dayOf(project, closed?.at || since), BY[closed?.by]);
+const movedTo = ({ moved_to: to }) => (to ? `${to.host}:${to.id}(${stateName(to.state)})` : '');
+const word = (role) => (/\s/.test(role) ? JSON.stringify(role) : role);
+// The state as the roster shows it; role: the line it is on.
+export function stateText(project, fact, { role }) {
+  const { state, since, resumable } = fact;
+  const [name, more] = {
+    on: () => [''],
+    asleep: () => [inside(since && ago(since)), '말을 보내면 켜짐'],
+    moved: () => [fact.moved_to ? ` → ${movedTo(fact)}` : ''],
+    closed: () => [closing(project, fact)],
+    crashed: () => [inside(dayOf(project, since)), `다시 켜기: recall --role ${word(role)}`],
+    unknown: () => [''],
+  }[state]();
+  return [`${stateName(state)}${name}`, resumable === false ? '불러올 수 없음 · 기록으로 잇기' : more].filter(Boolean).join(' · ');
+}
+
+// ── A message it cannot take ──
+// The fact that keeps a message from being sent to it, or null: asked before one goes where it would wait unread.
+export function sendGate(project, host, id) {
+  const fact = localState(project, host, id);
+  if (fact.state === 'closed' || fact.state === 'moved') return fact;
+  if (wakesByTurn(project, host, id)) return null;
+  if (fact.state === 'crashed' || fact.resumable === false) return fact;
+  return fact.state === 'unknown' && fact.answered && !quiet(() => heldNow(project, host, id)) ? fact : null;
+}
+// What the sender (from: its address) of a message that did not go is told: what became of the conversation, and how its
+// work goes on.
+export async function refusal(project, { host, id, fact, from }) {
+  // Not loaded with this module: see the head of the file.
+  const { trackOfConversation } = await import('./tf.mjs');
+  const track = trackOfConversation(project, { host, id }),
+    managed = Boolean(track) && from === track.manager,
+    { state, moved_to: to } = fact,
+    tf = (rest) => `node ${SCRIPT} ${rest}`;
+  const spawn = () =>
+    `${tf(track.role ? `spawn --role ${word(track.role)}` : `spawn --session ${track.session} --branch ${track.branch}`)} --prompt <첫 지시>.`;
+  const way = () => {
+    if (fact.resumable === false) {
+      const lost = `다시 켤 수 없습니다(${fact.why}).`;
+      if (!track) return `${lost} 관리 TF의 이력에 없는 대화입니다.`;
+      return `${lost} 기록에서 이으세요: ${managed ? spawn() : `그 트랙의 관리자(${track.manager})에게 새 대화를 붙여 달라고 하세요.`}`;
+    }
+    if (managed)
+      return `불러오기: ${tf(`recall --conversation ${host}:${id} --why <까닭>`)}.${state === 'closed' ? ` 새 대화에 맡기기: ${spawn()}` : ''}`;
+    if (track) return `불러오기는 관리 TF '${track.title}'의 관리자(${track.manager})가 합니다.`;
+    return '관리 TF의 이력에 없는 대화입니다. 그 대화를 쓰던 앱에서 다시 여세요.';
+  };
+  const NOT_SENT = '보내지 않았습니다.';
+  if (state === 'on' || state === 'asleep')
+    return `이 대화는 ${stateName(state)}인데 지금 닿지 않습니다. ${NOT_SENT} 잠시 뒤 다시 보내세요.`;
+  if (state === 'moved') {
+    const day = dayOf(project, fact.since),
+      there = to && (to.state === 'on' || to.state === 'asleep');
+    return [
+      `이 대화는 ${day ? `${day}에 ` : ''}새 대화로 넘어갔습니다.`,
+      to && `보낼 곳: ${movedTo(fact)}.`,
+      NOT_SENT,
+      !there && way(),
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
+  if (state === 'closed') return `이 대화는 닫았습니다${closing(project, fact)}. ${NOT_SENT} ${way()}`;
+  if (state === 'crashed') return `이 대화는 이상으로 꺼졌습니다. ${NOT_SENT} ${way()}${fact.resumable === false ? '' : ' 켠 뒤 말을 보내야 이어집니다.'}`;
+  return `이 대화가 떠 있지 않고, 닫은 것인지 꺼진 것인지 알 수 없습니다. ${NOT_SENT} ${way()}`;
+}

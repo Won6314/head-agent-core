@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { atomicJSON, atomicText, readLoose } from './storage.mjs';
 import { tfCloseCommand } from './project.mjs';
-import { hold, heldBy } from './lock.mjs';
+import { hold } from './lock.mjs';
+import { heldElsewhere, heldNow, turnBase, turnHeld } from './conversation-state.mjs';
 import { childEnv, isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
 import {
@@ -23,7 +24,6 @@ import {
   settleClose,
   writeCloseRequest,
   closeBase,
-  turnBase,
   requestFile,
   memberEnv,
   modelLine,
@@ -55,7 +55,7 @@ export const TURN_HEAD = '다른 대화에서 온 메시지:';
 export const turnInput = (messages) => `${TURN_HEAD}\n${messages.map(asMessage).join('\n\n')}`;
 export const ADAPTERS = { claude: claudeTurn, codex: codexTurn, antigravity: agyTurn };
 const nowIso = () => new Date().toISOString();
-export { childEnv };
+export { childEnv, heldNow, turnHeld };
 
 // The app's command: HEAD_CONTEXT_BIN_<CLAUDE|CODEX|AGY> (tests), then PATH, then (Claude) the
 // installer's place, (Codex) the binary the project's newest Codex presence names.
@@ -133,15 +133,6 @@ const waiting = (project, host, id) => {
     return false;
   }
 };
-// A turn of ours runs on this conversation now (its turn lock has a living owner).
-export const turnHeld = (project, host, id) => {
-  try {
-    return heldBy(turnBase(project, host, id));
-  } catch {
-    return false;
-  }
-};
-
 // Where a runner starts: on Linux with a user systemd, in a scope of its own (`systemd-run --user
 // --scope`), so it is not in the process group of whoever started it — stopping that conversation's
 // unit (a holder restarted) would stop the runner and the turn it runs. Without it (no systemd-run,
@@ -453,16 +444,6 @@ async function handOver(project, host, id) {
   }
   t.done();
 }
-// Whether another process holds the conversation now. Claude: a living registry entry not ours;
-// Codex and Antigravity: its presence says its process runs.
-function heldElsewhere(project, host, id, ours) {
-  if (host === 'claude') return claudeTurn.heldNow(id, ours);
-  const presence = host === 'codex' ? codexThreads.readPresence(project, id) : agyThreads.readPresence(project, id);
-  return Boolean(presence) && !ADAPTERS[host].ended(presence);
-}
-// Whether a process (an app, a terminal, an environment's holder) holds the conversation now — a turn runner of
-// ours aside (turnHeld says that).
-export const heldNow = (project, host, id) => heldElsewhere(project, host, id, []);
 // One child to its end: {code, stdout, stderr}. No time limit.
 function runChild(bin, args, { cwd, env }, started) {
   return new Promise((resolve) => {

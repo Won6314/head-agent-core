@@ -705,7 +705,7 @@ test('status and address: a member reads the status; the manager reaches a membe
   const s = ok(tf(dir, 'codex', 'b1', ['status']));
   assert.match(
     s,
-    /## 정할 것 \(1\)\n- \[k\] 물음 \(추천: 예\)\n  추천대로 하면 정해지는 것:\n    - 정해지는 것\n  모르는 것:\n    - 없음\n## 구성원 \(1\)\n- 작업 · s1\/codex-b1 · 진행 · 대화 codex:b1 · 작업 todo 0건 · 마지막 턴: ok 2026-12-10T00:00:00Z\n## 최근\n$/,
+    /## 정할 것 \(1\)\n- \[k\] 물음 \(추천: 예\)\n  추천대로 하면 정해지는 것:\n    - 정해지는 것\n  모르는 것:\n    - 없음\n## 구성원 \(1\)\n- 작업 · s1\/codex-b1 · 진행 · 대화 codex:b1 · 확인 안 됨 · 작업 todo 0건 · 마지막 턴: ok 2026-12-10T00:00:00Z\n## 최근\n$/,
   );
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '작업'])).trim(), 'codex:b1');
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '관리자'])).trim(), 'claude:m1');
@@ -748,7 +748,7 @@ test('0.10.1 board caps: short fields within their caps or refused with the cap;
   assert.equal(data.rows[0].detail, '바뀐 설명');
   assert.equal(data.asks[0].title, '가'.repeat(20));
   assert.equal('manager' in data || 'permission' in data, false);
-  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- \[q1\] 가{20} \(추천: 나{12}\)\n  내용:\n    물음과 근거.*\n  기다리는 일: 작업\n.*- 작업 · 진행 · 대화 claude:b1 · 현황판: 다{30} · 상세: 바뀐 설명/s);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /- \[q1\] 가{20} \(추천: 나{12}\)\n  내용:\n    물음과 근거.*\n  기다리는 일: 작업\n.*- 작업 · 진행 · 대화 claude:b1 · 확인 안 됨 · 현황판: 다{30} · 상세: 바뀐 설명/s);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'answer', '--key', 'q1', '--text', '승인']));
   assert.deepEqual(read(dir, 'tf1').recent[0], { ...read(dir, 'tf1').recent[0], kind: '결정', text: `${'가'.repeat(20)} → 승인` });
 });
@@ -1577,7 +1577,7 @@ test('status --key / --role: one ask or one member line, whole (text, waiting, d
     ok(tf(dir, 'claude', 'm1', ['status', '--key', 'q1'])),
     /^\[q1\] 물음 \(추천: A\)\n  필수 확인: '오늘'.*\n  내용:\n    긴 물음 본문\n[\s\S]*\n  기다리는 일: 조사 일\n/,
   );
-  assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '조사_일'])), /^조사 일 · 막힘 · 대화 claude:c1 · 현황판: 권한 · 상세: 긴 상세 설명\n$/);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['status', '--role', '조사_일'])), /^조사 일 · 막힘 · 대화 claude:c1 · 확인 안 됨 · 현황판: 권한 · 상세: 긴 상세 설명\n$/);
   assert.match(ok(tf(dir, 'claude', 'c1', ['status', '--role', '조사 일'])), /^조사 일 · 막힘/);
   assert.match(refused(tf(dir, 'claude', 'm1', ['status', '--key', 'q1', '--role', '조사 일'])), /^--key <정할 것> 또는 --role <구성원> 중 하나만/);
   assert.match(refused(tf(dir, 'claude', 'm1', ['status', '--key', 'q9'])), /^현황판에 'q9' 정할 것이 없습니다\.$/);
@@ -1778,7 +1778,7 @@ test('a structured ask and long texts: from the flags to tf.json, board.js and s
   assert.match(ok(row('--ref', 'work/t.md')), /^ok\(row\)/);
   assert.deepEqual(member().refs, [{ path: 'work/t.md' }]);
   assert.deepEqual(boardOf(dir, 'tfs').rows[0].refs, [{ path: 'work/t.md' }]);
-  assert.equal(status('--role', '작업'), '작업 · 진행 · 대화 claude:c1 · 현황판: 검증\n  상세:\n    한 일\n    - 가\n    - 나\n  근거:\n    work/t.md\n');
+  assert.equal(status('--role', '작업'), '작업 · 진행 · 대화 claude:c1 · 확인 안 됨 · 현황판: 검증\n  상세:\n    한 일\n    - 가\n    - 나\n  근거:\n    work/t.md\n');
   assert.match(ok(board('ask', '--key', 'q2', '--title', '둘', '--recommend', 'B', ...SAID, '--text', long)), /^ok\(ask\)/);
 });
 
@@ -1809,7 +1809,7 @@ test('a value out of its form is refused in one line (E44-E46) and writes nothin
     ctx.save(t);
   });
   assert.equal(status('--key', 'q1'), '[q1] 제목 (추천: A) — 물음 본문 (기다리는 일: 작업)\n');
-  assert.equal(status('--role', '작업'), '작업 · 진행 · 대화 claude:c1 · 현황판: 구현 · 상세: 상세 한 줄\n');
+  assert.equal(status('--role', '작업'), '작업 · 진행 · 대화 claude:c1 · 확인 안 됨 · 현황판: 구현 · 상세: 상세 한 줄\n');
   const { asks, rows } = boardOf(dir, 'tfs');
   assert.deepEqual(asks, read(dir, 'tfs').asks);
   assert.deepEqual([Object.keys(asks[0]), 'refs' in rows[0]], [['key', 'title', 'recommend', 'text', 'waiting', 'at', 'since'], false]);
@@ -1837,9 +1837,9 @@ test('0.12.0 the physical state of a member on status and the board: only what i
   const WARNING = '경고: 자동 컴팩트가 꺼져 있음(DISABLE_AUTO_COMPACT=1). 한도에 닿으면 멈춥니다';
   const state = read(dir, 'tfp');
   const line = (role) => T.statusItem(dir, state, { role });
-  assert.ok(line('산').endsWith(' · 앱 프로세스: 살아 있음 · 컨텍스트 19만 토큰'), line('산'));
-  assert.ok(line('죽은').endsWith(` · 앱 프로세스: 없음 · 컨텍스트 98만 토큰 · 오류: Prompt is too long · ${WARNING}`), line('죽은'));
-  for (const role of ['옛', '없음']) assert.doesNotMatch(line(role), /앱 프로세스|토큰|오류|경고/);
+  assert.ok(line('산').includes(' · 확인 안 됨 · ') && line('산').endsWith(' · 컨텍스트 19만 토큰'), line('산'));
+  assert.ok(line('죽은').endsWith(` · 컨텍스트 98만 토큰 · 오류: Prompt is too long · ${WARNING}`), line('죽은'));
+  for (const role of ['옛', '없음']) assert.doesNotMatch(line(role), /토큰|오류|경고/);
   const none = { alive: null, tokens: null, autoCompactOff: null, error: null };
   assert.deepEqual(
     T.boardData(dir, state).rows.map(({ alive, tokens, autoCompactOff, error }) => ({ alive, tokens, autoCompactOff, error })),
