@@ -14,7 +14,7 @@ import { writePresence, readPresence, engineFrom } from './threads.mjs';
 import { brokenNotice, inboxDir, migrateInbox, previousInboxChain, takeChain } from '../../core/inbox.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, comingBack, hookText, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports } from '../../core/self-report.mjs';
 import { endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
 
@@ -182,6 +182,9 @@ function startPart(name, s) {
     );
   }
   const { store, request, startProblem, where } = s.shared();
+  // One being brought back to a track is told only that (the tf part): its place is not settled yet.
+  const back = Boolean(comingBack(project, { host: 'codex', id }));
+  if (back && ['pins', 'context', 'recovery'].includes(name)) return null;
   if (name === 'session') {
     if ((source === 'startup' || source === 'clear') && !input.agent_id) told(() => pruneReports(project));
     register({ thread_id: id, cwd: project, transcript_path: input.transcript_path });
@@ -226,7 +229,7 @@ function startPart(name, s) {
     if (quiet) return null;
     const parts = place ? store.parts(place) : null;
     if (place) Object.assign(s.seen, store.placeSeen(place));
-    return [startProblem, parts ? parts.head : UNCONNECTED, check, first].filter(Boolean).join('\n\n');
+    return [startProblem, parts ? parts.head : back ? '' : UNCONNECTED, check, first].filter(Boolean).join('\n\n');
   }
   if (name === 'pins') {
     if (quiet || input.agent_id) return null;

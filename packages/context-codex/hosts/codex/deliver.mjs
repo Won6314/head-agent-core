@@ -3,7 +3,7 @@ import { isMac, socketThere } from '../../core/platform.mjs';
 import { withEngine } from './engine.mjs';
 import { readPresence, engineFrom, queue } from './threads.mjs';
 import { resumeOrQueue } from '../../core/app-turn.mjs';
-import { refusal, sendGate, wakesByTurn } from '../../core/conversation-state.mjs';
+import { refusal, refusalUnknown, sendGate, wakesByTurn } from '../../core/conversation-state.mjs';
 
 // A message to a Codex conversation of this project, from another conversation (a Claude
 // conversation's SendMessage, or a Codex conversation's send tool). On the shared engine its
@@ -24,7 +24,8 @@ import { refusal, sendGate, wakesByTurn } from '../../core/conversation-state.mj
 // Returns how it went: 'started', 'app-queued', 'resumed' or 'queued'.
 export async function deliverToCodex(project, threadId, text, { from, fromName, resume = true } = {}) {
   const presence = readPresence(project, threadId);
-  if (!presence) throw new Error(`이 프로젝트에서 연 Codex 대화가 아닙니다: codex:${threadId}`);
+  if (!presence)
+    throw new Error((await refusalUnknown(project, { host: 'codex', id: threadId, from })) || `이 프로젝트에서 연 Codex 대화가 아닙니다: codex:${threadId}`);
   const fact = sendGate(project, 'codex', threadId);
   if (fact) throw new Error(await refusal(project, { host: 'codex', id: threadId, fact, from }));
   const at = engineFrom(presence);

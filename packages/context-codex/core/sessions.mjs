@@ -87,7 +87,7 @@ import {
 } from './storage.mjs';
 import { locked } from './lock.mjs';
 import { beginTurn, markSaved, markSeen, quietInput, startWiki } from './turn-tail.mjs';
-import { E as TF_REFUSED, PLUGIN_ROOT, belowTrack, managerAddress, managesOpen, syncTracks, tracksBelow } from './tf.mjs';
+import { E as TF_REFUSED, PLUGIN_ROOT, belowTrack, comingBack, managerAddress, managesOpen, syncTracks, tracksBelow } from './tf.mjs';
 import { activeWiki, hasWiki, noWiki, wikiAction, ROOT_CHARS } from './wiki.mjs';
 import { fixedBundle, contextHash, parseContext, wikiRoot } from './context-file.mjs';
 import {
@@ -1990,7 +1990,8 @@ export function sessions(
     },
     // Start hook: give the conversation its place (nothing is opened or closed here).
     // The memory scope given at this start (info.memory: a start file's) or taken over goes on the
-    // connection, narrowing only; a conversation without a place keeps it too.
+    // connection, narrowing only; a conversation without a place keeps it too. One being brought back to a track
+    // (core/tf.mjs comingBack) stays where that put it, its branch open or not: null.
     start({ conversation_id, session_name, session_branch, origins = [], info = {} }) {
       const place = locate({ conversation_id, session_name, session_branch, origins });
       const m = recordedScope([
@@ -1998,6 +1999,10 @@ export function sessions(
         info.memory,
         ...origins.map((o) => connection(o.conversation_id, o.host || host)?.memory),
       ]);
+      if (comingBack(project, { host, id: conversation_id })) {
+        note(conversation_id, Object.fromEntries(Object.entries({ ...info, memory: m }).filter(([, v]) => v !== undefined && v !== null && v !== '')));
+        return null;
+      }
       if (!place) {
         if (m !== undefined) note(conversation_id, { memory: m });
         return null;

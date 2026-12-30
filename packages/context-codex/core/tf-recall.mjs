@@ -63,6 +63,12 @@ export function knewUntil(project, ref, session) {
   return last ? { at: last.timestamp, turn: false } : null;
 }
 
+// Whether it died after that, though it was closed or taken off its line since: its turn was cut off then too.
+export const crashedSince = (project, tf, ref, since) =>
+  historyOf(project, tf.name).some(
+    (e) => e.event === '이상 종료' && e.conversation === address(ref) && (!since || Date.parse(e.at) > Date.parse(since.at)),
+  );
+
 const SHOWN = 10;
 const CLOSINGS = ['닫음', '이상 종료', '내보냄'];
 const CLOSED_BY = { 마감: '일을 마치고 닫음', 기다림: '기다리려고 닫음', '갈아 끼움': '다른 대화로 바꾸며 닫음' };
@@ -91,6 +97,8 @@ function recordLines(project, { session, branch }, since) {
     ...(left > 0 ? [`  - 외 ${left}건: read recent, branch: "${branch}"`] : []),
   ];
 }
+const OLD_CONTRACT =
+  '. 끝난 일의 계약과 처음 받은 설명은 옛것입니다. 새 계약은 지금 기록과 관리자의 말로 쓰고, 맡긴 쪽 글과 다르면 어느 쪽이 지금 것인지 관리자에게 물으세요';
 function contractLine(project, { session, branch }, since, { begun, ended }) {
   const found = contractOf(project, { session, branch }),
     file = tilde(docFile(path.join(locations(project).topics, validName(session)), branch));
@@ -98,11 +106,16 @@ function contractLine(project, { session, branch }, since, { begun, ended }) {
   const { contract: c, state } = found,
     line = stateLine(state, { held: true, day: (iso) => today(locations(project).timezone, Date.parse(iso)) }),
     times = [c.given?.at, c.reopened?.at, ...(c.merged || []).flatMap((m) => [m.at, m.answer?.at])],
-    changed = times.some((at) => at && (!since || Date.parse(at) > Date.parse(since.at))),
+    later = (at) => Boolean(at) && (!since || Date.parse(at) > Date.parse(since.at)),
+    changed = times.some(later),
+    what = [
+      ...(state.why && later(c.reopened?.at) ? [`합의가 풀림(${state.why.replace(/\s+/g, ' ')})`] : []),
+      ...(state.last && later(c.merged.at(-1).at) ? [`합친 글 ${state.last.n}`] : []),
+    ].join(', '),
     said = begun
-      ? `${ended ? '끝났던 일을 다시 맡기는 것이라 ' : ''}계약을 새로 맺습니다`
+      ? `${ended ? '끝났던 일을 다시 맡기는 것이라 ' : ''}계약을 새로 맺습니다${ended ? OLD_CONTRACT : ''}`
       : changed
-        ? `그 뒤 바뀌었습니다${state.last ? `: 합친 글 ${state.last.n}` : ''}`
+        ? `그 뒤 바뀌었습니다${what && `: ${what}`}`
         : '그 뒤 바뀌지 않았습니다';
   return `- 계약: ${line}. ${said}. 문서: ${file}`;
 }
@@ -129,7 +142,7 @@ export function firstMessage(project, tf, { member, was, why, since, begun, ende
     ...(another ? [`- 전의 브랜치 '${was.branch}'은 중단되었습니다. 기록과 문서: ${tilde(path.join(dir, 'history.md'))}, ${tilde(docFile(dir, was.branch))}`] : []),
     ...(prompt ? [`- 이어서 할 일: ${prompt.trim()}`] : []),
     '',
-    '위 기록과 문서를 읽고, 무엇이 바뀌었고 이제 무엇을 할지 이해한 것을 먼저 관리자에게 보내세요. 보내기 전에는 파일을 고치거나 새 일을 시작하지 않습니다.',
+    '위 기록과 문서, 일하던 파일의 지금 내용을 읽고, 무엇이 바뀌었고 이제 무엇을 할지 이해한 것을 먼저 관리자에게 보내세요. 보내기 전에는 파일을 고치거나 새 일을 시작하지 않습니다.',
     '',
     place,
   ].join('\n');
