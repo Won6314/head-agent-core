@@ -59,7 +59,7 @@ import { clock } from './map-view.mjs';
 //                whoever reads the file; with none on it this TF waits, manager naming the one before.
 //                A member line is a track: the work branch `branch` of the work session `session`. host and id are the
 //                conversation on it now, id null when there is none; the ones that left are in previous. slot: a
-//                conversation is being started there (slot_at: since when; back: the same slot when it is one brought back). waiting {for, at}: what it waits for.
+//                conversation is being started there (slot_at: since when; back: the same slot when it is one brought back). waiting {for, at, none?}: what it waits for (none: it was only closed to make way, no waiting began).
 //                failed {at, why}: the last start that failed. closing {key, kind: 'end' | 'wait', since, by?, recent?,
 //                close? (a 'wait' that makes way for another conversation), why?, unsure? (whether it was closed or put to sleep is not known), tried_at?}: its conversation is to be closed ('end': the branch is closed, the line is no
 //                member any more). legacy: a line from before tracks; it may have no branch. A line that goes is
@@ -1642,14 +1642,15 @@ export async function retryClosers(project, who, options) {
   }
 }
 // A line whose conversation is to rest: 기다림, and put to sleep (or closed, where there is no sleep) once its turn is over.
-// Said again, it rests from now. close: it is closed, to make way for another conversation.
+// Said again, it rests from now. close: it is closed, to make way for another conversation: it waits since when it did, and one
+// that did not wait begins no waiting (none).
 export function resting(m, what, { close = false } = {}) {
   const { legacy: _legacy, rest: _rest, ...line } = m,
     at = nowIso();
   return {
     ...line,
     ...(m.status === '기다림' ? {} : { status: '기다림', status_at: at }),
-    waiting: { for: what ?? m.waiting?.for ?? '', at },
+    waiting: { ...(close && (m.waiting || { none: true })), for: what ?? m.waiting?.for ?? '', at: (close && m.waiting?.at) || at },
     closing: { key: closingKey(m) || randomUUID(), kind: 'wait', since: at, ...(close ? { close } : {}) },
     updated_at: at,
   };
@@ -1667,7 +1668,7 @@ export function waitTrack(ctx, tf, was, what, options) {
 export function discardTrack(ctx, tf, was, what) {
   const i = tf.members.findIndex((m) => m.host === was.host && m.id === was.id && m.role === was.role);
   if (i < 0) return false;
-  tf.members[i] = resting(tf.members[i], what);
+  tf.members[i] = resting(tf.members[i], what, { close: true });
   delete tf.members[i].failed;
   ctx.why(tf.members[i].track_id, { closed: { how: '갈아 끼움' } });
   vacate(tf.members[i]);

@@ -144,7 +144,7 @@ test('what the state command says goes on the line and in the history once: a cr
   turn();
   // Closed already: taking it off its line is no second closing.
   t.change((ctx, tf) => T.discardTrack(ctx, tf, tf.members[0]));
-  assert.deepEqual(since(), ['이상 종료 claude:A', '닫음 claude:A 밖에서 닫음', '기다리기 시작함 claude:A']);
+  assert.deepEqual(since(), ['이상 종료 claude:A', '닫음 claude:A 밖에서 닫음']);
   const [crash, closing] = historyOf(t.dir, 'tf1').slice(2);
   assert.deepEqual([crash.reason, closing.by.who, closing.at], [undefined, 'user', at]);
 });
@@ -280,7 +280,7 @@ test('work not saved keeps a track from being taken out and nothing is written; 
   assert.equal(T.unsaved(t.dir, { host: 'claude', id: 'mgr', session: 's1', branch: 'M' }).worked, true);
 });
 
-test('a rest: refused, the conversation is left on and tried again; where its app has no sleep it is closed; asleep, it is a working one again only once it did something; one whose track ended meanwhile is closed', () => {
+test('a rest: refused, the conversation is left on and tried again; where its app has no sleep it is closed; asleep, it is a working one again only once it did something; one whose track ended meanwhile is closed; closed to make way for another, no waiting begins in the history', () => {
   const t = working(),
     env = environment(t.dir, 'tf_rest', 'tf_close'),
     line = () => t.roster().members[0],
@@ -325,6 +325,24 @@ test('a rest: refused, the conversation is left on and tried again; where its ap
   app.says({ rest: { A: { ok: true, supported: false } }, close: { A: { ok: true, closed: true } } });
   none.do('mgr', 'wait', { role: 'T' });
   assert.deepEqual([none.roster().members[0].id, none.roster().members[0].rest, app.asked()], [null, undefined, ['rest A', 'close A manager']]);
+  assert.deepEqual(none.told(), ['기다리기 시작함 claude:A', '닫음 claude:A 기다림']);
+
+  // vacate: of one that works, one at rest, and each again after it could not be closed.
+  for (const discard of [false, true])
+    for (const rests of [false, true]) {
+      const t = working(),
+        app = environment(t.dir, 'tf_rest', 'tf_close'),
+        vacate = () => t.do('mgr', 'vacate', { role: 'T', discard });
+      app.says({ rest: { A: { ok: true, rested: true } }, close: { A: { error: '닫지 못함' } } });
+      if (rests) t.do('mgr', 'wait', { role: 'T', for: '답' });
+      const at = t.roster().members[0].waiting?.at;
+      while (Date.now() <= Date.parse(at));
+      assert.throws(vacate, (e) => (assert.equal(e.code, 'E33', e.message), true));
+      app.says({ close: { A: { ok: true, closed: true } } });
+      vacate();
+      assert.deepEqual(t.told(), [...(rests ? ['기다리기 시작함 claude:A'] : []), '닫음 claude:A 갈아 끼움'], `${rests} ${discard}`);
+      if (rests) assert.equal(t.roster().members[0].waiting.at, at);
+    }
 });
 
 test('an old conversation brought back: refused or failing at any step, the roster and its connection are as they were and nothing of it is in the history; on, it is told what was recorded since its last turn', async () => {
