@@ -494,7 +494,7 @@
     box.textContent = '';
     box.style.display = left.length ? '' : 'none';
     if (!left.length) return;
-    box.appendChild(text('strong', '닫지 못한 대화 ' + left.length));
+    box.appendChild(text('strong', '닫거나 쉬게 하지 못한 대화 ' + left.length));
     box.appendChild(group('ul', '', left.map(function (c) { return text('li', c.place + ' — ' + (c.kind === 'wait' ? '휴면으로 두지 못함: ' : '') + c.why); })));
   }
   function drawRows() {

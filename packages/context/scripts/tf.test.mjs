@@ -1026,7 +1026,7 @@ test('0.10.4 remove --close never forces: a turn running or a process holding it
       /^'둘'의 브랜치 's1\/claude-b2'는 끝났으나 대화를 닫지 못했습니다: 다른 곳\(터미널·앱\)이 이 대화를 쥐고 있어 이 스크립트가 닫지 못합니다/,
     );
     assert.deepEqual(read(dir, 'tf1').members[0], before[0]);
-    assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /## 닫지 못한 대화 \(1\)\n- s1\/claude-b2 · 대화 claude:b2/);
+    assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /## 닫거나 쉬게 하지 못한 대화 \(1\)\n- s1\/claude-b2 · 대화 claude:b2/);
     // The TF close is refused the same way before anything is closed.
     assert.match(
       refused(tf(dir, 'claude', 'm1', ['close', '--all', 'close'])),

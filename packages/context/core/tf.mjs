@@ -25,6 +25,7 @@ import {
   ago,
   askStates,
   dayOf,
+  heldStates,
   isoOf,
   keepStates,
   keptStates,
@@ -1963,13 +1964,13 @@ export const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 // resume (none on it, or one at rest, and a date has come), stale (staleDays), closed (its branch, an older line's), unread (why the
 // session cannot be read).
 // How many days a line has stood still, when it is one to look at (is it to be taken out?): no turn, record or date to look
-// again for over three days, and not being started or closed. null else.
+// again for over three days, on the roster for as long, and not being started or closed. null else.
 const DAY = 86400000,
   STALE_AFTER = 3 * DAY;
 function staleDays(project, m, facts) {
   if (m.slot || closingKey(m) || running(project, m) || facts?.todo.due) return null;
-  const times = [facts?.last?.at, lastTurn(project, m.host, m.id)?.ended].map((at) => Date.parse(at)).filter(Number.isFinite),
-    still = Date.now() - (times.length ? Math.max(...times) : Date.parse(m.added_at));
+  const times = [facts?.last?.at, lastTurn(project, m.host, m.id)?.ended, m.added_at].map((at) => Date.parse(at)).filter(Number.isFinite),
+    still = Date.now() - Math.max(...times);
   return still > STALE_AFTER ? Math.floor(still / DAY) : null;
 }
 function viewOf(project, m, kept, home) {
@@ -2187,7 +2188,7 @@ function joinStatus({ head, asks, members, recent, closing }) {
     ...members,
     `## 최근`,
     ...recent,
-    ...(closing.length ? [`## 닫지 못한 대화 (${closing.length})`, ...closing] : []),
+    ...(closing.length ? [`## 닫거나 쉬게 하지 못한 대화 (${closing.length})`, ...closing] : []),
   ].join('\n');
 }
 // above ({tf, member}): the reader's place in another TF, when it has one beside this.
@@ -2291,6 +2292,7 @@ export function historyText(project, tf, { role, conversation, track, all = fals
 // /contract: a merged contract or a question of the track waits for the manager's answer.
 // /<kind>: the member's own report of its last turn (report, ask, done) written after its row last changed;
 // > (its turn running now) comes and goes by itself: the seen comparison leaves it out.
+// A state question that got no answer is no change either: the last answer there was is compared, and kept as seen.
 // What the manager last saw is kept per TF in .head/state/tf-seen/<TF>.json, with the manager conversation that
 // saw it: {manager: 'host:id', text, head, asks: {key: token}, mem: {role: token}, at, tf_at: updated_at of the
 // tf.json it was made from}. Only the manager's own
@@ -2341,11 +2343,15 @@ const endedLine = (r) =>
   `end: ${r.track} "${r.text}"${r.record ? ` read entry ${r.record}, branch: null` : ''}${r.must ? ` !must 필수 확인: "${r.must}"` : ''}`;
 export function radarRows(project, tf) {
   const home = homeOf(project, tf),
-    kept = keptStates(project, tf.name);
+    kept = keptStates(project, tf.name),
+    held = heldStates(kept),
+    tokens = (states) => current(tf).map((m) => [m.role, memberToken(project, m, states, home)]);
   return {
     head: `[${radarHead(tf)}]`,
     asks: (tf.asks || []).map((a) => [a.key, askToken(a)]),
-    mem: current(tf).map((m) => [m.role, memberToken(project, m, kept, home)]),
+    mem: tokens(kept),
+    // The same by the last answers there were: what is compared with what was seen, and kept as seen.
+    held: tokens(held),
     ended: unseenTracks(project, tf).map(endedLine),
     closing: unclosed(tf).map((m) =>
       stuckKind(project, m) === 'wait' ? `rest: ${trackOf(m)} 휴면으로 두지 못함: ${stuck(m).why}` : `close: ${trackOf(m)} 닫지 못함: ${stuck(m).why}`,
@@ -2355,13 +2361,13 @@ export function radarRows(project, tf) {
 // The radar as text; with `seen` (what the manager last saw), a changed line is marked * and so is the head when
 // the checkpoint changed or a line is gone.
 export function radarText(rows, seen = null) {
-  const mark = (was, list) =>
-    list.map(([id, token]) => (seen && transient(was?.[id]) !== transient(token) ? `*${token}` : token));
+  const mark = (was, list, held = list) =>
+    list.map(([id, token], i) => (seen && transient(was?.[id]) !== transient(held[i][1]) ? `*${token}` : token));
   const gone = (was, list) => Object.keys(was || {}).some((id) => !list.some(([k]) => k === id));
   const head =
     seen && (seen.head !== rows.head || gone(seen.asks, rows.asks) || gone(seen.mem, rows.mem)) ? `*${rows.head}` : rows.head;
   const labeled = (label, tokens) => [label, ...tokens].join(' ');
-  return [head, labeled('ask:', mark(seen?.asks, rows.asks)), labeled('mem:', mark(seen?.mem, rows.mem)), ...rows.ended, ...rows.closing].join('\n');
+  return [head, labeled('ask:', mark(seen?.asks, rows.asks)), labeled('mem:', mark(seen?.mem, rows.mem, rows.held)), ...rows.ended, ...rows.closing].join('\n');
 }
 // board's answer: what it did and the whole TF counted, on one line.
 export function radarAck(tf, part) {
@@ -2385,10 +2391,10 @@ function seenOf(project, tf, host, id) {
 function writeSeen(project, tf, host, id, rows) {
   atomicJSON(seenFile(project, tf), {
     manager: `${host}:${id}`,
-    text: radarText({ ...rows, ended: [] }),
+    text: radarText({ ...rows, mem: rows.held, ended: [] }),
     head: rows.head,
     asks: Object.fromEntries(rows.asks),
-    mem: Object.fromEntries(rows.mem),
+    mem: Object.fromEntries(rows.held),
     at: nowIso(),
     tf_at: tf.updated_at,
   });
@@ -2400,7 +2406,7 @@ export function sawAll(project, tf, { host, id }) {
 }
 // Nothing in the radar the manager has not seen: no line changed, no track closed.
 const unchanged = (seen, rows) =>
-  Boolean(seen) && !rows.ended.length && transient(seen.text) === transient(radarText(rows));
+  Boolean(seen) && !rows.ended.length && transient(seen.text) === transient(radarText({ ...rows, mem: rows.held }));
 // The manager has just seen the TF (its start radar, board, status, promote): the next turn gets no radar unless
 // something changes. A failure only means the radar comes once more: told on stderr, never in the way.
 export function seeTf(project, tf, { host, id }, rows = null) {

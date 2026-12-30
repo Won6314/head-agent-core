@@ -416,7 +416,7 @@ function takenOut(who, tf, member, leaving, r) {
   if (line && line.closing?.kind !== 'end')
     return `'${role}'을 내보내지 못했습니다. 그사이 구성원이 저장해 브랜치 '${place}'가 다시 열려 있습니다. 줄은 명단에 그대로이고 대화${line.id ? '도 닫지 않았습니다' : '는 닫았습니다'}.`;
   if (line)
-    return `'${role}'의 브랜치 '${place}'는 끝났으나 대화를 닫지 못했습니다: ${r.why || line.closing.why}. 줄은 "닫지 못한 대화"에 남고 관리자의 다음 턴에 다시 닫습니다.`;
+    return `'${role}'의 브랜치 '${place}'는 끝났으나 대화를 닫지 못했습니다: ${r.why || line.closing.why}. 줄은 "닫거나 쉬게 하지 못한 대화"에 남고 관리자의 다음 턴에 다시 닫습니다.`;
   const closed = r.act === 'close' || !member.id || Boolean(closedLast(project, addressOf(member))),
     after = [
       ...(facts.closed && facts.open ? [`작업 todo ${facts.open}건은 백로그로 갔습니다.`] : []),

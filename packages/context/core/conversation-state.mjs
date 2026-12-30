@@ -241,14 +241,22 @@ export function askStates(project, conversations, { timeout = ASK, run = spawnSy
 }
 const stateOf = (project, host, id, timeout) => askStates(project, [{ host, id }], { timeout }).get(keyOf({ host, id }));
 
-// The last answers for one TF (.head/state/tf-state/<TF>.json, {'<host>:<id>': fact}), for what is drawn while a lock is held.
+// The last answers for one TF (.head/state/tf-state/<TF>.json, {'<host>:<id>': fact}), for what is drawn while a lock is
+// held. A fact not answered keeps the last one that was, as before.
 const keptFile = (project, tf) => noSymlink(path.join(locations(project).state, 'tf-state', `${validName(tf)}.json`));
 export const keptStates = (project, tf) => quiet(() => readLoose(keptFile(project, tf))) || {};
+const answeredLast = (fact) => (fact?.answered ? fact : fact?.before);
+// The same with the last answer in the place of none: what a change is told from. A question that failed is no change.
+export const heldStates = (kept) => Object.fromEntries(Object.entries(kept).map(([key, fact]) => [key, answeredLast(fact) || fact]));
 // Kept anew. Returns whether any of them is another state than before.
 export function keepStates(project, tf, facts) {
   const was = keptStates(project, tf),
-    now = Object.fromEntries([...facts].filter(([, fact]) => fact.source === 'command')),
-    shown = (kept) => JSON.stringify(Object.entries(kept).map(([key, { asked: _asked, ...fact }]) => [key, fact]));
+    keep = (key, fact) => {
+      const before = fact.answered ? null : answeredLast(was[key]);
+      return before ? { ...fact, before } : fact;
+    },
+    now = Object.fromEntries([...facts].filter(([, fact]) => fact.source === 'command').map(([key, fact]) => [key, keep(key, fact)])),
+    shown = (kept) => JSON.stringify(Object.entries(kept).map(([key, { asked: _asked, before: _before, ...fact }]) => [key, fact]));
   if (!Object.keys(was).length && !Object.keys(now).length) return false;
   atomicJSON(keptFile(project, tf), now);
   return shown(was) !== shown(now);
