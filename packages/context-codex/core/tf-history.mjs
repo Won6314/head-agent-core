@@ -77,7 +77,7 @@ function changes(was, now, why) {
     else if (a.ended && b && !b.ended) say('맡김', { conversation: after, how: '다시 열림' });
     if (after && recalled) say('불러옴', { conversation: after, previous: before === after ? null : before, ...recalled });
     else if (after && after !== before) say(before ? '대화가 바뀜' : '대화가 붙음', { conversation: after, previous: before });
-    if (b?.waiting && b.waiting.at !== a?.waiting?.at)
+    if (b?.waiting && !b.waiting.none && b.waiting.at !== a?.waiting?.at)
       say('기다리기 시작함', { conversation: after || before, reason: b.waiting.for });
     if (!a?.ended && (b ? b.ended : end)) say('마감', { conversation: after || before, ...end });
     // Seen closed already, and not on since: not told twice.
