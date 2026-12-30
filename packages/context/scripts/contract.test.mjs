@@ -331,7 +331,8 @@ test('a track that ended, subcontracted again: the description of now comes firs
   assert.deepEqual([output, course], ['새 아웃풋', '새 과정']);
   assert.doesNotMatch(t.doc('T'), /옛 아웃풋|끝난 일의|^과정$/m);
   // What the document said before is in the contract.
-  assert.deepEqual([t.contract('T').again.document.output, t.contract('T').again.document.course], ['옛 아웃풋', '과정']);
+  const before = t.contract('T').again['끝난 일의 문서(지금 것이 아님)'];
+  assert.deepEqual([before.output, before.course], ['옛 아웃풋', '과정']);
   // One more said of the same work stays with it, and a third time puts another in front.
   t.do('mgr', 'vacate', { role: 'T', discard: true });
   t.again('T', '더할 말');

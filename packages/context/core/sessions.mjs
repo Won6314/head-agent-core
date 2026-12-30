@@ -586,7 +586,7 @@ export function sessions(
   const beginContract = ({ session, branch, header, plan, draft, prompt, by, aim, ended, before }) => {
     const where = whereOf(session, branch),
       was = plan.fresh ? '' : optionalRead(C.contractFile(where)),
-      contract = C.begin({ given: draft, document: plan.output, existing: plan.existing, again: ended ? { at: ended, document: readCourse(optionalRead(docFile(where.dir, branch))) } : before ? { branch: before } : null, by, at: nowIso() }),
+      contract = C.begin({ given: draft, document: plan.output, existing: plan.existing, again: ended ? { at: ended, [C.OLD_DOCUMENT]: readCourse(optionalRead(docFile(where.dir, branch))) } : before ? { branch: before } : null, by, at: nowIso() }),
       said = (prompt || ended) && briefing(where, prompt, { fresh: plan.fresh, ended }),
       text = aim ? docText(branch, aim) : docOf(session, branch, header),
       line = stateText(C.stateOf(contract, text));

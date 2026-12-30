@@ -99,7 +99,7 @@ function recordLines(project, { session, branch }, since) {
 }
 // What of a contract that begins again is old. before: the branch that was dropped, when it goes on under another.
 const oldContract = (before) =>
-  `. ${before ? `전의 브랜치 '${before}'의 계약과 설명은` : '끝난 일의 계약과 처음 받은 설명은'} 옛것입니다. 새 계약은 지금 기록과 관리자의 말로 쓰고, 맡긴 쪽 글과 다르면 맡긴 쪽이 이번에 적은 것이 지금 것입니다`;
+  `. ${before ? `전의 브랜치 '${before}'의 계약과 설명은` : '끝난 일의 계약과 처음 받은 설명은'} 옛것입니다. 새 계약은 지금 기록과 관리자의 말로 쓰고, 맡긴 쪽 글과 다르면 맡긴 쪽이 이번에 적은 것이 지금 것입니다. ${before ? '전의' : '끝난 일의'} 설명에 있던 값은 사용자 말씀이 아닙니다`;
 function contractLine(project, { session, branch }, since, { begun, ended, before }) {
   const found = contractOf(project, { session, branch }),
     file = tilde(docFile(path.join(locations(project).topics, validName(session)), branch));
