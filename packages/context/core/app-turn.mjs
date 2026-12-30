@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { atomicJSON, atomicText, readLoose } from './storage.mjs';
-import { tfCloseCommand, tfRestCommand } from './project.mjs';
+import { tfCloseCommand, tfRestCommand, tfResumeCommand } from './project.mjs';
 import { sessions } from './sessions.mjs';
 import { hold } from './lock.mjs';
 import { heldElsewhere, heldNow, turnBase, turnHeld, writeOpRequest } from './conversation-state.mjs';
@@ -241,6 +241,10 @@ export const restWith = (project, command, file, run = spawnSync) =>
     name: '휴면',
     known: (a) => a.rested === true || a.supported === false || a.held === false,
   });
+// The same for turning it on again (project.mjs tfResumeCommand; {op: 'resume', ..., force?}, up to a hundred seconds): {resumed:true}
+// it is on now, {already:true} it was.
+export const resumeWith = (project, command, file, run = spawnSync) =>
+  askWith(project, command, file, { run, timeout: 100000, name: '다시 켜기', known: (a) => a.resumed === true || a.already === true });
 function askWith(project, command, file, { run, timeout, name, known }) {
   const r = run(command[0], [...command.slice(1), file], {
     cwd: project,
@@ -310,6 +314,12 @@ function putToSleep(project, name, member, by = {}) {
   if (!command) return false;
   const { error, answer } = askAbout(project, name, member, 'rest', command, by.restWith || restWith);
   return error ? { why: error.message } : answer.rested === true;
+}
+// A conversation on a line turned on again by the project's command: {answer} or {error}; null when it names none. force: one
+// that another replaced too.
+export function resumeConversation(project, name, member, { force = false } = {}, by = {}) {
+  const command = tfResumeCommand(project, member.host);
+  return command && askAbout(project, name, member, 'resume', command, by.resumeWith || resumeWith, force ? { force } : {});
 }
 // The work branch of a line the manager takes out (core/tf.mjs takeOut), ended in its name.
 export const finishLeaving = (project, { session, branch, role, host, id, leaving: { end, reason, into, by } }) =>

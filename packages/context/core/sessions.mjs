@@ -1472,6 +1472,15 @@ export function sessions(
     const previous = connection(id) || {};
     atomicJSON(recordFile(state, 'conversations', id, host), { ...previous, ...info, host, conversation_id: id });
   };
+  // A conversation of any app put on a work branch by the one who manages it, the branch opened or not yet. Returns what
+  // puts its connection file back as it was.
+  const placeAt = ({ session, branch, host: of, id }) => {
+    const file = recordFile(state, 'conversations', id, of),
+      was = optionalRead(file),
+      { moves: _dropped, ...rest } = connection(id, of) || {};
+    atomicJSON(file, { ...rest, host: of, conversation_id: id, session, branch, bound_at: new Date(now()).toISOString() });
+    return () => (was ? atomicText(file, was) : fs.rmSync(file, { force: true }));
+  };
   // The memory scope of a conversation (core/memory.mjs): the narrowest of this process's
   // variable, the value on its connection, this start's request (a start file) and the
   // connections of the conversations it takes over. Putting memory in, load and the tool all use it.
@@ -1768,6 +1777,7 @@ export function sessions(
     },
     contract: giverContract,
     finishTrack,
+    placeAt,
     contractOf: ({ session, branch }) => C.contractState(whereOf(session, branch)),
     branch({ action, branch, parent, conversation_id, reason, ...given }) {
       if (action === 'attach') {

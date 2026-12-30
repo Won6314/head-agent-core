@@ -390,6 +390,13 @@ export const E = {
   E88: (role) => fail('E88', `wait에는 --discard가 없습니다. 바꾸지 않았습니다. vacate --role ${role} --discard를 쓰세요.`),
   E87: (role, why) =>
     fail('E87', `'${role}'을 휴면으로 두지 못했습니다: ${why}. 대화는 켜 두었고 관리자의 다음 턴에 다시 합니다.`),
+  // Bringing an old conversation back (recall).
+  E85: (why) => fail('E85', `불러오지 않았습니다. ${why}`),
+  E86: (m, state) =>
+    fail(
+      'E86',
+      `'${m.role}'은 다른 대화가 맡고 있습니다(${address(m)}, ${state}). 한 트랙에 대화 둘을 두지 않습니다. 그래도 불러오려면 먼저 vacate --role ${m.role}로 닫으세요.`,
+    ),
   E84: (address) =>
     fail('E84', `이 TF의 명단과 이력에 없는 대화입니다: ${address}. 떠 있는 대화를 묶으려면 add입니다.`),
   // track: the work branch, when its line is gone.
@@ -399,7 +406,7 @@ export const E = {
       `'${role ?? trackOf(track)}'에는 지금 대화가 없습니다. 이어 가려면 ${spawnOn(role, track)} --prompt <첫 지시>입니다.`,
     ),
 };
-const spawnOn = (role, track) =>
+export const spawnOn = (role, track) =>
   role === undefined ? `spawn --session ${track.session} --branch ${track.branch}` : `spawn --role ${role}`;
 // The way out for a conversation that is of no use any more; the line and a TF below it stay.
 const discardText = (role) =>
@@ -537,9 +544,9 @@ export const trackOfConversation = (project, who) =>
       told = () => {
         const [last] = tfs
           .filter(isOpen)
-          .map((tf) => ({ tf, e: H.historyOf(project, tf.name).findLast((e) => H.partiesOf(e).includes(address(who))) }))
+          .map((tf) => ({ tf, e: H.historyOf(project, tf.name).findLast((e) => e.branch && H.partiesOf(e).includes(address(who))) }))
           .filter(({ e }) => e)
-          .sort((a, b) => String(b.e.at).localeCompare(String(a.e.at)));
+          .sort((a, b) => String(b.e.at || '').localeCompare(String(a.e.at || '')));
         if (!last) return null;
         const { track_id, session, branch } = last.e,
           line = seated(last.tf).find((m) => m.track_id === track_id) || current(last.tf).find((m) => branch && sameTrack(m, last.e));
@@ -1063,7 +1070,7 @@ export function trackRole(tf, { role, branch }) {
 }
 // ②-5 spawn: an empty place for a conversation still being started (slot).
 // model, effort (0.10.5): what the manager chose, kept on the line when given.
-export function reserve(ctx, tf, { role, host, id, slot, session, branch, model, effort }) {
+export function reserve(ctx, tf, { role, host, id, slot, session, branch, model, effort, how = 'spawned' }) {
   if (branch) {
     const holder = holderOf(ctx.tfs, { session, branch }, ctx.project);
     if (holder) E.E49({ session, branch }, holder, holder.tf === tf && Boolean(holder.member));
@@ -1080,7 +1087,7 @@ export function reserve(ctx, tf, { role, host, id, slot, session, branch, model,
     slot_at: at,
     session,
     ...(branch ? { branch } : {}),
-    how: 'spawned',
+    how,
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
     status: '진행',
@@ -1096,13 +1103,14 @@ export function reserve(ctx, tf, { role, host, id, slot, session, branch, model,
 // way is left alone (E18): its slot is younger than a starter may take, or its first turn runs. undo(ctx, tf) puts the
 // line back as it was, with no conversation.
 const STARTING = 180000;
+export const starting = (project, m) => Boolean(m.slot) && (Date.now() - Date.parse(m.slot_at) < STARTING || running(project, m));
 export function reseat(ctx, tf, given, { host, id, slot, model, effort }) {
   const role = roleName(tf, given),
     member = taken(tf, role);
   if (!member) E.E11(role);
   if (!member.branch) E.E53(role);
   if (member.id && !member.slot) E.E50(member, stateName(factOf(ctx.project, member, keptStates(ctx.project, tf.name)).state));
-  if (member.slot && (Date.now() - Date.parse(member.slot_at) < STARTING || running(ctx.project, member))) E.E18(role);
+  if (starting(ctx.project, member)) E.E18(role);
   const { slot: _slot, slot_at: _slotAt, ...was } = structuredClone(member);
   sit(member, { host, id });
   const at = nowIso();
@@ -1116,6 +1124,55 @@ export function reseat(ctx, tf, given, { host, id, slot, model, effort }) {
     ctx.save(tf);
   };
   return { member, undo };
+}
+export const stateOn = (project, tf, m) => stateName(factOf(project, m, keptStates(project, tf.name))?.state);
+// recall: a conversation of before takes a place again, still being turned on (slot): the line of track_id, which has none, has
+// this one or had it when a recall was cut off; without one, a new line for the branch, its name the one before when that is
+// free. What the line says of itself stays until it is on (broughtBack). undo(ctx, tf): the line as it was, a new one gone.
+export function bringBack(ctx, tf, { host, id, slot, track_id, session, branch, role }) {
+  const who = { host, id };
+  if (!track_id) {
+    const name = nameable(role) && !taken(tf, role) ? role : undefined,
+      member = reserve(ctx, tf, { role: name, ...who, slot, session, branch, how: RECALLED });
+    return { member, undo: (ctx, tf) => unreserve(ctx, tf, slot) };
+  }
+  const m = seated(tf).find((x) => x.track_id === track_id);
+  if (!m) E.E85('그사이 줄이 바뀌었습니다. 다시 하세요.');
+  if (closingKey(m)) E.E85(CLOSING_NOW);
+  if (starting(ctx.project, m)) E.E18(m.role);
+  if (m.id && !m.slot && !is(m, who)) E.E86(m, stateOn(ctx.project, tf, m));
+  const { slot: dead, slot_at: _at, ...was } = structuredClone(m),
+    cut = Boolean(dead) && m.how === RECALLED;
+  // One it had when a start was cut off never got there, but for the one that was on it.
+  if (dead && tf.logged?.[track_id]?.conv !== address(m)) was.id = null;
+  m.previous = previousFor(m, host).filter((entry) => !is(parsePreviousRef(entry, host), who));
+  if (m.host !== host) {
+    delete m.model;
+    delete m.effort;
+  }
+  Object.assign(m, { ...who, slot, slot_at: nowIso() });
+  ctx.save(tf);
+  const undo = (ctx, tf) => {
+    if (cut) return unreserve(ctx, tf, slot);
+    const i = tf.members.findIndex((x) => x.slot === slot);
+    if (i < 0) return;
+    tf.members[i] = was;
+    ctx.save(tf);
+  };
+  return { member: m, undo };
+}
+export const RECALLED = 'recalled',
+  CLOSING_NOW = '닫는 중입니다. 다 닫힌 뒤 다시 하세요.';
+// It is on: its place is its own, and the line a working one. why: what it was brought back for. Returns the line, or null when
+// it is gone.
+export function broughtBack(ctx, tf, { slot, host, id, why }) {
+  const stayed = tf.logged?.[current(tf).find((m) => m.slot === slot)?.track_id]?.conv === `${host}:${id}`,
+    m = fill(ctx, tf, { slot, host, id });
+  if (!m) return null;
+  for (const key of ['waiting', 'rest', 'gone', 'failed', ...(stayed ? [] : ['legacy'])]) delete m[key];
+  Object.assign(m, { status: '진행', status_at: m.updated_at });
+  ctx.why(m.track_id, { recalled: { reason: why } });
+  return m;
 }
 // 0.10.5: the model and effort the starter says the conversation actually got (an alias may come back as the model
 // it names); a value it does not say is left out. The line is found by its slot, or (its start hook already filled
@@ -2224,8 +2281,8 @@ function trackOfEvents(project, tf, events) {
 function trackLines(project, t, facts) {
   const ref = parsePreviousRef(t.conversation),
     fact = ref && (running(project, ref) ? ON : facts.get(address(ref))),
-    // Nothing to bring back: it is on its line and takes messages, or it cannot be opened again.
-    there = !fact || fact.resumable === false || (address(t.line) === t.conversation && ['on', 'asleep'].includes(fact.state));
+    // Nothing to bring back: it is on its line and takes messages, it cannot be opened again, or its track is not known.
+    there = !fact || !t.branch || fact.resumable === false || (address(t.line) === t.conversation && ['on', 'asleep'].includes(fact.state));
   return [
     `- ${[t.role, t.branch ? trackOf(t) : '작업 브랜치 없음', `트랙 ${t.track_id.slice(0, 8)}`, t.stands].join(' · ')}`,
     `  ${[
@@ -2558,12 +2615,13 @@ function trackText(project, m, script) {
 }
 // What a member is told (the start hook, add, join): its TF and role, its track, that its own work goes on,
 // the manager (where it works and its address now) and how to send.
-export function memberText(project, tf, member, { pluginRoot = PLUGIN } = {}) {
+// goesOn: false for one brought back, whose work of before is not to be gone on with unread; so for one still being started.
+export function memberText(project, tf, member, { pluginRoot = PLUGIN, goesOn: works = !member.slot } = {}) {
   const manager = managerNow(around(project, tf), tf),
     place = managerPlace(project, manager);
   const script = `node ${path.join(pluginRoot, 'scripts', 'tf.mjs')}`,
     contract = contractOf(project, member)?.state,
-    goesOn = !contract || contract.stage === 'agreed' ? ' 하던 일은 그대로 이어 간다.' : '';
+    goesOn = works && (!contract || contract.stage === 'agreed') ? ' 하던 일은 그대로 이어 간다.' : '';
   return [
     '# 관리 TF 구성원',
     `이 대화는 관리 TF '${tf.title}'의 구성원이고 맡은 일은 '${member.role}'이다.${goesOn}`,

@@ -146,6 +146,8 @@ export const tfCloseCommand = (project, host) => tfCommand(project, 'tf_close', 
 export const tfStateCommand = (project, host) => tfCommand(project, 'tf_state', host);
 // The same for putting a conversation to sleep until a message wakes it (tf_rest.<host>, core/app-turn.mjs).
 export const tfRestCommand = (project, host) => tfCommand(project, 'tf_rest', host);
+// The same for turning one that is off on again (tf_resume.<host>, core/app-turn.mjs).
+export const tfResumeCommand = (project, host) => tfCommand(project, 'tf_resume', host);
 const tfCommand = (project, key, host) => commandOf(readConfig(files(project).config)[key]?.[host]);
 // The project's own check of a work branch's goal before it is declared (branch_check, core/branch-check.mjs).
 export const branchCheckCommand = (project) => commandOf(readConfig(files(project).config).branch_check);

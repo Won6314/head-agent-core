@@ -325,3 +325,69 @@ test('a rest: refused, the conversation is left on and tried again; where its ap
   none.do('mgr', 'wait', { role: 'T' });
   assert.deepEqual([none.roster().members[0].id, none.roster().members[0].rest, app.asked()], [null, undefined, ['rest A', 'close A manager']]);
 });
+
+test('an old conversation brought back: refused or failing at any step, the roster and its connection are as they were and nothing of it is in the history; on, it is told what was recorded since its last turn', async () => {
+  const t = working(),
+    env = environment(t.dir, 'tf_state', 'tf_resume', 'tf_close'),
+    sent = [],
+    line = () => t.roster().members[0],
+    recall = (o) => t.do('mgr', 'recall', { conversation: 'claude:A', why: '다시 볼 일', ...o }),
+    connection = () => t.text('state/conversations/claude-A.json'),
+    was = () => [t.roster().members, connection(), t.told()],
+    code = (want) => (e) => (assert.equal(e.code, want, e.message), true),
+    given = { ...DRAFT };
+  const { sendTo, resumeWith } = deps;
+  deps.sendTo = async (_project, to, text) => void sent.push([to, text]);
+  try {
+    // In its place: it died on its line.
+    env.says({ state: { A: { state: 'crashed', resumable: true } }, resume: { A: { error: '파일이 없음' } } });
+    T.radarTurn(t.dir, { host: 'claude', id: 'mgr' });
+    const crashed = was();
+    await assert.rejects(recall(), code('E85'));
+    assert.deepEqual(was(), crashed);
+    // What brings rosters in line runs while it is turned on.
+    env.says({ state: { A: { state: 'crashed', resumable: true } } });
+    deps.resumeWith = () => {
+      T.syncTracks(t.dir);
+      T.radarTurn(t.dir, { host: 'claude', id: 'mgr' });
+      assert.deepEqual([line().id, Boolean(line().slot)], ['A', true]);
+      return { answer: { ok: true, resumed: true } };
+    };
+    await recall();
+    assert.deepEqual([line().id, line().slot, line().gone, line().status], ['A', undefined, undefined, '진행']);
+    assert.deepEqual(t.told(), ['이상 종료 claude:A', '불러옴 claude:A']);
+    assert.match(sent[0][1], /마지막 턴 뒤 이 트랙의 기록: 없음\n- 하던 턴과/);
+
+    // Taken out, its branch closed: a new line, subcontracted anew.
+    env.says({ state: { A: { state: 'closed', resumable: true } }, close: { A: { ok: true, closed: true } } });
+    t.out();
+    const out = was();
+    await assert.rejects(recall(), code('E79'));
+    assert.deepEqual(was(), out);
+    // The contract fails after it is on: closed again, by the manager.
+    const contracts = path.join(t.dir, '.head/sessions/s1/contracts');
+    deps.resumeWith = () => (fs.writeFileSync(contracts, ''), { answer: { ok: true, resumed: true } });
+    await assert.rejects(recall(given), code('E85'));
+    deps.resumeWith = () => ({ answer: { ok: true, already: true } });
+    fs.rmSync(contracts);
+    assert.deepEqual([t.roster().members, connection(), t.branch()], [[], out[1], '끝남']);
+    assert.equal(env.asked().at(-1), 'close A manager');
+    assert.deepEqual(t.told().slice(out[2].length), ['맡김', '내보냄 되돌림']);
+
+    // Its track is another's now.
+    t.do('mgr', 'spawn', { session: 's1', branch: 'T', ...given, prompt: '이어' });
+    T.withTf(t.dir, (ctx) => T.fill(ctx, ctx.get('tf1'), { slot: line().slot, host: 'claude', id: 'B' }));
+    const taken = was();
+    await assert.rejects(recall(), code('E86'));
+    assert.deepEqual(was(), taken);
+    t.do('mgr', 'remove', { keep: 'T' });
+    await recall();
+    assert.deepEqual([line().id, line().slot, JSON.parse(connection()).branch, t.branch()], ['A', undefined, 'T', '']);
+    const [to, text] = sent.at(-1);
+    assert.equal(to, 'claude:A');
+    assert.match(text, /마지막 턴 뒤 이 트랙의 기록: 1건\n  - .* claude:mgr: 관리자가 내보냄\(끝남\): 다 됨 \(read entry s1\/T@/);
+    assert.doesNotMatch(text, /하던 일은 그대로 이어 간다/);
+  } finally {
+    Object.assign(deps, { sendTo, resumeWith });
+  }
+});

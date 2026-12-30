@@ -104,6 +104,17 @@ export const sameAim = (header, { goal, ongoing }) =>
   (goal === undefined || (header.kind === GOAL && header.label === goal.trim())) &&
   (ongoing === undefined || (header.kind === ONGOING && header.label === firstLine(ongoing.trim())));
 
+// The goal (or standing duty) and the problem of a document, as a declaration takes them; the goal of one whose document is
+// gone is what its header says.
+export function aimOf(text, { kind, label }) {
+  const at = (heading) => {
+      const [, after = ''] = `\n${text.replace(/\r\n?/g, '\n')}`.split(`\n## ${heading}\n`);
+      return after.split(/^## /m)[0].trim();
+    },
+    of = kind || GOAL,
+    aim = at(HEADING[of]) || label;
+  return { ...(of === ONGOING ? { ongoing: aim } : { goal: firstLine(aim) }), problem: at('문제') || undefined };
+}
 // problem is left out for a declared branch whose document file is gone.
 export const docText = (name, { kind, aim, problem, constraints, output, input, course, contract }) =>
   [

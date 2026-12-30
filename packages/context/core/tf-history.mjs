@@ -58,22 +58,23 @@ export function seen(tf) {
   const times = lines(tf).map((m) => [m.track_id, { added: m.added_at, ended: m.closing?.since }]);
   return { shapes: shapesOf(tf), times: Object.fromEntries(times) };
 }
-const ORDER = ['맡김', '대화가 붙음', '대화가 바뀜', '기다리기 시작함', '마감', '닫음', '이상 종료', '내보냄'];
+const ORDER = ['맡김', '대화가 붙음', '대화가 바뀜', '불러옴', '기다리기 시작함', '마감', '닫음', '이상 종료', '내보냄'];
 // What happened between two shapes of the roster. why(track_id): what the one who changed it says: {by, moved: {how} (the
 // conversation left the line), closed: {how, by} (its conversation was closed), out: {how, reason, into, left} (taken
-// off), end: {by, reason} (its branch was closed)}. Why a line was being taken out (leaving) is on the line itself.
+// off), end: {by, reason} (its branch was closed), recalled: {reason} (the conversation on it was brought back)}. Why a line was being taken out (leaving) is on the line itself.
 function changes(was, now, why) {
   const out = [];
   for (const id of new Set([...Object.keys(was), ...Object.keys(now)])) {
     const a = was[id],
       b = now[id],
-      { by, moved, closed, out: gone, end } = why(id),
+      { by, moved, closed, out: gone, end, recalled } = why(id),
       before = a?.conv ?? null,
       after = b?.conv ?? null,
       say = (event, more) => out.push({ event, by, ...more, track_id: id, line: b || a });
     if (!a) say('맡김', { conversation: after });
     else if (a.ended && b && !b.ended) say('맡김', { conversation: after, how: '다시 열림' });
-    if (after && after !== before) say(before ? '대화가 바뀜' : '대화가 붙음', { conversation: after, previous: before });
+    if (after && recalled) say('불러옴', { conversation: after, previous: before === after ? null : before, ...recalled });
+    else if (after && after !== before) say(before ? '대화가 바뀜' : '대화가 붙음', { conversation: after, previous: before });
     if (b?.waiting && b.waiting.at !== a?.waiting?.at)
       say('기다리기 시작함', { conversation: after || before, reason: b.waiting.for });
     if (!a?.ended && (b ? b.ended : end)) say('마감', { conversation: after || before, ...end });
@@ -219,7 +220,7 @@ const names = (project) => {
   }
 };
 export const partiesOf = (e) => [e.conversation, e.previous].filter(Boolean);
-const MOVES = ['맡김', '대화가 붙음', '대화가 바뀜', '닫음', '이상 종료'];
+const MOVES = ['맡김', '대화가 붙음', '대화가 바뀜', '불러옴', '닫음', '이상 종료'];
 // The event that closed a conversation ('<host>:<id>'), when nothing put it on a line after that; null else.
 export function closedLast(project, conversation) {
   const last = names(project)
