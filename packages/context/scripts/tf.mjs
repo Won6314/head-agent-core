@@ -25,6 +25,7 @@
 //          spawn, when its branch had ended; --force: one that a new conversation replaced)
 //   history [--name N] [--role R | --conversation ADDR | --track ID] [--all]   (what happened to the tracks of a TF, open or
 //         closed; any conversation of the project)
+//   history-fill [--name N] [--dry-run]   (what was before there was a history put in it, of every TF or one)
 //   marks [--name N] · told --name N (--key K | --role R) [--via X]   (any conversation of the project, 0.10.4)
 // It finds the conversation itself (the nearest app among its ancestors and the conversation id
 // that app gives its shell) and the project: the folder the app recorded for that conversation (the
@@ -155,9 +156,9 @@ export function caller({
 // choices, its items decided together, its or a member line's grounds), --settles, --unknown and --target (what an ask
 // settles, what is not known, what is approved by looking at it), --words, --unknown and --exclusions (of a contract) may
 // be given more than once; their values are
-// kept as a list then. --off, --discard, --force and --all of history take no value. Keys may have a hyphen (--check-at).
+// kept as a list then. --off, --discard, --force, --dry-run and --all of history take no value. Keys may have a hyphen (--check-at).
 const MANY = new Set(['close', 'keep', 'member', 'option', 'item', 'ref', 'settles', 'unknown', 'target', 'words', 'exclusions']);
-const FLAGS = new Set(['off', 'discard', 'force']);
+const FLAGS = new Set(['off', 'discard', 'force', 'dry-run']);
 // --all is a choice with close, and nothing else with history.
 const isFlag = (action, name) => FLAGS.has(name) || (action === 'history' && name === 'all');
 function parse(argv) {
@@ -1121,6 +1122,11 @@ export const actions = {
     const conversation = given(o.conversation) ? addressOf(target(who.project, String(o.conversation).trim())) : undefined;
     const text = (key) => (given(o[key]) ? String(o[key]).trim() : undefined);
     return T.historyText(who.project, tf, { role: text('role'), track: text('track'), conversation, all: Boolean(o.all) });
+  },
+  'history-fill'(who, o) {
+    const name = given(o.name) ? validName(String(o.name).trim()) : undefined;
+    if (name && !T.allTfs(who.project).some((t) => t.name === name)) T.E.E26(name);
+    return T.fillText(who.project, { name, dry: Boolean(o['dry-run']) });
   },
   address(who, o, words) {
     const asked = String(words[0] ?? o.role ?? '').trim();

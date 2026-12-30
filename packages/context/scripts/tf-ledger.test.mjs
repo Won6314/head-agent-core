@@ -391,3 +391,46 @@ test('an old conversation brought back: refused or failing at any step, the rost
     Object.assign(deps, { sendTo, resumeWith });
   }
 });
+
+test('what was before there was a history, filled in: twice is once; after a first saving the right times are shown; the lines older cores let go are found', () => {
+  for (const first of [false, true]) {
+    const t = team(),
+      at = (day) => `2026-12-${day}T00:00:00.000Z`,
+      gone = { role: '옛 일', host: 'codex', id: 'X', previous: [], session: 's1', added_at: at(10), removed_at: at(12), removed_reason: '끝남', left: 'closed' };
+    t.s.save({ branch: 'T', files: [], summary: 'A의 일', history: 'x', next: 'n', conversation_id: 'A' });
+    // As an older core left it.
+    t.put((tf) => {
+      Object.assign(tf.members[0], { previous: ['P'], added_at: at(11) });
+      delete tf.members[0].track_id;
+      delete tf.logged;
+      delete tf.outbox;
+      tf.recent = [{ kind: '끝남', text: 'U 끝', at: at(20), track: 's1/U', record: '' }];
+    });
+    fs.rmSync(t.file('history.jsonl'));
+    put(path.join(t.dir, '.head/backup/tf-tf1-before-tracks.json'), JSON.stringify({ name: 'tf1', members: [gone] }));
+    if (first) T.radarTurn(t.dir, { host: 'claude', id: 'mgr' });
+    const fill = (o = {}) => T.fillText(t.dir, o),
+      files = () => [fs.readFileSync(t.file('tf.json'), 'utf8'), fs.existsSync(t.file('history.jsonl')) && t.lines()],
+      before = files();
+    fill({ dry: true });
+    assert.deepEqual(files(), before);
+    fill();
+    const once = files();
+    assert.match(fill(), /더한 사건 0개/);
+    assert.deepEqual(files(), once);
+    T.radarTurn(t.dir, { host: 'claude', id: 'mgr' });
+    t.change((ctx, tf) => ctx.save(tf));
+    assert.deepEqual(files()[1], once[1]);
+    const saved = historyOf(t.dir, 'tf1').find((e) => e.source === '기록').record.at,
+      told = historyOf(t.dir, 'tf1').map((e) => [e.event, e.conversation, e.previous, e.at]);
+    assert.deepEqual(told, [
+      ['맡김', 'codex:X', null, at(10)],
+      // A saving before that tells of the line as it was then.
+      ['맡김', first ? 'claude:A' : 'claude:P', null, at(11)],
+      ['대화가 바뀜', 'claude:A', 'claude:P', null],
+      ['내보냄', 'codex:X', null, at(12)],
+      ['마감', null, null, at(20)],
+      ['대화가 붙음', 'claude:A', null, saved],
+    ], String(first));
+  }
+});

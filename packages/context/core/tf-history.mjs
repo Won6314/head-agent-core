@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { connectedTranscript, locations, noSymlink, optionalRead, parsePreviousRef, readLoose, validName } from './storage.mjs';
 import { contractFile } from './contract.mjs';
+import { isMerge } from './lifecycle.mjs';
 import { endingOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { recordOf as claudeRecord } from '../hosts/claude/turn.mjs';
 import { recordOf as codexRecord } from '../hosts/codex/turn.mjs';
@@ -12,7 +13,8 @@ import { recordOf as agyRecord } from '../hosts/antigravity/turn.mjs';
 //   .head/tf/<TF>/history.jsonl — {v: 1, id, at (null: not known), event, by: {who: 'manager' | 'member' | 'tool' | 'user',
 //     address?}, tf, track_id, role, session, branch, conversation, previous ('<host>:<id>' or null), record: {id, at} | null
 //     (the track's last one, or the one that closed it), contract, transcript (files, null when not there), how?, reason?,
-//     into?, left?, late? (an older core changed the line; seen afterwards)}
+//     into?, left?, late? (an older core changed the line; seen afterwards), filled? (put in later from what was kept of the time
+//     before there was a history), source? ('기록': worked out from who left records on the branch)}
 // The events come from comparing the roster history last knew with the roster as it is, in the one place that saves a
 // TF (core/tf.mjs withTf); only what a comparison cannot tell (why, by whom, whether a conversation was closed) is handed
 // in by who made the change. For that tf.json keeps:
@@ -136,12 +138,13 @@ function transcriptOf(project, conversation) {
   const { host, id } = parsePreviousRef(conversation) || {};
   return RECORD[host] ? there(connectedTranscript(project, host, id)) || there(RECORD[host](project, id)) : null;
 }
-function written(project, tf, { event, line, at, by, track_id, conversation, previous = null, ...more }) {
-  const { role, session, branch } = line,
-    dir = path.join(locations(project).topics, validName(session));
+function written(project, tf, { event, line, at, by, track_id, conversation, previous = null, id = randomUUID(), record, ...more }) {
+  // One let go before tracks may not say its session, or its branch.
+  const { role, session = null, branch = null } = line,
+    dir = () => path.join(locations(project).topics, validName(session));
   return {
     v: 1,
-    id: randomUUID(),
+    id,
     at,
     event,
     by,
@@ -152,8 +155,8 @@ function written(project, tf, { event, line, at, by, track_id, conversation, pre
     branch,
     conversation,
     previous,
-    record: quietly(() => recordAt(project, line, event === '마감' || event === '내보냄')),
-    contract: branch ? quietly(() => there(contractFile({ dir, branch }))) : null,
+    record: record ?? quietly(() => recordAt(project, line, event === '마감' || event === '내보냄')),
+    contract: branch ? quietly(() => there(contractFile({ dir: dir(), branch }))) : null,
     transcript: quietly(() => transcriptOf(project, conversation || previous)),
     ...Object.fromEntries(Object.entries(more).filter(([, value]) => value)),
   };
@@ -185,6 +188,173 @@ export function log(project, tf, { disk = { shapes: {}, times: {} }, why, at }) 
   return () => append(project, tf.name, tf.outbox);
 }
 
+// ── Filling in what was before ── (scripts/tf.mjs history-fill)
+// From four places: the lines on the roster now; the lines older cores let go (.head/backup/tf-<TF>-before-tracks.json, and
+// the ones still in tf.json that no saving has moved there yet); recent; and the records on the branch of each such track. What a
+// place does not say is not guessed, but for the last: who left a record there was on the track then (source: '기록').
+// An event's id comes from what it is of, so filling in again adds nothing.
+export const FILLED_FROM = { line: '지금 줄', backup: '백업', recent: '최근', record: '기록' };
+const LEFT = { closed: '대화 닫음', kept: '대화 남김' };
+const LEFT_SAID = Object.fromEntries(Object.entries(LEFT).map(([left, text]) => [text, left]));
+const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+const keyOf = (ref) => (ref ? `${ref.host}:${ref.id}` : null);
+const samePlace = (a, b) => a.session === b.session && (a.branch ?? null) === (b.branch ?? null);
+function linesBefore(project, tf) {
+  const kept = readLoose(noSymlink(path.join(locations(project).root, 'backup', `tf-${validName(tf.name)}-before-tracks.json`))),
+    all = [...(kept?.members || []), ...(tf.members || []).filter((m) => m.removed_at)],
+    key = (m) => JSON.stringify([m.role, m.added_at, m.id]);
+  return [...new Map(all.map((m) => [key(m), m])).values()];
+}
+// One line of recent that says a track ended or was let go: {role?, session?, branch?, event, ...}, or null. One let go is
+// '<role> (<session>/<branch>) · 대화 닫음 · <reason>', the last two when there are any.
+function saidRecent(r) {
+  const place = (track) => ({ session: track.slice(0, track.indexOf('/')), branch: track.slice(track.indexOf('/') + 1) });
+  if (r.track) return { ...place(r.track), event: '마감', reason: r.text, at: r.at, id: r.record || '' };
+  if (r.kind !== '풀림') return null;
+  const [named, ...rest] = String(r.text).split(' · '),
+    [, role, track] = /^(.*?)(?: \(([^()\s]+\/[^()\s]+)\))?$/.exec(named) || [],
+    left = LEFT_SAID[rest[0]];
+  return { role, ...(track && place(track)), event: '내보냄', how: left && LEFT[left], left, reason: rest.slice(left ? 1 : 0).join(' · '), at: r.at };
+}
+// The events of a TF that can be filled in and its history does not have: {events (not yet written), added and there: how many
+// by where they come from, unread: the sessions that could not be read}.
+function fillable(project, tf) {
+  const known = eventsOf(project, tf.name),
+    now = lines(tf),
+    managers = new Set([keyOf(tf.manager), ...(tf.manager?.previous || []).map((p) => keyOf(parsePreviousRef(p, tf.manager.host)))]),
+    found = [],
+    unread = new Set();
+  const say = (source, track, event, { at = null, conversation = null, previous = null, ...more }) => {
+    const { role, session, added_at } = track.line;
+    found.push({
+      source,
+      event: {
+        // Of a track, one of each kind and conversation; what recent says, one each time.
+        id: `fill:${hash(tf.name, role, session, added_at ?? null, event, conversation, previous, ...(source === 'recent' ? [at] : []))}`,
+        event,
+        at,
+        by: TOOL,
+        ...more,
+        conversation,
+        previous,
+        track_id: track.track_id,
+        line: track.line,
+        filled: true,
+      },
+    });
+  };
+  // Given out when there was a history: all of it is there.
+  const whole = (id) => known.some((e) => e.track_id === id && e.event === '맡김' && !e.how && !e.late && !e.filled);
+  const tracks = now.map((m) => ({ track_id: m.track_id, line: m, now: true, whole: whole(m.track_id) }));
+  for (const track of tracks.filter((t) => !t.whole)) {
+    const m = track.line,
+      { conv } = shapeOf(m, tf.logged?.[track.track_id]),
+      before = [...new Set((m.previous || []).map((p) => keyOf(parsePreviousRef(p, m.host))).filter(Boolean))];
+    // Given to the first one there was, not the one on it now.
+    say('line', track, '맡김', { at: m.added_at, conversation: before[0] ?? conv });
+    before.forEach((previous, i) => {
+      const next = before[i + 1] ?? conv;
+      if (next !== previous) say('line', track, '대화가 바뀜', { conversation: next, previous });
+    });
+    // The first one came with the line; when a later one did is not kept.
+    if (conv) say('line', track, '대화가 붙음', { at: before.length ? null : m.added_at, conversation: conv });
+  }
+  for (const m of linesBefore(project, tf)) {
+    if (now.some((x) => x.added_at === m.added_at && x.role === m.role)) continue;
+    const { role, session, branch, added_at } = m,
+      track = { track_id: `f-${hash(tf.name, role, session, added_at)}`, line: { role, session, branch, added_at }, gone: Boolean(m.removed_at) },
+      conversation = m.id ? `${m.host}:${m.id}` : null;
+    tracks.push(track);
+    say('backup', track, '맡김', { at: added_at, conversation });
+    if (m.removed_at) say('backup', track, '내보냄', { at: m.removed_at, conversation, how: LEFT[m.left], left: m.left, reason: m.removed_reason });
+  }
+  for (const r of tf.recent || []) {
+    const said = saidRecent(r);
+    if (!said) continue;
+    const { role, session, branch, event, id, ...more } = said,
+      sure = { session, branch },
+      // Written down as it happened already.
+      told = known.some(
+        (e) =>
+          !e.filled &&
+          ['마감', '내보냄'].includes(e.event) &&
+          (session ? samePlace(e, sure) : e.role === role) &&
+          (id && e.record ? e.record.id === id : Math.abs(Date.parse(e.at) - Date.parse(r.at)) < 10000),
+      );
+    if (told) {
+      found.push({ source: 'recent', told });
+      continue;
+    }
+    // Whose end it is: a line being closed, one of before that nothing says the end of yet, or one an older core took off.
+    const ending = (t) => (t.now ? t.line.closing?.kind === 'end' && samePlace(t.line, sure) : !t.gone && t.line.role === (role ?? branch) && (!session || t.line.session === session)),
+      late = known.find((e) => e.late && !e.at && e.event === '내보냄' && event === '내보냄' && e.role === role && (!session || samePlace(e, sure))),
+      own = tracks.find((t) => ending(t) && Date.parse(t.line.added_at) <= Date.parse(r.at)),
+      same = tracks.find((t) => t.recent && (session ? samePlace(t.line, sure) : t.line.role === role));
+    let track = late ? { track_id: late.track_id, line: late } : own || same;
+    if (!track) {
+      track = { track_id: `f-${hash(tf.name, session ?? null, branch ?? role)}`, line: { role: role ?? branch, session, branch }, recent: true };
+      tracks.push(track);
+    } else if (!track.now && !late && session) Object.assign(track.line, sure);
+    if (own && !own.now) own.recent = own.gone = true;
+    const facts = id ? sessionFacts(project, session) : {},
+      closer = facts.entries?.find((e) => e.stem === branch && recordId(sure, e.timestamp) === id)?.conversation || null,
+      led = managers.has(closer);
+    say('recent', track, event, {
+      ...more,
+      conversation: late?.conversation ?? (led ? null : closer),
+      ...(closer && { by: { who: led ? 'manager' : 'member', address: closer } }),
+      ...(id && { record: { id, at: id.slice(id.lastIndexOf('@') + 1) } }),
+    });
+  }
+  for (const track of tracks) {
+    const { session, branch } = track.line;
+    if (!branch || track.whole) continue;
+    const { entries, error } = sessionFacts(project, session),
+      first = new Map();
+    if (error) unread.add(session);
+    for (const e of entries || [])
+      if (e.stem === branch && !isMerge(e) && !e.behalf && parsePreviousRef(e.conversation)?.host && !managers.has(e.conversation) && !first.has(e.conversation))
+        first.set(e.conversation, e.timestamp);
+    for (const [conversation, at] of first) say('record', track, '대화가 붙음', { at, conversation, source: '기록', record: { id: recordId({ session, branch }, at), at } });
+  }
+  return { ...missing(known, found), tracks: new Set(tracks.map((t) => t.track_id)).size, unread: [...unread] };
+}
+// Which of the events found are to go in: not one there already with its time; nor one without a time where there is one of the
+// same. A track is given out once, and how a conversation came to it is known when that was written down as it happened. Of
+// two found of the same, the first that knows when.
+function missing(known, found) {
+  const arrivals = ['대화가 붙음', '대화가 바뀜', '불러옴'],
+    arrived = (a, b) => a.conversation && arrivals.includes(a.event) && arrivals.includes(b.event) && !b.filled && b.at && a.conversation === b.conversation,
+    alike = (a, b) =>
+      a.event === b.event &&
+      (a.event === '맡김' ? !b.how : a.conversation === b.conversation && (a.event !== '대화가 바뀜' || (a.previous ?? null) === (b.previous ?? null))),
+    same = (a, b) => a.track_id === b.track_id && (alike(a, b) || arrived(a, b)),
+    ids = new Set(known.map((e) => e.id)),
+    count = () => Object.fromEntries(Object.keys(FILLED_FROM).map((source) => [source, 0])),
+    added = count(),
+    there = count(),
+    picked = new Map();
+  for (const { source, event, told } of found) {
+    const is = event && (source === 'recent' ? ids.has(event.id) : ids.has(event.id) || known.some((e) => same(event, e) && (e.at || !event.at)));
+    const twin = event && !is && picked.get(event.id);
+    if (told || is) there[source]++;
+    else if (!twin || (!twin.event.at && event.at)) picked.set(event.id, { source, event });
+  }
+  for (const { source } of picked.values()) added[source]++;
+  return { events: [...picked.values()].map(({ event }) => event), added, there };
+}
+// Fills in the history of a TF (inside withTf): written first, then the lines it has no word of yet are known as they are now, so
+// that the saving after it tells nothing of them twice. Returns {tracks, added, there, unread, save: whether the TF is to be saved}.
+export function fill(project, tf, { dry = false } = {}) {
+  const { events, ...said } = fillable(project, tf),
+    shapes = shapesOf(tf),
+    fresh = Object.keys(shapes).filter((id) => !tf.logged?.[id]);
+  if (dry) return { ...said, save: false };
+  if (!append(project, tf.name, events.map((e) => written(project, tf, e)))) throw new Error(`관리 TF '${tf.name}'의 이력을 채우지 못했습니다.`);
+  for (const id of fresh) tf.logged = { ...tf.logged, [id]: shapes[id] };
+  return { ...said, save: fresh.length > 0 };
+}
+
 // ── Reading ──
 const versionOf = (file) => {
   const stat = fs.statSync(file, { throwIfNoEntry: false });
@@ -192,15 +362,24 @@ const versionOf = (file) => {
 };
 // One TF's history read once per process while its two files stay as they were.
 const read = new Map();
-// Every event of a TF in the order it happened; one whose time is not known comes right after its track was given out.
+// Every event of a TF as it was written, the ones not in the file yet too.
+function eventsOf(project, name) {
+  const [file, tf] = ['history.jsonl', 'tf.json'].map((file) => tfPath(project, name, file)),
+    events = new Map();
+  for (const e of [...parsed(optionalRead(file)), ...(readLoose(tf)?.outbox || [])]) if (!events.has(e.id)) events.set(e.id, e);
+  return [...events.values()];
+}
+// Every event of a TF in the order it happened; one whose time is not known comes right after its track was given out, and not at
+// all when filling in found the time of the same.
 export function historyOf(project, name) {
   const files = ['history.jsonl', 'tf.json'].map((file) => tfPath(project, name, file)),
     version = files.map(versionOf).join('/'),
     known = read.get(files[0]);
   if (known?.version === version) return known.events;
-  const events = new Map();
-  for (const e of [...parsed(optionalRead(files[0])), ...(readLoose(files[1])?.outbox || [])]) if (!events.has(e.id)) events.set(e.id, e);
-  const all = [...events.values()],
+  const events = eventsOf(project, name),
+    kind = (e) => JSON.stringify([e.track_id, e.event, e.conversation, e.event === '대화가 바뀜' ? e.previous : null]),
+    timed = new Set(events.filter((e) => e.filled && e.at).map(kind)),
+    all = events.filter((e) => e.at || !timed.has(kind(e))),
     given = new Map();
   for (const e of all) if (e.event === '맡김' && e.at && !given.has(e.track_id)) given.set(e.track_id, e.at);
   const time = (e) => Date.parse(e.at ?? given.get(e.track_id)) || 0,

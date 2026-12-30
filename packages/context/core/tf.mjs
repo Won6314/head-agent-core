@@ -2295,12 +2295,14 @@ function trackLines(project, t, facts) {
 const eventLine = (e, time) =>
   `  - ${[
     `${e.at ? time(e.at) : '때 모름'} ${e.event}${howOf(e)}`,
-    `${e.conversation || '대화 없음'}${e.previous ? ` ← ${e.previous}` : ''}`,
+    // One filled in that does not say which is not one without.
+    ...(e.filled && !e.conversation && !e.previous ? [] : [`${e.conversation || '대화 없음'}${e.previous ? ` ← ${e.previous}` : ''}`]),
     WHO[e.by?.who] || WHO.tool,
     // Of a crash: when it was, as the environment holding it said (the event has when it was seen).
     ...(e.reason ? [e.event === '이상 종료' ? `꺼진 때 ${time(e.reason)}` : flat(e.reason)] : []),
     ...(e.record ? [`기록 ${e.record.id}`] : []),
-    ...(e.late ? ['나중에 채움'] : []),
+    ...(e.late || e.filled ? ['나중에 채움'] : []),
+    ...(e.source === '기록' ? ['기록에서 짐작'] : []),
   ].join(' · ')}`;
 // The tracks of a TF, the ones something happened to last first (all: every one of them), or the ones chosen (one of
 // role, conversation, track: the start of its ID) with all that happened to them.
@@ -2331,6 +2333,34 @@ export function historyText(project, tf, { role, conversation, track, all = fals
     `# 이력: ${tf.title} (트랙 ${tracks.length}개)`,
     ...shown.flatMap((t) => [...trackLines(project, t, facts), ...(chosen ? t.events.map((e) => eventLine(e, time)) : [])]),
     ...(shown.length < picked.length ? [`외 ${picked.length - shown.length}개`] : []),
+  ].join('\n');
+}
+// history-fill: the history of every TF (name: of one) filled in from what was kept of the time before it (core/tf-history.mjs).
+// dry: nothing is written. Text.
+export function fillText(project, { name, dry = false } = {}) {
+  const fillAll = (tfs, save) =>
+    tfs
+      .filter((tf) => !name || tf.name === name)
+      .map((tf) => {
+        const said = H.fill(project, tf, { dry });
+        if (said.save) save(tf);
+        return { tf, ...said };
+      });
+  const only = () => {
+    const tfs = allTfs(project);
+    for (const tf of tfs) H.seen(tf);
+    return fillAll(tfs);
+  };
+  const filled = dry ? only() : withTf(project, (ctx) => fillAll(ctx.tfs, ctx.save)),
+    total = filled.flatMap(({ added }) => Object.values(added)).reduce((a, b) => a + b, 0);
+  return [
+    `# 이력 채우기${dry ? '(미리 보기: 쓰지 않음)' : ''}: 더한 사건 ${total}개`,
+    ...filled.map(
+      ({ tf, tracks, added, there, unread }) =>
+        `- ${tf.title} (${tf.name}${isOpen(tf) ? '' : ', 닫힘'}) · 트랙 ${tracks}개 · ${Object.entries(H.FILLED_FROM)
+          .map(([key, label]) => `${label} +${added[key]}(있던 것 ${there[key]})`)
+          .join(' · ')}${unread.length ? ` · 읽지 못한 세션: ${unread.join(', ')}` : ''}`,
+    ),
   ].join('\n');
 }
 // The radar (관리 TF 레이더): the TF as three lines of names and one-word states, put in front of a manager's turn
