@@ -300,3 +300,36 @@ test('nothing shows what the one who subcontracted wrote before the other side i
   assert.match(t.do('mgr', 'contract', { role: 'J' }), /맡은 쪽의 아웃풋/);
   assert.match(t.branch('J', 'contract', 'J'), /비밀 말씀/);
 });
+
+test('a track that ended, subcontracted again: the description of now comes first and the old ones and the old output are marked so; what the other side wrote is not shown before this one hands in its own', () => {
+  const t = team(),
+    old = () => `--- 끝난 일의 설명 (${new Date().getFullYear()}-..-..에 끝남. 지금 일의 설명이 아님) ---`,
+    briefing = () => t.read('contracts', 'T', 'briefing.md').replace(/\d{4}-\d\d-\d\d/g, (day) => `${day.slice(0, 4)}-..-..`),
+    finish = (id, output) => {
+      t.branch(id, 'create', 'T', { ...TAKEN, course: '과정' });
+      t.merge(id, 'T', { output });
+      t.do('mgr', 'contract', { role: 'T', agree: String(t.contract('T').merged.at(-1).n) });
+      t.save(id, 'T', { recap: '끝' });
+      t.do('mgr', 'remove', { close: 'T', discard: true });
+    };
+  finish(t.spawn('T', NEW).id, '옛 아웃풋');
+  const { id } = t.spawn('T', { ...GIVEN, output: '비밀 새 아웃풋', prompt: '새 설명' });
+  assert.equal(briefing(), `새 설명\n\n${old()}\n\nT 설명\n`);
+  assert.match(t.doc('T'), /^\*\*끝난 일의 아웃풋\(지금 것이 아님\)\*\*\n옛 아웃풋$/m);
+  assert.doesNotMatch(t.doc('T'), /^\*\*아웃풋\*\*$/m);
+  const told = [T.hookText(t.dir, { host: 'claude', id }), t.branch(id, 'contract', 'T'), t.s.load({ name: 's1', branch: 'T', conversation_id: id })].join('\n');
+  assert.doesNotMatch(told + t.doc('T') + briefing(), /비밀/);
+  assert.match(told, /이번에 받은 설명은/);
+  assert.doesNotMatch(told, /맡긴 쪽이 이번에 적은 것이 지금 것입니다/);
+  assert.match(t.branch(id, 'create', 'T', TAKEN), /맡긴 쪽이 이번에 적은 것이 지금 것입니다[^]*비밀 새 아웃풋/);
+  t.merge(id, 'T', { output: '새 아웃풋' });
+  assert.equal(readCourse(t.doc('T')).output, '새 아웃풋');
+  assert.doesNotMatch(t.doc('T'), /옛 아웃풋/);
+  // One more said of the same work stays with it, and a third time puts another in front.
+  t.do('mgr', 'vacate', { role: 'T', discard: true });
+  t.again('T', '더할 말');
+  assert.equal(briefing(), `새 설명\n\n--- ${new Date().getFullYear()}-..-..에 더한 설명 ---\n\n더할 말\n\n${old()}\n\nT 설명\n`);
+  t.do('mgr', 'remove', { close: 'T', end: '끝남', reason: '다 됨', discard: true });
+  t.spawn('T', { ...GIVEN, prompt: '셋째' });
+  assert.match(briefing(), /^셋째\n\n--- 끝난 일의 설명 [^\n]*\n\n새 설명\n[^]*더할 말\n\n--- 끝난 일의 설명 [^\n]*\n\nT 설명\n$/);
+});

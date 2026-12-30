@@ -39,7 +39,7 @@ import {
 } from './conversation-state.mjs';
 import { ABANDONED, isOpen as branchOpen, openAt } from './lifecycle.mjs';
 import { courseMissing, docFile, readCourse } from './branch-doc.mjs';
-import { FIELD_NAME, briefText, briefingFile, contractFile, contractState, nextStep, stageText } from './contract.mjs';
+import { FIELD_NAME, briefText, briefingOf, contractFile, contractState, nextStep, stageText } from './contract.mjs';
 import { endingOf, onTrack, ownRecords, placeOf, sessionFacts, trackFacts } from './tf-track.mjs';
 import { reportOf, autoCompactOff, backgroundOf, backgroundUnknown } from './self-report.mjs';
 import { workedAfter } from './turn-tail.mjs';
@@ -2673,7 +2673,9 @@ function contractLines(project, m) {
     where = { dir: path.join(locations(project).topics, m.session), branch: m.branch };
   if (state.error)
     return [`- 이 트랙의 ${state.error}. 관리자에게 알린다. next를 준 저장은 되지만 마감되지 않는다.`];
-  const said = fs.existsSync(briefingFile(where)) ? `처음 받은 설명은 ${tilde(briefingFile(where))}에 있다. ` : '',
+  // Of a track subcontracted again after it ended, the one of now is above the old ones; with none, there are old ones only.
+  const brief = briefingOf(where),
+    said = brief?.now ? (brief.old ? `이번에 받은 설명은 ${tilde(brief.file)}의 맨 앞에 있다. ` : `처음 받은 설명은 ${tilde(brief.file)}에 있다. `) : '',
     call = '근거로 삼은 사용자 말씀 원문, unknown: 아직 모르는 것, exclusions: 하지 않을 것',
     either = '바로 답을 얻지 못한 것은 branch(action: "ask", branch, question, holds)로 남긴다. 둘 가운데 하나를 하기 전에는 저장되지 않는다.';
   const own = () => {
@@ -2686,7 +2688,7 @@ function contractLines(project, m) {
     return [
       line,
       '합의할 때까지는 하던 일도 만들기를 멈추고 읽기와 조사만 한다. 이미 만든 것은 그대로 둔다. 문서에 과정이 있으면 course는 빼도 된다.',
-      !document && !blank && readCourse(text).output ? '문서의 아웃풋은 맡기기 전의 것이고, 맡긴 쪽은 다르게 적어 두었다.' : '',
+      !document && !blank && readCourse(text).output ? (c.again?.at ? '문서의 아웃풋은 끝난 일의 아웃풋(지금 것이 아님)이고, 맡긴 쪽은 이번 것을 따로 적어 두었다.' : '문서의 아웃풋은 맡기기 전의 것이고, 맡긴 쪽은 다르게 적어 두었다.') : '',
       blank ? `맡긴 쪽은 아직 ${document ? '나머지를' : '자기 글을'} 적지 않았다. 기다리지 않고 먼저 내도 된다.` : '',
     ]
       .filter(Boolean)

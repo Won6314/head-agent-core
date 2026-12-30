@@ -14,7 +14,7 @@ import { docFile, isMark, readCourse } from './branch-doc.mjs';
 //     merged: [{n, the four, differences, by, at, answer: {agree, text, by, at} | null}],
 //     reopened: {why, by, at} | null, questions: [{n, text, holds, by, at, answer: {text, by, at} | null}]}
 //   contracts/<branch>/contract-<n>.json — the ones before, of a track that had ended.
-//   contracts/<branch>/briefing.md — the descriptions the track was started with.
+//   contracts/<branch>/briefing.md — the descriptions the track was started with, that of the work now first (briefed).
 // contract.json is the source; the document of the branch is written from it (core/branch-doc.mjs contractDoc). Only
 // core/sessions.mjs writes them, under the lock of the session's history.md. This module reads, works out and says; it
 // writes nothing, takes no lock and decides nothing about a conversation. where: {dir: the work session folder, branch}.
@@ -156,7 +156,8 @@ export function nextStep({ stage, turn, last, error, taken }, address) {
 
 // ── A contract changed ── Each returns a new one; whether it may be is asked of stateOf before.
 // given: the four of the one who subcontracts; document: the output the document had, taken when none is given.
-export function begin({ given, document = '', existing, by, at }) {
+// again: of work that ended: {at: when it did} on the same branch, {branch} of one that was dropped for this one; null else.
+export function begin({ given, document = '', existing, again = null, by, at }) {
   const said = four(given),
     from = !said.output && document ? 'document' : null;
   return {
@@ -170,6 +171,7 @@ export function begin({ given, document = '', existing, by, at }) {
       earlier: said.output && document ? [{ output: document, from: 'document', at }] : [],
     },
     existing,
+    ...(again ? { again } : {}),
     ended: null,
     taken: null,
     merged: [],
@@ -221,11 +223,30 @@ export const finish = (c, { by, at }) => ({ ...c, ended: { by, at } });
 export const goOn = (c) => ({ ...c, ended: null });
 
 // ── The descriptions ── A later one goes after the first with its date; the same as the last one is not added again.
-const ADDED = /^--- \d{4}-\d\d-\d\d에 더한 설명 ---$/m;
-export function briefed(text, prompt, day) {
-  if (!text.trim()) return `${prompt.trim()}\n`;
-  if (text.split(ADDED).at(-1).trim() === prompt.trim()) return text;
-  return `${text.trimEnd()}\n\n--- ${day}에 더한 설명 ---\n\n${prompt.trim()}\n`;
+// ended: the day the work before ended, when it is subcontracted anew: what is there goes below a line that says so, the new
+// one (when there is one) above it. What stands above the first such line is of the work now.
+const ADDED = /^--- \d{4}-\d\d-\d\d에 더한 설명 ---$/m,
+  OLD = /^--- 끝난 일의 설명 \(.*\) ---$/m;
+const splitOld = (text) => {
+  const at = text.search(OLD);
+  return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at)];
+};
+export function briefed(text, prompt = '', day, { ended } = {}) {
+  const said = prompt.trim(),
+    join = (...parts) => `${parts.map((part) => part.trim()).filter(Boolean).join('\n\n')}\n`;
+  if (ended) return text.trim() ? join(said, `--- 끝난 일의 설명 (${ended}에 끝남. 지금 일의 설명이 아님) ---`, text) : said && join(said);
+  const [now, old] = splitOld(text);
+  if (!now.trim()) return join(said, old);
+  if (now.split(ADDED).at(-1).trim() === said) return text;
+  return join(now, `--- ${day}에 더한 설명 ---`, said, old);
+}
+// The file of the descriptions of a track and what it has: {file, now: one of the work now, old: ones of work that ended}, or null.
+export function briefingOf(where) {
+  const file = briefingFile(where),
+    text = optionalRead(file);
+  if (!text) return null;
+  const [now, old] = splitOld(text);
+  return { file, now: Boolean(now.trim()), old: Boolean(old) };
 }
 
 // ── What each side is shown ── The only place that decides what is kept from whom.
@@ -269,11 +290,15 @@ export function forGiver(c, state, { line, upper = '' }) {
     ]);
   return out([...top, ...both(c), ...mergedText(state), ...questionsText(c)]);
 }
+const AGAIN =
+  '끝난 일을 다시 맡긴 트랙입니다. 두 글이 다르면 맡긴 쪽이 이번에 적은 것이 지금 것입니다. 사용자 말씀과 어긋나 보이면 합치기 전에 관리자에게 물으세요.';
 // For the one who took it, and whoever else is on the branch. held: whether the branch has a line; without one nothing is
 // kept back any more. seated: whether this conversation is the one on that line.
 export function forTaker(c, state, { line, held, seated }) {
-  const top = `계약: ${line}`;
-  if (!held || (c.taken && !state.blanks.length)) return out([top, ...both(c), ...mergedText(state), ...questionsText(c)]);
+  const top = `계약: ${line}`,
+    // Told with the two sides only: before that the one who took it does not know what the other wrote.
+    again = held && c.again && !state.everAgreed ? AGAIN : '';
+  if (!held || (c.taken && !state.blanks.length)) return out([top, again, ...both(c), ...mergedText(state), ...questionsText(c)]);
   if (state.blanks.length && !seated) return top;
   return out([
     top,
