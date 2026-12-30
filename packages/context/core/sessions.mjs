@@ -1037,11 +1037,14 @@ export function sessions(
   // A managed TF's manager (by) ends a track in place of the conversation on it (member: its address, or null): end 끝남 or
   // 흡수됨 (into: where) closes it, 그만둠 drops it, whatever its contract is at. Neither conversation is moved. {already:
   // true} when the branch is closed by now.
-  const finishTrack = ({ session, branch, end, reason, into, role, member, by }) =>
+  const finishTrack = ({ session, branch, end, reason, into, role, member, by, since }) =>
     write(session, (doc) => {
       const header = doc.headers.get(branch);
       if (!header) throw new Error(`작업 브랜치 '${session}/${branch}'이 없습니다.`);
       if (!isOpen(header.status)) return { result: { already: true } };
+      // The conversation on it went on after that (since): not ended.
+      if (since && doc.own(branch).some((e) => e.conversation === member && !e.behalf && Date.parse(e.timestamp) > Date.parse(since)))
+        return { result: { goesOn: true } };
       const lower = belowTrack(project, { session, branch });
       if (lower) TF_REFUSED.E67(lower, '내보내지', '먼저 그 TF를 닫은 뒤 다시 하세요.');
       if (end === '그만둠') {

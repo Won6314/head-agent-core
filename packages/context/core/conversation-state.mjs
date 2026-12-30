@@ -86,12 +86,14 @@ const HOSTS = {
   codex: {
     terminal: (project, id) => codex.isTerminal(codexPresence(project, id)),
     held: (project, id) => presenceHeld(codexPresence(project, id), codex),
+    seen: (project, id) => codexPresence(project, id)?.at,
     // Where it was written: Codex refuses to resume one it moved to its archive.
     file: (project, id) => codexPresence(project, id)?.transcript_path || connectedTranscript(project, 'codex', id),
   },
   antigravity: {
     terminal: (project, id) => antigravity.isTerminal(agyPresence(project, id)),
     held: (project, id) => presenceHeld(agyPresence(project, id), antigravity),
+    seen: (project, id) => agyPresence(project, id)?.at,
     file: (project, id) => path.join(appData(), 'conversations', `${id}.db`),
   },
 };
@@ -138,7 +140,9 @@ export function localState(project, host, id) {
   const held = quiet(() => heldNow(project, host, id));
   if (turnHeld(project, host, id) || (host === 'claude' && held)) return ON;
   const end = closedLast(project, `${host}:${id}`);
-  if (end && !(Date.parse(lastTurn(project, host, id)?.ended) > Date.parse(end.at)))
+  // Its app's hook wrote its presence at a start or a prompt since: it was opened again.
+  const opened = () => held && Date.parse(quiet(() => HOSTS[host].seen?.(project, id))) > Date.parse(end.at);
+  if (end && !(Date.parse(lastTurn(project, host, id)?.ended) > Date.parse(end.at)) && !opened())
     return local('closed', { since: end.at, closed: { at: end.at, by: end.by.who } });
   // Asked after that: the Codex shared engine and an Antigravity front process outlive a closed conversation.
   if (held) return ON;
@@ -328,9 +332,11 @@ export const unreached = (project, host, id) => stateOf(project, host, id, ASK);
 // work goes on.
 export async function refusal(project, { host, id, fact, from }) {
   // Not loaded with this module: see the head of the file.
-  const { trackOfConversation, spawnAfter } = await import('./tf.mjs');
+  const { trackOfConversation, closedTfOf, spawnAfter } = await import('./tf.mjs');
   const track = trackOfConversation(project, { host, id }),
     managed = Boolean(track) && from === track.manager,
+    closed = track ? '' : closedTfOf(project, { host, id }),
+    unknown = closed ? `닫힌 관리 TF '${closed}'의 구성원이던 대화입니다.` : '관리 TF의 이력에 없는 대화입니다.',
     { state, moved_to: to } = fact,
     tf = (rest) => `node ${SCRIPT} ${rest}`;
   const spawn = () =>
@@ -338,13 +344,13 @@ export async function refusal(project, { host, id, fact, from }) {
   const way = () => {
     if (fact.resumable === false) {
       const lost = `다시 켤 수 없습니다${fact.why ? `(${fact.why})` : ''}.`;
-      if (!track) return `${lost} 관리 TF의 이력에 없는 대화입니다.`;
+      if (!track) return `${lost} ${unknown}`;
       return `${lost} 기록에서 이으세요: ${managed ? spawn() : `그 트랙의 관리자(${track.manager})에게 새 대화를 붙여 달라고 하세요.`}`;
     }
     if (managed)
       return `불러오기: ${tf(`recall --conversation ${host}:${id} --why <까닭>`)}.${state === 'closed' ? ` 새 대화에 맡기기: ${spawn()}` : ''}`;
     if (track) return `불러오기는 관리 TF '${track.title}'의 관리자(${track.manager})가 합니다.`;
-    return '관리 TF의 이력에 없는 대화입니다. 그 대화를 쓰던 앱에서 다시 여세요.';
+    return `${unknown} 그 대화를 쓰던 앱에서 다시 여세요.`;
   };
   const NOT_SENT = '보내지 않았습니다.';
   if (state === 'on' || state === 'asleep')

@@ -486,3 +486,48 @@ test('filling in while a track is on its way out: its end is in the history once
       assert.deepEqual([t.roster().members, ends(t)], [[], [byManager ? '내보냄 끝남' : '마감']], `${known} ${byManager}`);
     }
 });
+
+test('a recall cut off before its first message went: called again it is sent as it was to be, once, though the conversation is on and had a turn since', async () => {
+  const t = working(),
+    env = environment(t.dir, 'tf_state', 'tf_resume', 'tf_close'),
+    sent = [],
+    recall = (o) => t.do('mgr', 'recall', { conversation: 'claude:A', why: '다시 볼 일', ...o }),
+    { sendTo, pause } = deps;
+  env.says({ state: { A: { state: 'closed', resumable: true } }, close: { A: { ok: true, closed: true } }, resume: { A: { ok: true, resumed: true } } });
+  t.out();
+  try {
+    deps.sendTo = async () => {
+      throw new Error('닿지 않음');
+    };
+    deps.pause = () => {
+      throw new Error('끊김');
+    };
+    await assert.rejects(recall({ ...DRAFT, prompt: '이어서 이것' }), /끊김/);
+    endReport(t.dir, { host: 'claude', id: 'A', outcome: 'ok', text: '모르고 한 턴', background: [] });
+    env.says({ state: { A: { state: 'on', resumable: true } } });
+    deps.sendTo = async (_project, to, text) => void sent.push([to, text]);
+    await recall();
+    assert.deepEqual([sent.length, sent[0]?.[0]], [1, 'claude:A']);
+    assert.match(sent[0][1], /까닭: 다시 볼 일\n[^]*계약을 새로[^]*기록: 1건\n[^]*이어서 할 일: 이어서 이것/);
+    await recall();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(t.told().filter((e) => /불러옴/.test(e)), ['불러옴 claude:A']);
+  } finally {
+    Object.assign(deps, { sendTo, pause });
+  }
+});
+
+test('a member that saved on its track after it was to be taken out: its branch is not ended, or not ended again, and it stays on its line', () => {
+  for (const ended of [false, true])
+    for (const end of ['끝남', '그만둠']) {
+      if (ended && end === '그만둠') continue; // one dropped takes no record
+      const t = working(),
+        key = T.withTf(t.dir, (ctx) => T.takeOut(ctx, ctx.get('tf1'), t.roster().members[0], { end, reason: '다 됨', by: 'claude:mgr' }));
+      if (ended) finishLeaving(t.dir, t.roster().members[0]);
+      sessions(t.dir, { host: 'claude' }).save({ branch: 'T', files: [], summary: '더 한 일', history: 'x', next: 'n', conversation_id: 'A' });
+      closeLine(t.dir, 'tf1', key, { by: deps });
+      const [line] = t.roster().members;
+      assert.deepEqual([line?.id, line?.leaving, line?.closing, t.branch(), t.records()], ['A', undefined, undefined, '', ended ? 2 : 0], `${ended} ${end}`);
+      assert.deepEqual(t.told(), []);
+    }
+});
