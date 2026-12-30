@@ -290,7 +290,8 @@ function sealSeat(who, store, { tf, member, undo }, { plan, draft }) {
 // The output a member's own track is to reach: of its last merged contract, else what its document says.
 function upperOutput(project, member) {
   const { state, text } = T.contractOf(project, member) || {};
-  return state?.last?.output || readCourse(text ?? T.trackDocument(project, member)).output || '';
+  const doc = readCourse(text ?? T.trackDocument(project, member));
+  return state?.last?.output || (doc.old?.output ? '' : doc.output) || '';
 }
 const contractCommand = (role, rest = '') =>
   `node ${path.join(PLUGIN_ROOT, 'scripts', 'tf.mjs')} contract --role ${/\s/.test(role) ? JSON.stringify(role) : role}${rest}`;

@@ -156,7 +156,7 @@ export function nextStep({ stage, turn, last, error, taken }, address) {
 
 // ── A contract changed ── Each returns a new one; whether it may be is asked of stateOf before.
 // given: the four of the one who subcontracts; document: the output the document had, taken when none is given.
-// again: of work that ended: {at: when it did} on the same branch, {branch} of one that was dropped for this one; null else.
+// again: of work that ended: {at: when it did, document: the fields its document had, the course too} on the same branch, {branch} of one that was dropped for this one; null else.
 export function begin({ given, document = '', existing, again = null, by, at }) {
   const said = four(given),
     from = !said.output && document ? 'document' : null;
@@ -245,8 +245,16 @@ export function briefingOf(where) {
   const file = briefingFile(where),
     text = optionalRead(file);
   if (!text) return null;
+  return { file, ...standing(text) };
+}
+const standing = (text) => {
   const [now, old] = splitOld(text);
-  return { file, now: Boolean(now.trim()), old: Boolean(old) };
+  return { now: Boolean(now.trim()), old: Boolean(old) };
+};
+// The line of the document on them. text: what the file says.
+export function briefingLine(file, text) {
+  const { now, old } = standing(text);
+  return `${now ? (old ? '이번에 받은 설명(맨 앞)' : '처음 받은 설명') : '끝난 일의 설명'}: ${tilde(file)}`;
 }
 
 // ── What each side is shown ── The only place that decides what is kept from whom.

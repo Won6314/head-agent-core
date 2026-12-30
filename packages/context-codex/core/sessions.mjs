@@ -549,7 +549,7 @@ export function sessions(
   const briefing = (where, prompt, { fresh, ended } = {}) => {
     const file = C.briefingFile(where),
       text = C.briefed(fresh ? '' : optionalRead(file), prompt, dayOf(nowIso()), { ended: ended && dayOf(ended) });
-    return text ? { file, text } : null;
+    return text ? { file, text, line: C.briefingLine(file, text) } : null;
   };
   // What subcontracting a branch comes to: {kind: 'new' (a contract begins) | 'goOn' (it has one that has not ended),
   // from, existing: as core/contract.mjs begin, output: the document's, empty: the fields still needed, over: the branch had
@@ -586,7 +586,7 @@ export function sessions(
   const beginContract = ({ session, branch, header, plan, draft, prompt, by, aim, ended, before }) => {
     const where = whereOf(session, branch),
       was = plan.fresh ? '' : optionalRead(C.contractFile(where)),
-      contract = C.begin({ given: draft, document: plan.output, existing: plan.existing, again: ended ? { at: ended } : before ? { branch: before } : null, by, at: nowIso() }),
+      contract = C.begin({ given: draft, document: plan.output, existing: plan.existing, again: ended ? { at: ended, document: readCourse(optionalRead(docFile(where.dir, branch))) } : before ? { branch: before } : null, by, at: nowIso() }),
       said = (prompt || ended) && briefing(where, prompt, { fresh: plan.fresh, ended }),
       text = aim ? docText(branch, aim) : docOf(session, branch, header),
       line = stateText(C.stateOf(contract, text));
@@ -594,7 +594,7 @@ export function sessions(
       ...(was ? [{ file: C.keptFile(where, was), text: was }] : []),
       contractJson(where, contract),
       ...(said ? [said] : []),
-      { file: docFile(where.dir, branch), text: contractDoc(text, { line, questions: [], briefing: said?.file, ...(ended && { old: contract.given.from !== 'document' }) }) },
+      { file: docFile(where.dir, branch), text: contractDoc(text, { line, questions: [], briefing: said?.line, ...(ended && { old: { output: contract.given.from !== 'document', words: true, unknown: true, exclusions: true, course: true } }) }) },
     ];
   };
   // The files of a contract gone on with: nothing once it is agreed on.
@@ -606,7 +606,7 @@ export function sessions(
     const said = prompt && briefing(where, prompt);
     return [
       ...(said ? [said] : []),
-      { file: docFile(where.dir, branch), text: contractDoc(text, { line: stateText(state), briefing: said?.file }) },
+      { file: docFile(where.dir, branch), text: contractDoc(text, { line: stateText(state), briefing: said?.line }) },
     ];
   };
   // What the manager is to be told, with the command it runs: this copy's script by its path, so that a manager of an
@@ -668,7 +668,8 @@ export function sessions(
       aims = ['goal', 'ongoing', 'problem', 'constraints', 'parent'];
     if (!line) {
       if (['words', 'unknown', 'exclusions'].some((key) => given[key] !== undefined)) throw new Error(released(file));
-      if (readCourse(docOf(session, branch, { label: '' })).course)
+      const has = readCourse(docOf(session, branch, { label: '' }));
+      if (has.course && !has.old.course)
         throw new Error(
           `작업 브랜치 '${branch}'의 과정은 이미 적혀 있어 쓰지 않았습니다. 고치려면 문서를 직접 고치세요: ${tilde(file)}`,
         );
@@ -687,7 +688,12 @@ export function sessions(
         throw new Error(
           `이 대화 쪽의 글은 이미 냈습니다. 바꾸지 않았습니다. 달라진 것은 merge로 합친 글에 적으세요. 과정은 문서를 직접 고칩니다: ${tilde(file)}`,
         );
-      const empty = C.blanksOf(given, [...C.FIELDS, ...(readCourse(text).course ? [] : ['course'])]);
+      const has = readCourse(text),
+        empty = C.blanksOf(given, [...C.FIELDS, ...(has.course && !has.old.course ? [] : ['course'])]);
+      if (has.old?.course && empty.includes('course'))
+        throw new Error(
+          `문서의 과정은 끝난 일의 과정(지금 것이 아님)이라 내지 않았습니다. 이번 일을 어떤 순서로 하고 무엇을 누구에게 맡길지 course로 새로 주세요. 빈 칸: ${names(empty)}.`,
+        );
       if (empty.length)
         throw new Error(
           `이 트랙의 계약에 빈 칸이 있어 내지 않았습니다. 빈 칸: ${names(empty)}. 이해한 대로 적고, 없으면 "없음"이라고 적습니다. 모르는 것이 있으면 먼저 관리자에게 묻거나 ask로 남기세요.`,
@@ -807,7 +813,7 @@ export function sessions(
             ? '이제 두 글이 모두 보입니다. 맡은 쪽이 합칠 차례입니다: branch(action: "contract")로 읽고 merge.'
             : '맡은 쪽이 자기 글을 낼 때까지 보이지 않습니다.';
         // The output of the document was this side's until now.
-        return { next, ...(c.again?.at && c.given.from === 'document' && !next.given.from && { doc: { old: true } }), result: `맡긴 쪽의 글을 적었습니다. ${what}` };
+        return { next, ...(c.again?.at && c.given.from === 'document' && !next.given.from && { doc: { old: { output: true } } }), result: `맡긴 쪽의 글을 적었습니다. ${what}` };
       }
       if (act === 'agree') {
         const last = asked(state);

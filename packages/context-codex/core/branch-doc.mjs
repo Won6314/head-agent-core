@@ -12,11 +12,12 @@ export const docFile = (dir, name) => path.join(dir, 'branches', `${validName(na
 // What stands for the course in a document opened for another conversation, until the one that does the work writes it.
 export const COURSE_UNWRITTEN = '(아직 쓰지 않음)';
 const OUTPUT = '**아웃풋**',
-  // The same field while it is still that of work that ended, subcontracted again with another output.
-  OLD_OUTPUT = '**끝난 일의 아웃풋(지금 것이 아님)**',
   INPUT = '**인풋**',
   EXCLUSIONS = '**하지 않을 것**',
   COURSE = '**과정**';
+// The heading of a field while what stands there is of work that ended, subcontracted again; forms: a heading both ways.
+const oldOf = (mark) => mark.replace(/^(\*\*|)(.*?)(\*\*|:)$/, '$1끝난 일의 $2(지금 것이 아님)$3'),
+  forms = (mark) => [mark, oldOf(mark)];
 export const courseUnwritten = (text) => {
   const lines = text.split(/\r?\n/).map((l) => l.trim());
   return lines.some((l, i) => l === COURSE && lines[i + 1] === COURSE_UNWRITTEN);
@@ -136,7 +137,7 @@ export const APART_MARK = '(각자 적는 중)';
 const PLAN_HEADING = '## 일하는 예상 과정',
   QUESTIONS = '## 물음',
   QUESTION = /^- \d+ \[(?:답 기다림|답함)\] /,
-  BRIEFING = /^처음 받은 설명: .*briefing\.md$/,
+  BRIEFING = /^(?:처음 받은 설명|이번에 받은 설명\(맨 앞\)|끝난 일의 설명): .*briefing\.md$/,
   STATE = /^계약: /,
   WORDS = '사용자 말씀:',
   UNKNOWN = '아직 모르는 것:',
@@ -144,7 +145,7 @@ const PLAN_HEADING = '## 일하는 예상 과정',
   LABELS = [WORDS, UNKNOWN, MATERIAL],
   APART = { output: APART_MARK, words: APART_MARK, unknown: APART_MARK, exclusions: APART_MARK };
 // A line that would be read as the start of another field.
-export const isMark = (row) => [OUTPUT, OLD_OUTPUT, INPUT, EXCLUSIONS, COURSE, ...LABELS].includes(row.trimEnd()) || row.startsWith('## ');
+export const isMark = (row) => [INPUT, ...[OUTPUT, EXCLUSIONS, COURSE, ...LABELS].flatMap(forms)].includes(row.trimEnd()) || row.startsWith('## ');
 // The same text with such lines moved in, so that they are read as text.
 const asText = (value) => value.split('\n').map((row) => (isMark(row) ? `  ${row}` : row)).join('\n');
 const plain = (value) => value.replace(/\r\n?/g, '\n').trim();
@@ -201,11 +202,11 @@ function fieldsOf(rows) {
       const at = rows.findIndex((row, i) => i > start && i < to && marks.includes(row.trimEnd()));
       return at < 0 ? undefined : at;
     },
-    course = find([COURSE]),
+    course = find(forms(COURSE)),
     // The output and the input run together when the heading of the input is gone: its labels begin it then.
     input = find([INPUT], course),
-    inputFrom = input ?? find(LABELS, course),
-    marks = { output: find([OUTPUT, OLD_OUTPUT], course), input: inputFrom, exclusions: find([EXCLUSIONS], course), course },
+    inputFrom = input ?? find(LABELS.flatMap(forms), course),
+    marks = { output: find(forms(OUTPUT), course), input: inputFrom, exclusions: find(forms(EXCLUSIONS), course), course },
     starts = Object.values(marks).filter((at) => at !== undefined),
     range = (at, skip = 1) => [at + skip, Math.min(end, ...starts.filter((s) => s > at))];
   return {
@@ -218,6 +219,7 @@ function fieldsOf(rows) {
   };
 }
 const said = (rows, range) => (range ? plain(rows.slice(...range).join('')) : undefined);
+const headed = (rows, range, mark) => Boolean(range) && rows[range[0] - 1].trimEnd() === mark;
 const unmarked = (value) => (value === APART_MARK || value === COURSE_UNWRITTEN ? '' : value);
 // The input apart: the user's words, what is not known, and the material. Of one that is not in that form, all is
 // material.
@@ -225,14 +227,14 @@ function inputOf(rows, range) {
   if (!range) return {};
   const [from, to] = range,
     find = (label, after) => {
-      const at = rows.findIndex((row, i) => i > after && i < to && row.trimEnd() === label);
+      const at = rows.findIndex((row, i) => i > after && i < to && forms(label).includes(row.trimEnd()));
       return at < 0 ? to : at;
     },
     first = rows.findIndex((row, i) => i >= from && i < to && row.trim());
   if (first >= 0 && rows[first].trimEnd() === MATERIAL) return { material: said(rows, [first + 1, to]) };
   const unknown = find(UNKNOWN, first),
     material = find(MATERIAL, unknown);
-  if (first < 0 || rows[first].trimEnd() !== WORDS || unknown === to) return { material: said(rows, range) };
+  if (first < 0 || !forms(WORDS).includes(rows[first].trimEnd()) || unknown === to) return { material: said(rows, range) };
   return {
     words: said(rows, [first + 1, unknown]),
     unknown: said(rows, [unknown + 1, material]),
@@ -240,7 +242,8 @@ function inputOf(rows, range) {
   };
 }
 // The course section of a document: {output, words, unknown, material, exclusions, course, shaped}. A field without its
-// heading is undefined; one that has only the mark for it is ''. shaped: whether the input is that of a contract.
+// heading is undefined; one that has only the mark for it is ''. shaped: whether the input is that of a contract; old: which of
+// the output and the course are of work that ended.
 export function readCourse(text) {
   const { rows } = untooled(text),
     at = fieldsOf(rows);
@@ -250,12 +253,13 @@ export function readCourse(text) {
   return {
     ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, unmarked(value)])),
     shaped: input.words !== undefined && at.exclusions !== undefined,
+    old: { output: headed(rows, at.output, oldOf(OUTPUT)), course: headed(rows, at.course, oldOf(COURSE)) },
   };
 }
 // The document changed, only what is given: line (what follows `계약: `), fields (the merged contract, in the place of
 // what stood there; an input from before contracts goes to the material whole), course, material (after what is
-// there, unless that ends with it), questions ([{n, text, holds, answer}]), briefing (the path of the first description),
-// old (whether the output there is that of work that ended: its heading says so).
+// there, unless that ends with it), questions ([{n, text, holds, answer}]), briefing (the line on the descriptions,
+// core/contract.mjs briefed), old ({field: whether what stands there is of work that ended}: its heading says so).
 export function contractDoc(text, { line: state, fields, course, material, questions, briefing, old }) {
   const end = /\r\n/.test(text) ? '\r\n' : '\n',
     tooled = untooled(text),
@@ -268,12 +272,21 @@ export function contractDoc(text, { line: state, fields, course, material, quest
     while (to > from && !rows[to - 1].trim()) to--;
     put(from, to, value);
   };
-  const output = old === undefined ? undefined : fieldsOf(rows)?.output;
-  if (output) put(output[0] - 1, output[0], old ? OLD_OUTPUT : OUTPUT);
+  if (old) {
+    const { body, course: last } = fieldsOf(rows) || {},
+      now = readCourse(rows.join(''));
+    for (const [key, mark] of Object.entries({ output: OUTPUT, words: WORDS, unknown: UNKNOWN, exclusions: EXCLUSIONS, course: COURSE })) {
+      const at = body && key in old ? rows.findIndex((row, i) => i >= body[0] && i < (last?.[0] ?? body[1]) && forms(mark).includes(row.trimEnd())) : -1;
+      if (at >= 0) put(at, at + 1, old[key] && now[key] ? oldOf(mark) : mark);
+    }
+  }
   if ((fields || course || material) && !fieldsOf(rows)) put(rows.length, rows.length, `\n${PLAN_HEADING}`);
   if (course) {
     const at = fieldsOf(rows);
-    if (at.course) replace(at.course, course);
+    if (at.course) {
+      replace(at.course, course);
+      put(at.course[0] - 1, at.course[0], COURSE);
+    }
     else {
       let to = at.body[1];
       while (to > at.body[0] && !rows[to - 1].trim()) to--;
@@ -305,10 +318,10 @@ export function contractDoc(text, { line: state, fields, course, material, quest
       whole = fieldText({ ...fields, material: kept.filter((value) => value && value !== APART_MARK).join('\n\n') });
     const rest = at.course ? rows.slice(at.course[0], at.course[1]) : make(COURSE_UNWRITTEN);
     if (!at.course && rows.length > at.body[1]) rest.push(end);
-    rows.splice(at.body[0], at.body[1] - at.body[0], ...make(whole), ...make(COURSE), ...rest);
+    rows.splice(at.body[0], at.body[1] - at.body[0], ...make(whole), ...make(headed(rows, at.course, oldOf(COURSE)) ? oldOf(COURSE) : COURSE), ...rest);
   }
   const lines = questions ? questions.map(questionLine) : tooled.questions,
-    first = briefing ? `처음 받은 설명: ${tilde(briefing)}` : tooled.briefing,
+    first = briefing || tooled.briefing,
     was = rowsOf(text).map((row) => row.trimEnd()).find((row) => STATE.test(row)),
     head = state === undefined ? was : `계약: ${state}`;
   if (lines.length) {

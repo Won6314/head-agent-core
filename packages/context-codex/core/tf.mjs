@@ -2681,13 +2681,15 @@ function contractLines(project, m) {
   const own = () => {
     const blank = state.blanks.length > 0,
       document = c.given.from === 'document',
+      oldCourse = readCourse(text).old?.course ? '문서의 과정은 끝난 일의 과정(지금 것이 아님)이라 course도 새로 준다.' : '',
       line = document
-        ? `- 이 트랙은 이미 있던 브랜치를 맡은 것이라 여기서 계약을 맺는다. 같은 일을 서로 다르게 이해한 것을 드러내려는 것이다. 문서에 적힌 아웃풋을 맡긴 쪽의 글로 친다. ${said}문서와 기록을 읽고, 모르는 것은 관리자에게 물은 뒤 branch(action: "create", branch, output, words: ${call})로 이 대화가 이해한 것을 낸다. 문서의 아웃풋을 옮기지 말고 이해한 대로 적고, 문서와 다르게 이해한 것이 있으면 그대로 드러낸다. 과정은 문서에 있으면 빼도 되고, 바꾸려면 course로 준다. ${either}`
+        ? `- 이 트랙은 이미 있던 브랜치를 맡은 것이라 여기서 계약을 맺는다. 같은 일을 서로 다르게 이해한 것을 드러내려는 것이다. 문서에 적힌 아웃풋을 맡긴 쪽의 글로 친다. ${said}문서와 기록을 읽고, 모르는 것은 관리자에게 물은 뒤 branch(action: "create", branch, output, words: ${call})로 이 대화가 이해한 것을 낸다. 문서의 아웃풋을 옮기지 말고 이해한 대로 적고, 문서와 다르게 이해한 것이 있으면 그대로 드러낸다. ${oldCourse || '과정은 문서에 있으면 빼도 되고, 바꾸려면 course로 준다.'} ${either}`
         : `- 이 트랙은 계약을 맺고 시작한다. 같은 일을 서로 다르게 이해한 것을 만들기 전에 드러내려는 것이다. ${blank ? '' : '맡긴 쪽은 자기 계약을 따로 적어 두었고, 이 대화가 자기 글을 내면 보인다. '}${said}모르는 것은 관리자에게 묻고 답을 들은 뒤 branch(action: "create", branch, output: 끝나면 나와 있을 것, words: ${call}, course: 어떤 순서로 하고 무엇을 누구에게 맡길지)로 낸다. 설명을 옮기지 말고 이해한 대로 적는다. ${either}`;
     if (!c.existing) return line;
     return [
       line,
-      '합의할 때까지는 하던 일도 만들기를 멈추고 읽기와 조사만 한다. 이미 만든 것은 그대로 둔다. 문서에 과정이 있으면 course는 빼도 된다.',
+      '합의할 때까지는 하던 일도 만들기를 멈추고 읽기와 조사만 한다. 이미 만든 것은 그대로 둔다.',
+      document ? '' : oldCourse || '문서에 과정이 있으면 course는 빼도 된다.',
       !document && !blank && readCourse(text).output ? (c.again?.at ? '문서의 아웃풋은 끝난 일의 아웃풋(지금 것이 아님)이고, 맡긴 쪽은 이번 것을 따로 적어 두었다.' : '문서의 아웃풋은 맡기기 전의 것이고, 맡긴 쪽은 다르게 적어 두었다.') : '',
       blank ? `맡긴 쪽은 아직 ${document ? '나머지를' : '자기 글을'} 적지 않았다. 기다리지 않고 먼저 내도 된다.` : '',
     ]
