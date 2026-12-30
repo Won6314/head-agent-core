@@ -495,7 +495,7 @@
     box.style.display = left.length ? '' : 'none';
     if (!left.length) return;
     box.appendChild(text('strong', '닫거나 쉬게 하지 못한 대화 ' + left.length));
-    box.appendChild(group('ul', '', left.map(function (c) { return text('li', c.place + ' — ' + (c.kind === 'wait' ? '휴면으로 두지 못함: ' : '') + c.why); })));
+    box.appendChild(group('ul', '', left.map(function (c) { return text('li', c.place + ' — ' + (c.kind === 'wait' ? (c.unsure ? '휴면이 되었는지 확인하지 못함: ' : '휴면으로 두지 못함: ') : c.unsure ? '닫혔는지 확인하지 못함: ' : '') + c.why); })));
   }
   function drawRows() {
     var box = el('rows');

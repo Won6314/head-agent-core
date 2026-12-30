@@ -336,7 +336,7 @@ function restMember(who, o, { close = false } = {}) {
   const lower = T.belowTrack(who.project, member);
   if (o.discard) {
     const r = closeConversation(who.project, tf.name, member, deps);
-    if (!r.closed) T.E.E33(role, r.why, '명단은 그대로입니다(떼지 않음).');
+    if (!r.closed) T.E.E33(role, r.why, '명단은 그대로입니다(떼지 않음).', r.unsure);
     if (!T.withTf(who.project, (ctx) => T.discardTrack(ctx, mine(ctx, who).tf, member, what))) T.E.E11(role);
     return `'${role}'의 대화를 닫고 줄에서 뗐습니다(${r.how}). 저장하지 않은 일이 있었으면 버려졌습니다. 줄${lower ? `과 아래 관리 TF '${lower.title}'` : ''}은 남아 있고 다음 대화가 이어받습니다: spawn --role ${role} --prompt <첫 지시>.`;
   }
@@ -356,7 +356,7 @@ function restMember(who, o, { close = false } = {}) {
   const r = closeLine(who.project, tf.name, key, { by: deps, who: managerBy(who) });
   if (!r.done && r.rest) T.E.E87(role, r);
   if (!r.done)
-    T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.');
+    T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.', r.unsure);
   if (r.act === 'rest' && r.already && rests) return asleepText;
   if (r.act === 'rest') return `'${role}'을 휴면으로 두었습니다. 말을 보내면 켜집니다.`;
   if (r.act === 'cancel') T.E.E33(role, '그사이 다시 일하고 있습니다', '줄은 진행으로 두었습니다.');
@@ -443,7 +443,7 @@ function takenOut(who, tf, member, leaving, r) {
     return `'${role}'을 내보내지 못했습니다. 그사이 구성원이 저장해 브랜치 '${place}'가 다시 열려 있습니다. 줄은 명단에 그대로이고 대화${line.id ? '도 닫지 않았습니다' : '는 닫았습니다'}.`;
   if (line && r.busy) return `'${role}'의 브랜치 '${place}'는 끝났고 대화를 닫는 중입니다. 끝나면 줄이 빠집니다.`;
   if (line)
-    return `'${role}'의 브랜치 '${place}'는 끝났으나 대화를 닫지 못했습니다: ${r.why || line.closing?.why || line.leaving?.why}. 줄은 "닫거나 쉬게 하지 못한 대화"에 남고 관리자의 다음 턴에 다시 닫습니다.`;
+    return `'${role}'의 브랜치 '${place}'는 끝났으나 ${T.notClosed(r.unsure)}: ${r.why || line.closing?.why || line.leaving?.why}. 줄은 "닫거나 쉬게 하지 못한 대화"에 남고 관리자의 다음 턴에 다시 닫습니다.`;
   const closed = r.act === 'close' || !member.id || Boolean(closedLast(project, addressOf(member))),
     after = [
       ...(facts.closed && facts.open ? [`작업 todo ${facts.open}건은 백로그로 갔습니다.`] : []),
@@ -464,7 +464,7 @@ function letGo(who, tf, member, { end, into, reason }) {
     kept = Boolean(member.id && T.seatsOf(tfs, member.host, member.id).manages),
     r = member.id && !kept ? closeConversation(who.project, tf.name, member, deps) : null,
     left = kept ? 'kept' : r ? 'closed' : null;
-  if (r && !r.closed) T.E.E33(role, r.why, '명단은 그대로입니다.');
+  if (r && !r.closed) T.E.E33(role, r.why, '명단은 그대로입니다.', r.unsure);
   T.withTf(who.project, (ctx) => removeLine(ctx, mine(ctx, who).tf, member, reason, left, end, into));
   const after = `다시 볼 때: history --role ${/\s/.test(role) ? JSON.stringify(role) : role}`;
   if (kept) return `'${role}'을 명단에서 뺐습니다. 대화는 닫지 않았습니다: ${whyKept(tfs, member)}. ${after}`;
@@ -480,7 +480,7 @@ function recallable({ project }, own, ref, { force, spawn }) {
     { state, resumable, why, moved_to: to } = fact;
   if (there && (state === 'on' || state === 'asleep'))
     return { said: `'${own.role}'의 대화는 이미 ${stateName(state)}입니다. 켤 것이 없어 바꾸지 않았습니다. 이 주소로 말을 보내세요: ${at}` };
-  if (resumable === false) T.E.E85(`다시 켤 수 없습니다${why ? `(${why})` : ''}. 기록에서 이으세요: ${spawn} --prompt <첫 지시>`);
+  if (resumable === false) T.E.E85(`다시 켤 수 없습니다${why ? `(${why})` : ''}. 기록에서 이으세요: ${spawn}`);
   if (state === 'moved' && !force)
     T.E.E85(`새 대화로 넘어갔습니다${to ? `: ${to.host}:${to.id}(${stateName(to.state)})` : ''}. 그 대화를 먼저 쓰세요. 옛 대화가 꼭 필요하면 --force.`);
   if (fact.source === 'command' && !fact.answered) T.E.E85('상태를 묻지 못했습니다. 잠시 뒤 다시 하세요.');
@@ -626,14 +626,15 @@ export const actions = {
       T.E.E33(
         f.member.role,
         f.why,
-        `${failed.length > 1 ? `(닫지 못한 구성원 ${failed.length}: ${failed.map((x) => `'${x.member.role}'`).join(', ')}) ` : ''}${gone}나머지 구성원과 TF는 그대로 열려 있습니다. 그 대화가 쉴 때 다시 close 하거나 --keep으로 남기세요.`,
+        `${failed.length > 1 ? `(닫힌 것을 확인하지 못한 구성원 ${failed.length}: ${failed.map((x) => `'${x.member.role}'`).join(', ')}) ` : ''}${gone}나머지 구성원과 TF는 그대로 열려 있습니다. 그 대화가 쉴 때 다시 close 하거나 --keep으로 남기세요.`,
+        f.unsure,
       );
     }
     // The ones being closed get one more try; the TF closes whatever comes of it.
     const unclosed = T.pendingClosers(who.project, who).flatMap(({ tf: name, key }) => {
       const m = T.seated(tf).find((x) => x.closing?.key === key);
       const r = m && (m.closing.kind === 'end' || !left[m.role]) ? closeLine(who.project, name, key, { by: deps, who: managerBy(who) }) : { done: true };
-      return r.done ? [] : [{ member: m, why: r.why }];
+      return r.done ? [] : [{ member: m, why: r.why, unsure: r.unsure }];
     });
     T.withTf(who.project, (ctx) => T.close(ctx, mine(ctx, who).tf, reason, (m) => (m.id && m.closing?.kind !== 'end' && left[m.role]) || null));
     const kept = workers.filter((m) => left[m.role] === 'kept');
@@ -641,7 +642,7 @@ export const actions = {
       `관리 TF '${done.title}'을 닫았습니다. 구성원은 모두 명단에서 풀렸고 현황판은 닫힘으로 남습니다.`,
       ...T.leftOpen(who.project, members),
       ...(closed.length ? [`대화를 닫은 구성원: ${closed.map((c) => `'${c.member.role}'(${c.how})`).join(', ')}. 닫은 대화에는 안내를 보내지 않습니다.`] : []),
-      ...unclosed.map((u) => `닫지 못한 대화: '${u.member.role}'(${addressOf(u.member)}) — ${u.why}. 명단에서는 빠졌습니다.`),
+      ...unclosed.map((u) => `${u.unsure ? '닫혔는지 확인하지 못한' : '닫지 못한'} 대화: '${u.member.role}'(${addressOf(u.member)}) — ${u.why}. 명단에서는 빠졌습니다.`),
       ...(kept.length
         ? [
             `대화를 남긴 구성원(스스로 도는 대화로 돌아감): ${kept.map((m) => `'${m.role}'`).join(', ')}. 아래 안내를 각 주소로 보내세요.`,
@@ -1030,7 +1031,7 @@ export const actions = {
     if (own && T.closingKey(own)) T.E.E85(T.CLOSING_NOW);
     if (own && T.starting(project, own)) T.E.E18(own.role);
     if (!found.branch) T.E.E85(noTrack(at, found.session));
-    const { fact, said } = recallable(who, own, ref, { force: Boolean(o.force), spawn: T.spawnOn(found.line?.role, found) });
+    const { fact, said } = recallable(who, own, ref, { force: Boolean(o.force), spawn: T.spawnAfter(found.line?.role, found, { on: Boolean(own && !own.slot) }) });
     if (said) return said;
     const to = recallTarget(who, tf, found, own, o),
       busy = takenBy(project, tf, to.target, ref);
@@ -1074,8 +1075,10 @@ export const actions = {
     try {
       unplace = store.placeAt({ ...to.target, ...ref });
       const r = resumeConversation(project, tf.name, { ...ref, role }, { force: Boolean(o.force) }, deps);
+      if (r?.error?.unsure)
+        throw new Error(`켜졌는지 확인하지 못했습니다: ${r.error.message}${r.asked.state === 'unknown' ? '' : `(지금 상태: ${stateName(r.asked.state)})`}`);
       if (r?.error) throw new Error(`켜지 못했습니다: ${r.error.message}`);
-      woken = r?.answer.resumed === true && !r.answer.already;
+      woken = r?.answer.resumed === true && !r.answer.already && fact.state !== 'on';
       if (to.fresh) store.openTrack({ ...to.target, ...to.wanted, ...draft, plan, prompt, by: addressOf(who) });
       seat = onTf((ctx, again) => T.broughtBack(ctx, again, { slot, ...ref, why }));
       if (!seat) throw new Error('그사이 줄이 바뀌었습니다');
@@ -1083,7 +1086,7 @@ export const actions = {
       const shut = woken ? closeConversation(project, tf.name, { ...ref, role }, deps) : null;
       back();
       T.E.E85(
-        `${String(error.message).replace(/\.$/, '')}. 명단은 되돌렸습니다.${shut && !shut.closed ? ` 켠 대화는 닫지 못했습니다: ${shut.why}.` : ''}`,
+        `${String(error.message).replace(/\.$/, '')}. 명단은 되돌렸습니다.${shut && !shut.closed ? ` 켠 ${T.notClosed(shut.unsure)}: ${shut.why}.` : ''}`,
       );
     }
     const now = T.allTfs(project).find((t) => t.name === tf.name),

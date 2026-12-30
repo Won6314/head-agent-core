@@ -61,7 +61,7 @@ import { clock } from './map-view.mjs';
 //                conversation on it now, id null when there is none; the ones that left are in previous. slot: a
 //                conversation is being started there (slot_at: since when). waiting {for, at}: what it waits for.
 //                failed {at, why}: the last start that failed. closing {key, kind: 'end' | 'wait', since, by?, recent?,
-//                close? (a 'wait' that makes way for another conversation), why?, tried_at?}: its conversation is to be closed ('end': the branch is closed, the line is no
+//                close? (a 'wait' that makes way for another conversation), why?, unsure? (whether it was closed or put to sleep is not known), tried_at?}: its conversation is to be closed ('end': the branch is closed, the line is no
 //                member any more). legacy: a line from before tracks; it may have no branch. A line that goes is
 //                deleted; removed_at is only on lines older cores let go (withTf takes them out).
 //                recent: track ('<session>/<branch>') and record (its record ID) are on a closed track's line.
@@ -203,7 +203,7 @@ export const E = {
       `TF를 닫으려면 구성원마다 그 대화를 닫을지 남길지 정해야 합니다(닫지 않았습니다). 정하지 않은 구성원: ${roles.map((r) => `'${r}'`).join(', ')}. --close <맡은 일>: 명단에서 풀고 그 대화를 닫음 · --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠(스스로 도는 대화로 돌아감). 구성원마다 여러 번 주거나 --all close|keep으로 모두 같게 정합니다.`,
     ),
   E32: (role) => fail('E32', `'${role}'을 닫기(--close)와 남기기(--keep)에 함께 주었습니다. 하나만 고르세요.`),
-  E33: (role, why, after) => fail('E33', `'${role}'의 대화를 닫지 못했습니다: ${why}. ${after}`),
+  E33: (role, why, after, unsure) => fail('E33', `'${role}'의 ${notClosed(unsure)}: ${why}. ${after}`),
   E34: () => fail('E34', '--all은 close 또는 keep입니다.'),
   E27: (field, count, detail) =>
     fail(
@@ -413,6 +413,11 @@ export const E = {
 };
 export const spawnOn = (role, track) =>
   role === undefined ? `spawn --session ${track.session} --branch ${track.branch}` : `spawn --role ${role}`;
+// How a line whose conversation cannot take a message goes on from the records; on: that conversation is on it still.
+export const spawnAfter = (role, track, { on, script = '' }) =>
+  `${on ? `${script}vacate --role ${role} 다음 ` : ''}${script}${spawnOn(role, track)} --prompt <첫 지시>`;
+// A conversation that was not closed, as far as is known.
+export const notClosed = (unsure) => (unsure ? '대화가 닫혔는지 확인하지 못했습니다' : '대화를 닫지 못했습니다');
 // The way out for a conversation that is of no use any more; the line and a TF below it stay.
 const discardText = (role) =>
   ` 그 대화를 더 쓸 수 없으면 vacate --role ${role} --discard로 떼고(저장하지 않은 일은 버려짐) spawn --role ${role}로 새 대화를 붙이세요.`;
@@ -560,7 +565,7 @@ export const trackOfConversation = (project, who) =>
       found = on((m) => is(m, who)) || on(was) || told();
     if (!found) return null;
     const { tf, m } = found;
-    return { title: tf.title, manager: address(managerNow(tfs, tf)), role: m.role, session: m.session, branch: m.branch };
+    return { title: tf.title, manager: address(managerNow(tfs, tf)), role: m.role, session: m.session, branch: m.branch, on: is(m, who) && !m.slot };
   }) || null;
 // The lines with a contract of the open TF a conversation manages, by name.
 export const tracksBelow = (project, { host, id }) =>
@@ -1507,7 +1512,7 @@ export const closerOf = ({ leaving, closing }, by) =>
   leaving ? { who: 'manager', address: leaving.by } : closing?.close && by.who !== 'manager' ? { who: 'manager' } : by;
 // What closeDecision said of a line (row), done to it; a conversation it said to close is closed by now, one put to sleep
 // (act: 'rest') sleeps. Returns false when it is to be decided again: the track of one put to sleep ended meanwhile.
-export function settleClose(ctx, tf, row, { act, why }) {
+export function settleClose(ctx, tf, row, { act, why, unsure }) {
   const key = closingKey(row),
     m = seated(tf).find((x) => closingKey(x) === key),
     // Taken out by the manager, unless its own end is in the history already.
@@ -1533,7 +1538,7 @@ export function settleClose(ctx, tf, row, { act, why }) {
   }
   closed(m);
   if (act === 'finish' || act === 'release') ctx.why(m.track_id, { out: { left: m.id ? 'kept' : null } });
-  if (act === 'hold') Object.assign(m.leaving && m.closing?.kind !== 'end' ? m.leaving : m.closing, { why, tried_at: nowIso() });
+  if (act === 'hold') Object.assign(m.leaving && m.closing?.kind !== 'end' ? m.leaving : m.closing, { why, unsure: unsure || undefined, tried_at: nowIso() });
   else if (act === 'back') takeBack(tf, m);
   else if (act === 'cancel') {
     delete m.closing;
@@ -2080,6 +2085,12 @@ const homeOf = (project, tf) => {
 const stuck = (m) => (m.closing?.why ? m.closing : m.leaving?.why ? m.leaving : null);
 const unclosed = (tf) => seated(tf).filter(stuck);
 const stuckKind = (project, m) => (toRest(project, m) ? 'wait' : 'end');
+const stuckText = (project, m) =>
+  `${
+    stuckKind(project, m) === 'wait'
+      ? stuck(m).unsure ? '휴면이 되었는지 확인하지 못함' : '휴면으로 두지 못함'
+      : stuck(m).unsure ? '닫혔는지 확인하지 못함' : '닫지 못함'
+  }: ${stuck(m).why}`;
 
 // A state as the board says it, in the form the project's state command answers.
 const shownState = ({ state, since, moved_to, closed, resumable, why }) => ({ state, since, moved_to, closed, resumable, why });
@@ -2104,6 +2115,7 @@ export function boardData(project, tf) {
       id: m.id || null,
       kind: stuckKind(project, m),
       why: stuck(m).why,
+      unsure: Boolean(stuck(m).unsure),
       tried_at: stuck(m).tried_at || null,
     })),
     rows: current(tf).map((m) => [m, viewOf(project, m, kept)]).map(([m, v]) => ({
@@ -2228,7 +2240,7 @@ function memberLine(project, m, kept) {
   return [head, ...block('상세', m.detail ? m.detail.split('\n') : []), ...block('근거', refLines(m.refs))].join('\n');
 }
 const stuckLine = (project, m) =>
-  `- ${trackOf(m)} · 대화 ${address(m)} · ${stuckKind(project, m) === 'wait' ? '휴면으로 두지 못함: ' : ''}${stuck(m).why} · 시도 ${stuck(m).tried_at}`;
+  `- ${trackOf(m)} · 대화 ${address(m)} · ${stuckKind(project, m) === 'wait' || stuck(m).unsure ? stuckText(project, m) : stuck(m).why} · 시도 ${stuck(m).tried_at}`;
 const stuckHead = (n) => `## 닫거나 쉬게 하지 못한 대화 (${n})`;
 function statusLines(project, tf, above) {
   const tfs = around(project, tf),
@@ -2392,6 +2404,7 @@ export function fillText(project, { name, dry = false } = {}) {
 //   end: <session>/<branch> "<recap>" read entry <record ID>, branch: null   each track closed since the manager last saw the TF
 //   close: <session>/<branch> 닫지 못함: <why>                 each conversation that could not be closed
 //   rest: <session>/<branch> 휴면으로 두지 못함: <why>          each one that could not be put to sleep
+//   (닫혔는지, 휴면이 되었는지 확인하지 못함: whether it was is not known)
 // <track>: the line's work branch, with its session when the manager works in another; a line without one, its role.
 // ~: no conversation on it; ~due: and its earliest date has come; /due: the same of one at rest. (…): the work to-dos left on the branch.
 // /asleep to /lost: its conversation is off (STATE_MARK); /lost: it cannot be opened again.
@@ -2461,7 +2474,7 @@ export function radarRows(project, tf) {
     held: tokens(held),
     ended: unseenTracks(project, tf).map(endedLine),
     closing: unclosed(tf).map((m) =>
-      stuckKind(project, m) === 'wait' ? `rest: ${trackOf(m)} 휴면으로 두지 못함: ${stuck(m).why}` : `close: ${trackOf(m)} 닫지 못함: ${stuck(m).why}`,
+      `${stuckKind(project, m) === 'wait' ? 'rest' : 'close'}: ${trackOf(m)} ${stuckText(project, m)}`,
     ),
   };
 }

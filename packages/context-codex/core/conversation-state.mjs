@@ -328,13 +328,13 @@ export const unreached = (project, host, id) => stateOf(project, host, id, ASK);
 // work goes on.
 export async function refusal(project, { host, id, fact, from }) {
   // Not loaded with this module: see the head of the file.
-  const { trackOfConversation } = await import('./tf.mjs');
+  const { trackOfConversation, spawnAfter } = await import('./tf.mjs');
   const track = trackOfConversation(project, { host, id }),
     managed = Boolean(track) && from === track.manager,
     { state, moved_to: to } = fact,
     tf = (rest) => `node ${SCRIPT} ${rest}`;
   const spawn = () =>
-    `${tf(track.role ? `spawn --role ${word(track.role)}` : `spawn --session ${track.session} --branch ${track.branch}`)} --prompt <첫 지시>.`;
+    `${spawnAfter(track.role ? word(track.role) : undefined, track, { on: track.on, script: tf('') })}.`;
   const way = () => {
     if (fact.resumable === false) {
       const lost = `다시 켤 수 없습니다${fact.why ? `(${fact.why})` : ''}.`;
