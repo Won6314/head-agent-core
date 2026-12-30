@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { atomicJSON, atomicText, readLoose } from './storage.mjs';
-import { tfCloseCommand } from './project.mjs';
+import { tfCloseCommand, tfRestCommand } from './project.mjs';
 import { sessions } from './sessions.mjs';
 import { hold } from './lock.mjs';
 import { heldElsewhere, heldNow, turnBase, turnHeld, writeOpRequest } from './conversation-state.mjs';
@@ -230,27 +230,48 @@ export function startWith(project, command, file, run = spawnSync) {
 // one JSON line on stdout: {closed:true} it closed the conversation, {held:false} it does not hold it (the caller goes
 // on its own way). Otherwise its reason as the last line on stderr (e.g. the conversation is running a turn).
 // {answer} or {error}.
-export function closeWith(project, command, file, run = spawnSync) {
+export const closeWith = (project, command, file, run = spawnSync) =>
+  askWith(project, command, file, { run, timeout: 60000, name: '닫기', known: (a) => a.closed === true || a.held === false });
+// The same for putting it to sleep (project.mjs tfRestCommand; {op: 'rest', ...}, up to a minute and a half): {rested:true} it
+// sleeps now, {supported:false} its app has no sleep, {held:false} it does not hold it.
+export const restWith = (project, command, file, run = spawnSync) =>
+  askWith(project, command, file, {
+    run,
+    timeout: 90000,
+    name: '휴면',
+    known: (a) => a.rested === true || a.supported === false || a.held === false,
+  });
+function askWith(project, command, file, { run, timeout, name, known }) {
   const r = run(command[0], [...command.slice(1), file], {
     cwd: project,
     env: childEnv(),
     encoding: 'utf8',
-    timeout: 60000,
+    timeout,
     windowsHide: true,
   });
+  if (r.error?.code === 'ETIMEDOUT') return { error: new Error(`${name} 명령이 ${timeout / 1000}초 안에 답하지 않았습니다`) };
   if (r.error) return { error: r.error };
   if (r.status !== 0) {
     const said = String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean).pop();
-    return { error: new Error(said || (r.signal ? `닫기 명령이 멈췄습니다(${r.signal})` : `닫기 명령이 ${r.status}로 끝났습니다`)) };
+    return { error: new Error(said || (r.signal ? `${name} 명령이 멈췄습니다(${r.signal})` : `${name} 명령이 ${r.status}로 끝났습니다`)) };
   }
   const last = String(r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop();
   try {
     const answer = JSON.parse(last);
-    if (answer && (answer.closed === true || answer.held === false)) return { answer };
+    if (answer && known(answer)) return { answer };
   } catch {
     /* told below */
   }
-  return { error: new Error(`닫기 명령의 답을 읽지 못했습니다: ${last || '(빈 답)'}`) };
+  return { error: new Error(`${name} 명령의 답을 읽지 못했습니다: ${last || '(빈 답)'}`) };
+}
+// One command of the project asked about a member's conversation, by the request file it is given.
+function askAbout(project, tf, { role, host, id }, op, command, ask, more = {}) {
+  const file = writeOpRequest(project, op, randomUUID(), { op, project, tf, role, host, id, ...more });
+  try {
+    return ask(project, command, file);
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
 }
 
 // Close a member's conversation the way the one holding it can (0.10.4). Never forced: a turn running, or an app or
@@ -267,15 +288,7 @@ export function closeConversation(project, name, member, by = {}, who = 'manager
   if (running(project, member)) return { closed: false, why: '명령줄 턴을 돌고 있습니다(그 턴이 끝난 뒤 다시 하세요)' };
   if (!member.id) return { closed: true, how: '아직 대화가 뜨지 않아 닫을 것이 없음' };
   const command = tfCloseCommand(project, member.host);
-  const ask = (op) => {
-    const { role, host, id } = member,
-      file = writeOpRequest(project, op, randomUUID(), { op, project, tf: name, role, host, id, by: who });
-    try {
-      return (by.closeWith || closeWith)(project, command, file);
-    } finally {
-      fs.rmSync(file, { force: true });
-    }
-  };
+  const ask = (op) => askAbout(project, name, member, op, command, by.closeWith || closeWith, { by: who });
   if (command) {
     const r = ask('close');
     if (r.error) return { closed: false, why: r.error.message };
@@ -290,12 +303,20 @@ export function closeConversation(project, name, member, by = {}, who = 'manager
   if (command) ask('closed');
   return { closed: true, how: '도는 프로세스가 없음' };
 }
+// The conversation of a line at rest put to sleep, where the project has a command for it and its app sleeps: true; {why} when
+// that failed, and it is left on; false: it is to be closed.
+function putToSleep(project, name, member, by = {}) {
+  const command = tfRestCommand(project, member.host);
+  if (!command) return false;
+  const { error, answer } = askAbout(project, name, member, 'rest', command, by.restWith || restWith);
+  return error ? { why: error.message } : answer.rested === true;
+}
 // The work branch of a line the manager takes out (core/tf.mjs takeOut), ended in its name.
 export const finishLeaving = (project, { session, branch, role, host, id, leaving: { end, reason, into, by } }) =>
   sessions(project, { host: by.split(':')[0] }).finishTrack({ session, branch, end, reason, into, role, member: address({ host, id }), by });
 // One try at a line being closed (core/tf.mjs closingKey), decided anew. One being taken out whose branch is not ended
 // yet has that done first; once it is, a branch opened again is another's work and stays. {done: true, act, how?} when it is over with;
-// {done: false, why, held?}: held, waiting a moment does not help (the reason is on the line already).
+// {done: false, why, held?, rest?}: rest, it could not be put to sleep; held, waiting a moment does not help (the reason is on the line already).
 function tryClose(project, name, key, by, who) {
   const lineNow = () => {
     syncTracks(project, { tf: name });
@@ -318,6 +339,11 @@ function tryClose(project, name, key, by, who) {
     if (!row.closing) return { done: false, why: '작업 세션 기록을 읽지 못함' };
   }
   const decision = closeDecision(project, row);
+  const asleep = decision.act === 'close' && row.closing.kind === 'wait' && !row.closing.close && putToSleep(project, name, row, by);
+  if (asleep?.why) return { done: false, rest: true, why: asleep.why };
+  if (asleep)
+    // Its branch ended while it was put to sleep: it is closed after all.
+    return settle(project, name, row, { act: 'rest' }, who) === false ? tryClose(project, name, key, by, who) : { done: true, act: 'rest' };
   const closed = decision.act === 'close' ? closeConversation(project, name, row, by, closerOf(row, who || { who: 'tool' }).who) : null;
   if (closed && !closed.closed) return { done: false, why: closed.why };
   settle(project, name, row, decision, who);
@@ -329,7 +355,7 @@ const settle = (project, name, row, decision, who) =>
   withTf(project, (ctx) => {
     if (who) ctx.by = who;
     const tf = ctx.get(name);
-    if (tf) settleClose(ctx, tf, row, decision);
+    return tf ? settleClose(ctx, tf, row, decision) : true;
   });
 const CLOSE_AFTER = [500, 1000, 2000, 4000, 8000, 15000, 30000];
 // Close the conversation of a line being closed, now (after: [0]) or once its turn is over; one runner a line. What

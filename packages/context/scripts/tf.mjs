@@ -5,7 +5,8 @@
 //   close (--close R | --keep R)… [--all close|keep] [--reason R]
 //   add --conversation ADDR [--role R] [--output O] --words W --unknown U --exclusions X   (a line there already, or a branch
 //         whose contract goes on, takes none of the four)
-//   wait --for T   (a member: rest until then) · wait --role R [--for T]   (the manager: a member's conversation closed)
+//   wait --for T   (a member: rest until then) · wait --role R [--for T]   (the manager: a member's conversation put to sleep; closed
+//         where its app has no sleep)
 //   vacate --role R [--discard]   (its conversation closed to make way for another; --discard: whatever it left unsaved or
 //         running)
 //   remove --close R --end 끝남|흡수됨|그만둠 --reason X [--into TRACK_OR_WORK] [--discard]   (the track ended in the manager's name,
@@ -51,6 +52,7 @@ import {
   startNew,
   startWith,
   closeWith,
+  restWith,
   heldNow,
   closeConversation,
   closeLine,
@@ -229,7 +231,7 @@ function target(project, address) {
 }
 const addressOf = (who) => `${who.host}:${who.id}`;
 // What runs outside this process; a test replaces it.
-export const deps = { startNew, startWith, closeWith, heldNow, startClosers };
+export const deps = { startNew, startWith, closeWith, restWith, heldNow, startClosers };
 
 // 0.10.4 remove: which member, and with --close or --keep what becomes of its conversation. One member, one choice.
 function removal(o) {
@@ -288,7 +290,8 @@ function removeLine(ctx, tf, was, reason, left, how, into) {
   if (member) T.removeMember(ctx, tf, member, reason, left, { how, into });
 }
 // wait --role and vacate (close): refused with nothing changed when its conversation has work not saved or something
-// running; else the line rests and its conversation is closed at once, so a new one can be spawned right after.
+// running; else the line rests, its conversation asleep, or (close, or an app without sleep) closed at once, so a new one can
+// be spawned right after. One at rest already stays as it is; only what it waits for is written again.
 // --discard: closed whatever it left undone; the line, and a TF below it, stay for the next one.
 function restMember(who, o, { close = false } = {}) {
   const { tf } = T.withTf(who.project, (ctx) => mine(ctx, who));
@@ -300,6 +303,17 @@ function restMember(who, o, { close = false } = {}) {
   if (!member.branch) T.E.E53(role);
   if (T.running(who.project, member)) T.E.E61(role);
   const what = given(o.for) ? line(String(o.for), 'for') : undefined;
+  if (!close && T.isResting(member) && !T.restOver(who.project, member)) {
+    if (what)
+      T.withTf(who.project, (ctx) => {
+        const { tf } = mine(ctx, who),
+          m = T.current(tf).find((m) => m.track_id === member.track_id && T.isResting(m));
+        if (!m) T.E.E11(role);
+        m.waiting = { ...m.waiting, for: what };
+        ctx.save(tf);
+      });
+    return `'${role}'은 이미 휴면입니다.${what ? ` 기다리는 것: ${what}.` : ''}`;
+  }
   const lower = T.belowTrack(who.project, member);
   if (o.discard) {
     const r = closeConversation(who.project, tf.name, member, deps);
@@ -321,8 +335,10 @@ function restMember(who, o, { close = false } = {}) {
   const key = T.withTf(who.project, (ctx) => T.waitTrack(ctx, mine(ctx, who).tf, member, what, { close }));
   if (!key) T.E.E11(role);
   const r = closeLine(who.project, tf.name, key, { by: deps, who: managerBy(who) });
+  if (!r.done && r.rest) T.E.E87(role, r.why);
   if (!r.done)
     T.E.E33(role, r.why, '쉬기로는 적어 두었고 관리자의 다음 턴에 다시 닫습니다. 지금 이어 갈 수는 없습니다.');
+  if (r.act === 'rest') return `'${role}'을 휴면으로 두었습니다. 말을 보내면 켜집니다.`;
   if (r.act === 'cancel') T.E.E33(role, '그사이 다시 일하고 있습니다', '줄은 진행으로 두었습니다.');
   if (r.act === 'release') return `'${role}'의 브랜치가 닫혀 있어 줄을 명단에서 뺐습니다. 그 대화는 다른 곳에서 일해 그대로 두었습니다.`;
   if (r.act === 'finish') return `'${role}'의 대화는 다른 관리 TF의 관리자라 그대로 두고 줄에서만 뗐습니다.`;
@@ -495,9 +511,10 @@ export const actions = {
           if (left[role] && left[role] !== value) T.E.E32(role);
           left[role] = value;
         }
-      for (const m of members) if (!left[m.role] && !m.closing && all) left[m.role] = T.LEFT[all];
-      // One being closed already needs no choice.
-      const open = members.filter((m) => !T.vacant(m) && !m.closing && !left[m.role]).map((m) => m.role);
+      // One being closed already needs no choice; one to be put to sleep does.
+      const closes = (m) => m.closing && !T.toRest(who.project, m);
+      for (const m of members) if (!left[m.role] && !closes(m) && all) left[m.role] = T.LEFT[all];
+      const open = members.filter((m) => !T.vacant(m) && !closes(m) && !left[m.role]).map((m) => m.role);
       if (open.length) T.E.E31(open);
       for (const m of members) {
         const lower = T.below(ctx.tfs, m);
@@ -685,7 +702,7 @@ export const actions = {
       return T.waitTrack(ctx, ctx.get(tf.name), member, what);
     });
     if (!key) T.E.E16();
-    return `쉬기로 적었습니다: '${member.role}', 기다리는 것: ${what}, 가장 이른 기한 ${track.todo.due}. 이 턴이 끝나면 이 대화가 닫히고 줄은 기다림으로 남습니다. 다른 일을 더 하면 닫히지 않습니다.`;
+    return `쉬기로 적었습니다: '${member.role}', 기다리는 것: ${what}, 가장 이른 기한 ${track.todo.due}. 이 턴이 끝나면 휴면이 되고, 말이 오면 켜져 이어 갑니다. 휴면이 없는 앱이면 닫힙니다. 다른 일을 더 하면 쉬지 않습니다.`;
   },
   // A member's conversation closed so that another one can take its track.
   vacate(who, o) {

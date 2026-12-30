@@ -278,3 +278,50 @@ test('work not saved keeps a track from being taken out and nothing is written; 
   assert.equal(all().at(-1), before.at(-1));
   assert.equal(T.unsaved(t.dir, { host: 'claude', id: 'mgr', session: 's1', branch: 'M' }).worked, true);
 });
+
+test('a rest: refused, the conversation is left on and tried again; where its app has no sleep it is closed; asleep, it is a working one again only once it did something; one whose track ended meanwhile is closed', () => {
+  const t = working(),
+    env = environment(t.dir, 'tf_rest', 'tf_close'),
+    line = () => t.roster().members[0],
+    rest = (o) => t.do('mgr', 'wait', { role: 'T', ...o }),
+    turned = (...tools) => {
+      for (const name of tools)
+        fs.appendFileSync(
+          path.join(t.dir, 'A.jsonl'),
+          `${JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_use', name, input: {} }] } })}\n`,
+        );
+      endReport(t.dir, { host: 'claude', id: 'A', outcome: 'ok', text: '답', background: [] });
+      T.boardTurn(t.dir, { host: 'claude', id: 'A' });
+    };
+  env.says({ rest: { A: { error: '백그라운드 일이 있음' } } });
+  assert.throws(() => rest({ for: '답' }), (e) => (assert.equal(e.code, 'E87', e.message), true));
+  assert.deepEqual([line().id, line().rest, line().closing.why], ['A', undefined, '백그라운드 일이 있음']);
+  assert.match(T.radarText(T.radarRows(t.dir, t.roster())), /^rest: s1\/T 휴면으로 두지 못함: 백그라운드 일이 있음$/m);
+  env.says({ rest: { A: { rested: true, ok: true } } });
+  const [{ key }] = T.pendingClosers(t.dir, { host: 'claude', id: 'mgr' });
+  assert.equal(closeLine(t.dir, 'tf1', key, { by: deps }).act, 'rest');
+  assert.deepEqual([line().id, line().rest.of, line().status, line().closing], ['A', 'claude:A', '기다림', undefined]);
+  assert.deepEqual(env.asked(), ['rest A', 'rest A']);
+  turned();
+  assert.deepEqual([line().status, line().waiting.for, Boolean(line().rest)], ['기다림', '답', true]);
+  turned('Edit');
+  assert.deepEqual([line().status, line().waiting, line().rest], ['진행', undefined, undefined]);
+
+  // Its track ends while it is put to sleep.
+  const over = working(),
+    chat = environment(over.dir, 'tf_rest', 'tf_close'),
+    ending = T.withTf(over.dir, (ctx) => T.waitTrack(ctx, ctx.get('tf1'), over.roster().members[0], '답'));
+  const restWith = () => {
+    over.s.save({ branch: 'T', files: [], summary: '끝', history: 'x', recap: '끝', conversation_id: 'A' });
+    return { answer: { rested: true } };
+  };
+  chat.says({ close: { A: { ok: true, closed: true } } });
+  assert.equal(closeLine(over.dir, 'tf1', ending, { by: { ...deps, restWith } }).act, 'close');
+  assert.deepEqual([over.roster().members, chat.asked()], [[], ['close A tool']]);
+
+  const none = working(),
+    app = environment(none.dir, 'tf_rest', 'tf_close');
+  app.says({ rest: { A: { ok: true, supported: false } }, close: { A: { ok: true, closed: true } } });
+  none.do('mgr', 'wait', { role: 'T' });
+  assert.deepEqual([none.roster().members[0].id, none.roster().members[0].rest, app.asked()], [null, undefined, ['rest A', 'close A manager']]);
+});

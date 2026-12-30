@@ -463,7 +463,7 @@
   function md(day) {
     return Number(day.slice(5, 7)) + '/' + Number(day.slice(8, 10));
   }
-  // A track with no conversation on it: that it is time to go on, what it waits for, its earliest date; why a start failed.
+  // A track that waits, or has no conversation on it: that it is time to go on, what it waits for, its earliest date; why a start failed.
   function vacantLine(r) {
     return [
       r.failed ? '띄우기 실패: ' + r.failed.why : '',
@@ -483,6 +483,7 @@
       contract.questions ? ['물음 ' + contract.questions, ''] : null,
       todo ? [todo, r.todo.overdue ? ' bad' : ''] : null,
       r.worker === 'none' && r.place ? ['대화 없음', ''] : null,
+      r.worker !== 'none' && r.resume ? ['이어 갈 때', ''] : null,
       r.worker === 'away' ? ['대화가 다른 브랜치에 있음', ' bad'] : null,
       r.closed ? ['브랜치가 닫힘', ' bad'] : null,
       r.unread ? ['세션 기록을 읽지 못함', ' bad'] : null
@@ -494,7 +495,7 @@
     box.style.display = left.length ? '' : 'none';
     if (!left.length) return;
     box.appendChild(text('strong', '닫지 못한 대화 ' + left.length));
-    box.appendChild(group('ul', '', left.map(function (c) { return text('li', c.place + ' — ' + c.why); })));
+    box.appendChild(group('ul', '', left.map(function (c) { return text('li', c.place + ' — ' + (c.kind === 'wait' ? '휴면으로 두지 못함: ' : '') + c.why); })));
   }
   function drawRows() {
     var box = el('rows');
@@ -504,7 +505,7 @@
     data.rows.forEach(function (r) {
       var key = r.id || r.role, opened = key in openRows;
       var since = r.status === '기다림' && r.status_at ? r.status_at : r.must && r.must.at;
-      var next = r.pending ? '띄우는 중' : r.worker === 'none' ? vacantLine(r) || r.next : r.failed && r.status === '막힘' ? '띄우기 실패: ' + r.failed.why : r.next;
+      var next = r.pending ? '띄우는 중' : r.worker === 'none' || r.waiting && r.status === '기다림' ? vacantLine(r) || r.next : r.failed && r.status === '막힘' ? '띄우기 실패: ' + r.failed.why : r.next;
       var head = group('div', 'mem-head', [
         group('div', 'mem-top', [
           named(text('span', r.role, 'mem-role'), mustTags(r.must, since).concat(r.running ? text('span', '도는 중', 'mem-spin') : null, trackTags(r))),

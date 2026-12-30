@@ -144,6 +144,8 @@ export const tfSpawnCommand = (project, host) => tfCommand(project, 'tf_spawn', 
 export const tfCloseCommand = (project, host) => tfCommand(project, 'tf_close', host);
 // The same for asking what state conversations are in (tf_state.<host>, core/conversation-state.mjs askStates).
 export const tfStateCommand = (project, host) => tfCommand(project, 'tf_state', host);
+// The same for putting a conversation to sleep until a message wakes it (tf_rest.<host>, core/app-turn.mjs).
+export const tfRestCommand = (project, host) => tfCommand(project, 'tf_rest', host);
 const tfCommand = (project, key, host) => commandOf(readConfig(files(project).config)[key]?.[host]);
 // The project's own check of a work branch's goal before it is declared (branch_check, core/branch-check.mjs).
 export const branchCheckCommand = (project) => commandOf(readConfig(files(project).config).branch_check);
