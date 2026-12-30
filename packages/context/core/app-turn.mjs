@@ -8,7 +8,7 @@ import { atomicJSON, atomicText, readLoose } from './storage.mjs';
 import { tfCloseCommand, tfRestCommand, tfResumeCommand } from './project.mjs';
 import { sessions } from './sessions.mjs';
 import { hold } from './lock.mjs';
-import { heldElsewhere, heldNow, keepState, turnBase, turnHeld, writeOpRequest } from './conversation-state.mjs';
+import { askStates, heldElsewhere, heldNow, keepState, turnBase, turnHeld, writeOpRequest } from './conversation-state.mjs';
 import { childEnv, isWindows } from './platform.mjs';
 import { takeFrom, asMessage, inboxDir, inboxName } from './inbox.mjs';
 import {
@@ -246,9 +246,9 @@ export const restWith = (project, command, file, run = spawnSync) =>
 // it is on now, {already:true} it was.
 export const resumeWith = (project, command, file, run = spawnSync) =>
   askWith(project, command, file, { run, timeout: 100000, name: '다시 켜기', known: (a) => a.resumed === true || a.already === true });
-// A command that ended without the answer it was asked for (its time was up, it was cut off, or what it says is that it got none):
-// whether it did what it was asked is not known then (error.unsure). Refused with a reason, it did not.
-const NO_ANSWER = /안에 답하지 않았습니다|답하기 전에 .*끊겼습니다|답을 읽지 못했습니다|ECONNRESET/;
+// Whether it did what it was asked is not known (error.unsure) when it got no answer (exit code 2), was stopped or took too long, or
+// its answer cannot be read. Any other code is a refusal with its reason.
+const NO_ANSWER = 2;
 const unsure = (text) => Object.assign(new Error(text), { unsure: true });
 function askWith(project, command, file, { run, timeout, name, known }) {
   const r = run(command[0], [...command.slice(1), file], {
@@ -262,8 +262,8 @@ function askWith(project, command, file, { run, timeout, name, known }) {
   if (r.error) return { error: r.error };
   if (r.status !== 0) {
     const said = String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean).pop();
-    if (said && !NO_ANSWER.test(said)) return { error: new Error(said) };
-    return { error: unsure(said || (r.signal ? `${name} 명령이 멈췄습니다(${r.signal})` : `${name} 명령이 ${r.status}로 끝났습니다`)) };
+    const why = said || (r.signal ? `${name} 명령이 멈췄습니다(${r.signal})` : `${name} 명령이 ${r.status}로 끝났습니다`);
+    return { error: r.signal || r.status === NO_ANSWER ? unsure(why) : new Error(why) };
   }
   const last = String(r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop();
   try {
@@ -293,7 +293,7 @@ function askAbout(project, tf, { role, host, id }, op, command, ask, more = {}) 
 //   4. nothing holds it (a command-line conversation between turns): no process to close.
 // The closer keeps what was closed and by whom (who: 'manager', who had it closed, or 'tool', by itself): one closed though
 // it does not hold it is told to it once more (op 'closed').
-// {closed:true, how} | {closed:false, why}. by: what a test puts in place of closeWith and heldNow.
+// {closed:true, how} | {closed:false, why, unsure?: whether it was is not known}. by: what a test puts in place of closeWith and heldNow.
 export function closeConversation(project, name, member, by = {}, who = 'manager') {
   if (running(project, member)) return { closed: false, why: '명령줄 턴을 돌고 있습니다(그 턴이 끝난 뒤 다시 하세요)' };
   if (!member.id) return { closed: true, how: '아직 대화가 뜨지 않아 닫을 것이 없음' };
@@ -301,7 +301,7 @@ export function closeConversation(project, name, member, by = {}, who = 'manager
   const ask = (op) => askAbout(project, name, member, op, command, by.closeWith || closeWith, { by: who });
   if (command) {
     const r = ask('close');
-    if (r.error) return { closed: false, why: r.error.message };
+    if (r.error) return { closed: false, why: r.error.message, unsure: Boolean(r.error.unsure) };
     if (r.answer.closed) return { closed: true, how: '이 프로젝트의 닫기 명령으로 닫음' };
   }
   if ((by.heldNow || heldNow)(project, member.host, member.id))
@@ -325,11 +325,17 @@ function putToSleep(project, name, member, by = {}) {
   return { already: answer.already === true };
 }
 // A conversation on a line turned on again by the project's command: {answer} or {error}; null when it names none. force: one
-// that another replaced too.
+// that another replaced too. With no answer its state is asked once: on, it was turned on (asked: what the state is, when not).
 export function resumeConversation(project, name, member, { force = false } = {}, by = {}) {
   const command = tfResumeCommand(project, member.host);
   if (!command) return null;
   const r = askAbout(project, name, member, 'resume', command, by.resumeWith || resumeWith, force ? { force } : {});
+  if (r.error?.unsure) {
+    const fact = askStates(project, [member]).get(address(member));
+    if (fact.state !== 'on') return { ...r, asked: fact };
+    r.answer = { resumed: true };
+    delete r.error;
+  }
   if (!r.error) keepState(project, name, member, 'on');
   return r;
 }
@@ -338,7 +344,7 @@ export const finishLeaving = (project, { session, branch, role, host, id, leavin
   sessions(project, { host: by.split(':')[0] }).finishTrack({ session, branch, end, reason, into, role, member: address({ host, id }), by });
 // One try at a line being closed (core/tf.mjs closingKey), decided anew. One being taken out whose branch is not ended
 // yet has that done first; once it is, a branch opened again is another's work and stays. {done: true, act, how?, already?} when it is over with;
-// {done: false, why, held?, rest?, unsure?}: rest, it could not be put to sleep (unsure: whether it was is not known); held, waiting a moment does not help (the reason is on the line already).
+// {done: false, why, held?, rest?, unsure?}: rest, it could not be put to sleep (unsure: whether it was, or was closed, is not known); held, waiting a moment does not help (the reason is on the line already).
 function tryClose(project, name, key, by, who) {
   const lineNow = () => {
     syncTracks(project, { tf: name });
@@ -367,7 +373,7 @@ function tryClose(project, name, key, by, who) {
     // Its branch ended while it was put to sleep: it is closed after all.
     return settle(project, name, row, { act: 'rest' }, who) === false ? tryClose(project, name, key, by, who) : { done: true, act: 'rest', already: asleep.already };
   const closed = decision.act === 'close' ? closeConversation(project, name, row, by, closerOf(row, who || { who: 'tool' }).who) : null;
-  if (closed && !closed.closed) return { done: false, why: closed.why };
+  if (closed && !closed.closed) return { done: false, why: closed.why, unsure: closed.unsure };
   settle(project, name, row, decision, who);
   return decision.act === 'hold'
     ? { done: false, held: true, ...decision }
@@ -388,7 +394,7 @@ export function closeLine(project, name, key, { by, who } = {}) {
   if (!held) return { done: false, busy: true, why: '이미 닫는 중' };
   try {
     const r = tryClose(project, name, key, by, who);
-    if (!r.done && !r.held) settle(project, name, { closing: { key } }, { act: 'hold', why: r.why });
+    if (!r.done && !r.held) settle(project, name, { closing: { key } }, { act: 'hold', why: r.why, unsure: r.unsure });
     return r;
   } finally {
     held.release();
@@ -397,19 +403,21 @@ export function closeLine(project, name, key, { by, who } = {}) {
 export async function runClose(project, name, key, { after = CLOSE_AFTER } = {}) {
   const held = hold(closeBase(project, key));
   if (!held) return;
-  let why = '';
+  let why = '',
+    unsure = false;
   try {
     for (const ms of after) {
       await new Promise((resolve) => setTimeout(resolve, ms));
       try {
         const r = tryClose(project, name, key);
         if (r.done || r.held) return;
-        why = r.why;
+        ({ why, unsure } = r);
       } catch (error) {
         why = error.message;
+        unsure = false;
       }
     }
-    settle(project, name, { closing: { key } }, { act: 'hold', why });
+    settle(project, name, { closing: { key } }, { act: 'hold', why, unsure });
   } finally {
     held.release();
   }

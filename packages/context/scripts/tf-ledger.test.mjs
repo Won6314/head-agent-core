@@ -458,3 +458,31 @@ test('a track taken out while another runner has its line: its end is waited for
     deps.sleep = sleep;
   }
 });
+
+test('filling in while a track is on its way out: its end is in the history once, whether the history knew the line before or not', () => {
+  const ends = (t) => historyOf(t.dir, 'tf1').filter((e) => ['마감', '내보냄'].includes(e.event)).map((e) => [e.event, e.how].filter(Boolean).join(' '));
+  for (const known of [true, false])
+    for (const byManager of [true, false]) {
+      const t = working(),
+        tf = path.join(t.dir, '.head/tf/tf1/tf.json'),
+        history = path.join(t.dir, '.head/tf/tf1/history.jsonl');
+      deps.heldNow = () => true;
+      if (byManager) t.out();
+      else {
+        t.s.save({ branch: 'T', files: [], summary: '끝', history: 'x', recap: '끝', conversation_id: 'A' });
+        T.syncTracks(t.dir);
+      }
+      const [{ key }] = T.pendingClosers(t.dir, { host: 'claude', id: 'mgr' });
+      if (!known) {
+        const { logged: _logged, outbox: _outbox, ...rest } = t.roster();
+        fs.writeFileSync(tf, JSON.stringify(rest));
+        fs.rmSync(history);
+      }
+      T.fillText(t.dir);
+      T.fillText(t.dir);
+      deps.heldNow = () => false;
+      assert.equal(closeLine(t.dir, 'tf1', key, { by: deps }).act, 'close');
+      T.fillText(t.dir);
+      assert.deepEqual([t.roster().members, ends(t)], [[], [byManager ? '내보냄 끝남' : '마감']], `${known} ${byManager}`);
+    }
+});

@@ -404,7 +404,7 @@ LLM은 자기 앱의 보내기 도구에 대화 목록(`conversations`)의 보�
   2. 프로젝트가 그 앱의 닫기 명령을 주면(`.head/config.json` `"tf_close": {"<앱>": ["<프로그램>", "<인자>"…]}`) 요청 파일(`{op:"close", project, tf, role, host, id, by}`, `by`는 `manager` 또는 `tool`)을 마지막 인자로 붙여 부르고 끝나기를 기다린다(1분). 그 명령은 자기가 쥔 대화를 닫고 stdout에 `{"closed":true}`, 쥐지 않은 대화면 `{"held":false}`를 내고 0으로 끝난다. 닫지 못하면(턴을 돌고 있음 등) 마지막 stderr 줄에 이유를 내고 0이 아닌 값으로 끝난다. 그러면 닫지 않는다. 대화를 쥔 환경(모바일챗 등)이 자기 닫기로 닫는 길이다. `held:false`를 받고 이미 닫힌 것을 확인하면 닫음 표시를 남기도록 같은 명령을 `op:"closed"`로 한 번 더 부른다(0.16.0).
   3. 다른 프로세스(터미널, 데스크톱 앱, 닫기 명령이 없는 환경)가 그 대화를 쥐고 있으면 닫지 않는다. 이 스크립트는 남의 프로세스를 끄지 않는다.
   4. 아무것도 쥐고 있지 않으면(턴 사이의 명령줄 대화) 끌 프로세스가 없다. 닫힌 것으로 본다. 닫은 대화에는 안내를 보내지 않는다.
-- 상태 묻기, 휴면, 다시 켜기(0.16.0): `tf_close`와 같은 꼴로 `.head/config.json`에 적는다. 요청 파일을 마지막 인자로 붙여 부르고, 답은 stdout의 JSON 한 줄, 실패는 0이 아닌 종료 값과 stderr의 까닭 한 줄이다.
+- 상태 묻기, 휴면, 다시 켜기(0.16.0): `tf_close`와 같은 꼴로 `.head/config.json`에 적는다. 요청 파일을 마지막 인자로 붙여 부르고, 답은 stdout의 JSON 한 줄, 실패는 0이 아닌 종료 값과 stderr의 까닭 한 줄이다. 종료 코드 2는 요청은 닿았는데 답을 받지 못한 것이다. 2, 제한 시간을 넘긴 것, 읽지 못한 답은 `tf_close`까지 모두 거절이 아니라 "확인하지 못함"으로 알린다. 다시 켜기에서는 상태를 한 번 물어 켜져 있으면 이어 간다.
   - `tf_state`: `{op:"state", project, conversations:[{host, id}]}` → `{ok:true, states:[{host, id, state, since, moved_to, closed, resumable, why}]}`. 명령이 같은 앱은 한 번에 묻는다. 관리자의 턴과 시작 때는 1.5초, 명령과 보내기에서는 5초를 기다린다.
   - `tf_rest`: `{op:"rest", project, tf, role, host, id}` → `rested:true`(`already:true`면 이미 휴면), 휴면이 없는 앱이면 `supported:false`, 쥔 대화가 아니면 `held:false`. 뒤의 둘이면 닫는다. 90초를 기다린다.
   - `tf_resume`: `{op:"resume", project, tf, role, host, id, force?}` → `resumed:true` 또는 `already:true`. 100초를 기다린다.

@@ -297,6 +297,8 @@ function fillable(project, tf) {
     if (!said) continue;
     const { role, session, branch, event, id, ...more } = said,
       sure = { session, branch },
+      // The end of a line still on its way out: its own history tells it.
+      leaving = event === '마감' && now.some((m) => (m.leaving || m.closing) && samePlace(m, sure) && !(Date.parse(m.added_at) > Date.parse(r.at))),
       // Written down as it happened already.
       told = known.some(
         (e) =>
@@ -305,12 +307,13 @@ function fillable(project, tf) {
           (session ? samePlace(e, sure) : e.role === role) &&
           (id && e.record ? e.record.id === id : Math.abs(Date.parse(e.at) - Date.parse(r.at)) < 10000),
       );
+    if (leaving) continue;
     if (told) {
       found.push({ source: 'recent', told });
       continue;
     }
-    // Whose end it is: a line being closed, one of before that nothing says the end of yet, or one an older core took off.
-    const ending = (t) => (t.now ? t.line.closing?.kind === 'end' && samePlace(t.line, sure) : !t.gone && t.line.role === (role ?? branch) && (!session || t.line.session === session)),
+    // Whose end it is: one of before that nothing says the end of yet, or one an older core took off.
+    const ending = (t) => !t.now && !t.gone && t.line.role === (role ?? branch) && (!session || t.line.session === session),
       late = known.find((e) => e.late && !e.at && e.event === '내보냄' && event === '내보냄' && e.role === role && (!session || samePlace(e, sure))),
       own = tracks.find((t) => ending(t) && Date.parse(t.line.added_at) <= Date.parse(r.at)),
       same = tracks.find((t) => t.recent && (session ? samePlace(t.line, sure) : t.line.role === role));
@@ -319,7 +322,7 @@ function fillable(project, tf) {
       track = { track_id: `f-${hash(tf.name, session ?? null, branch ?? role)}`, line: { role: role ?? branch, session, branch }, recent: true };
       tracks.push(track);
     } else if (!track.now && !late && session) Object.assign(track.line, sure);
-    if (own && !own.now) own.recent = own.gone = true;
+    if (own) own.recent = own.gone = true;
     const facts = id ? sessionFacts(project, session) : {},
       closer = facts.entries?.find((e) => e.stem === branch && recordId(sure, e.timestamp) === id)?.conversation || null,
       led = managers.has(closer);
@@ -381,7 +384,8 @@ export function fill(project, tf, { dry = false } = {}) {
     fresh = Object.keys(shapes).filter((id) => !tf.logged?.[id]);
   if (dry) return { ...said, save: false };
   if (!append(project, tf.name, events.map((e) => written(project, tf, e)))) throw new Error(`관리 TF '${tf.name}'의 이력을 채우지 못했습니다.`);
-  for (const id of fresh) tf.logged = { ...tf.logged, [id]: shapes[id] };
+  // The end of one on its way out is not among them: the saving after this tells it.
+  for (const id of fresh) tf.logged = { ...tf.logged, [id]: { ...shapes[id], ended: false } };
   return { ...said, save: fresh.length > 0 };
 }
 
