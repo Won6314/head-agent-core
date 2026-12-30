@@ -16,7 +16,7 @@ import { SUBAGENT_NOTICE } from '../../core/mcp.mjs';
 import { hookOutput } from '../../core/protocol.mjs';
 import { runtimeProblem } from '../../core/platform.mjs';
 import { guide, refreshCore, coreParts, migrateImport, claudeImports, CORE_MARK } from '../../core/project.mjs';
-import { activeTfSeats, attachVacant, hookText, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, comingBack, hookText, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { readStart } from '../../core/start.mjs';
 import { startReport, endReport, pruneReports, autoCompactOff, backgroundTasks } from '../../core/self-report.mjs';
 import { endTurn, endWiki, startWiki, markSeen } from '../../core/turn-tail.mjs';
@@ -264,6 +264,8 @@ try {
   } else if (event === 'SessionStart' && !input.agent_id) {
     store = sessions(project, { host: 'claude', hostInfo });
     const quiet = source === 'resume' || source === 'fork'; // the conversation already holds its context
+    // One being brought back to a track is told only that (the tf part): its place is not settled yet.
+    const back = Boolean(comingBack(project, self));
     // A new conversation that goes on from another (a client's /clear or a handoff): restored as after a /clear.
     const handedOver = () => source === 'startup' && Boolean(loadStart().request?.previous);
     if (part === 'session') {
@@ -325,7 +327,7 @@ try {
         told(() => {
           check = startWiki(project, self, store.openWiki(self.id));
         });
-      if (!place) head = copy ? '' : UNCONNECTED;
+      if (!place) head = copy || back ? '' : UNCONNECTED;
       else if (!quiet) {
         const room = HOOK_BUDGET - first.length - check.length - 4 - (startProblem ? startProblem.length + 2 : 0);
         head = store.parts(place, { headBudget: room }).head;
@@ -333,6 +335,8 @@ try {
       } else if (source === 'resume') ({ text: head, seen } = resumePart(project, place, { ...self, check }));
       out('SessionStart', [startProblem, head, quiet ? '' : check, first].filter(Boolean).join('\n\n'));
       if (seen && !copy) told(() => markSeen(project, self, seen));
+    } else if (back && ['pins', 'context', 'recovery', 'recent'].includes(part)) {
+      // nothing
     } else if (part === 'pins' && !quiet) {
       const place = store.locate(where());
       if (place) {

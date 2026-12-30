@@ -59,7 +59,7 @@ import { clock } from './map-view.mjs';
 //                whoever reads the file; with none on it this TF waits, manager naming the one before.
 //                A member line is a track: the work branch `branch` of the work session `session`. host and id are the
 //                conversation on it now, id null when there is none; the ones that left are in previous. slot: a
-//                conversation is being started there (slot_at: since when). waiting {for, at}: what it waits for.
+//                conversation is being started there (slot_at: since when; back: the same slot when it is one brought back). waiting {for, at}: what it waits for.
 //                failed {at, why}: the last start that failed. closing {key, kind: 'end' | 'wait', since, by?, recent?,
 //                close? (a 'wait' that makes way for another conversation), why?, unsure? (whether it was closed or put to sleep is not known), tried_at?}: its conversation is to be closed ('end': the branch is closed, the line is no
 //                member any more). legacy: a line from before tracks; it may have no branch. A line that goes is
@@ -1159,6 +1159,8 @@ export function bringBack(ctx, tf, { host, id, slot, track_id, session, branch, 
   if (!track_id) {
     const name = nameable(role) && !taken(tf, role) ? role : undefined,
       member = reserve(ctx, tf, { role: name, ...who, slot, session, branch, how: RECALLED });
+    member.back = slot;
+    ctx.save(tf);
     return { member, undo: (ctx, tf) => unreserve(ctx, tf, slot) };
   }
   const m = seated(tf).find((x) => x.track_id === track_id);
@@ -1166,7 +1168,7 @@ export function bringBack(ctx, tf, { host, id, slot, track_id, session, branch, 
   if (closingKey(m)) E.E85(CLOSING_NOW);
   if (starting(ctx.project, m)) E.E18(m.role);
   if (m.id && !m.slot && !is(m, who)) E.E86(m, stateOn(ctx.project, tf, m));
-  const { slot: dead, slot_at: _at, ...was } = structuredClone(m),
+  const { slot: dead, slot_at: _at, back: _back, ...was } = structuredClone(m),
     cut = Boolean(dead) && m.how === RECALLED;
   // One it had when a start was cut off never got there, but for the one that was on it.
   if (dead && tf.logged?.[track_id]?.conv !== address(m)) was.id = null;
@@ -1175,7 +1177,7 @@ export function bringBack(ctx, tf, { host, id, slot, track_id, session, branch, 
     delete m.model;
     delete m.effort;
   }
-  Object.assign(m, { ...who, slot, slot_at: nowIso() });
+  Object.assign(m, { ...who, slot, slot_at: nowIso(), back: slot });
   ctx.save(tf);
   const undo = (ctx, tf) => {
     if (cut) return unreserve(ctx, tf, slot);
@@ -1200,13 +1202,23 @@ export function dropStopped(ctx, tf, was, how) {
   if (!m) return null;
   const known = tf.logged?.[m.track_id]?.conv === address(m);
   if (known) ctx.why(m.track_id, { closed: { how } });
+  const recalled = recalling(m);
   delete m.slot;
   delete m.slot_at;
-  if (known || m.how === RECALLED) vacate(m);
+  delete m.back;
+  if (known || recalled) vacate(m);
   else m.id = null;
   ctx.save(tf);
   return m;
 }
+// Whether the one being started on a line is a conversation brought back; comingBack: the TF that brings this one back now, or null.
+export const recalling = (m) => Boolean(m.slot) && m.back === m.slot;
+export const comingBack = (project, who) =>
+  quietly(() => allTfs(project).find((tf) => isOpen(tf) && seated(tf).some((m) => is(m, who) && recalling(m)))) || null;
+// All that it is told of its track when it starts: its place and its contract may not be there yet, and what it is to know comes
+// with its first message.
+export const comingBackText = (tf) =>
+  `이 대화는 관리 TF '${tf.title}'이 다시 부르는 중이다. 곧 오는 관리자의 첫 메시지가 지금 상황이고, 그 전에 기억하는 것과 다르면 그 메시지가 맞다.`;
 export const RECALLED = 'recalled',
   CLOSING_NOW = '닫는 중입니다. 다 닫힌 뒤 다시 하세요.';
 // It is on: its place is its own, and the line a working one. why: what it was brought back for. Returns the line, or null when
@@ -1265,6 +1277,7 @@ export function fill(ctx, tf, { slot, host, id }) {
   member.id = id;
   delete member.slot;
   delete member.slot_at;
+  delete member.back;
   member.updated_at = nowIso();
   ctx.save(tf);
   return member;
@@ -2045,23 +2058,24 @@ export function askTf(project, tf, timeout = ASK) {
   quietly(() => {
     const facts = askStates(project, asked, { timeout }),
       changed = keepStates(project, tf.name, facts);
-    if (!noteStates(project, tf.name, facts) && (changed || dueUndrawn(project, tf.name))) drawNow(project, tf.name);
+    if (!noteStates(project, tf.name, facts) && (changed || dateUndrawn(project, tf.name))) drawNow(project, tf.name);
   });
   return allTfs(project).find((t) => t.name === tf.name) || tf;
 }
-// Whether the board as drawn last shows another set of lines to go on with than there is now: a date came, and nothing was saved.
-function dueUndrawn(project, name) {
+// Whether the board as drawn last shows other lines to go on with, or to look at, than there are now: time passed, and nothing was
+// saved.
+function dateUndrawn(project, name) {
   const text = optionalRead(path.join(tfDir(project, name), 'board.js')),
-    due = (rows) => JSON.stringify(rows.filter((r) => r.resume).map((r) => r.track_id));
+    dated = (rows) => JSON.stringify(rows.map((r) => [r.track_id, Boolean(r.resume), typeof r.stale === 'number']));
   if (!text) return false;
   const tf = allTfs(project).find((t) => t.name === name);
   let drawn;
   try {
-    drawn = due(JSON.parse(text.slice('tfBoard('.length, text.lastIndexOf(');'))).rows);
+    drawn = dated(JSON.parse(text.slice('tfBoard('.length, text.lastIndexOf(');'))).rows);
   } catch {
     return false; // not one this draws
   }
-  return drawn !== due(boardData(project, tf).rows);
+  return drawn !== dated(boardData(project, tf).rows);
 }
 // What the member's report says of its app process, context size, automatic compaction and last error
 // (core/self-report.mjs); null for what is not known.
@@ -2790,7 +2804,7 @@ export function hookParts(project, { host, id, previous = [], slot, pluginRoot =
     });
   const { manages, member } = seatsOf(tfs, host, id);
   return [
-    ...(member && text ? [memberText(project, member.tf, member.member, { pluginRoot })] : []),
+    ...(member && text ? [recalling(member.member) ? comingBackText(member.tf) : memberText(project, member.tf, member.member, { pluginRoot })] : []),
     ...(manages && text ? [managerText(project, manages, { pluginRoot })] : []),
     ...(manages && radar ? [startRadar(project, manages, { host, id })] : []),
   ];

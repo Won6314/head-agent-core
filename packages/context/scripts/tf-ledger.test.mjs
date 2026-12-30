@@ -563,3 +563,55 @@ test('a message to a Codex or Antigravity conversation that left no presence is 
     assert.match(await told('X'), /^이 대화가 떠 있지 않고.*다시 켤 수 없습니다.*기록에서 이으세요/);
   }
 });
+
+test('a conversation being brought back starts: its start hook leaves it on the track, whose branch is not open yet, and says only that; back, it writes its side of the new contract there; not turned on, it is where it was; one being spawned is told as ever', async () => {
+  const text = (t, id, part, env = {}) => {
+      const r = spawnSync(process.execPath, [path.resolve('scripts/hook.mjs'), part], {
+        cwd: t.dir,
+        encoding: 'utf8',
+        env: { ...process.env, CLAUDE_PROJECT_DIR: t.dir, CLAUDE_CODE_ENTRYPOINT: 'cli', ...env },
+        input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'resume', session_id: id, cwd: t.dir, transcript_path: path.join(t.dir, `${id}.jsonl`) }),
+      });
+      assert.equal(r.stderr, '');
+      return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : '';
+    },
+    place = (t) => {
+      const { session, branch } = sessions(t.dir, { host: 'claude' }).connection('A');
+      return `${session}/${branch}`;
+    },
+    LINE = "이 대화는 관리 TF 'tf1'이 다시 부르는 중이다. 곧 오는 관리자의 첫 메시지가 지금 상황이고, 그 전에 기억하는 것과 다르면 그 메시지가 맞다.",
+    { sendTo, resumeWith } = deps;
+  deps.sendTo = async () => {};
+  try {
+    for (const [end, target, more] of [['끝남', 'T', {}], ['그만둠', 'T2', { branch: 'T2' }]]) {
+      const t = working({ contract: true }),
+        env = environment(t.dir, 'tf_state', 'tf_resume', 'tf_close'),
+        recall = () => t.do('mgr', 'recall', { conversation: 'claude:A', why: '다시', ...DRAFT, ...more }),
+        started = [];
+      env.says({ state: { A: { state: 'closed', resumable: true } }, close: { A: { ok: true, closed: true } } });
+      t.out({ end });
+      text(t, 'A', 'session'); // its place once its track had ended
+      const was = t.text('state/conversations/claude-A.json');
+      deps.resumeWith = () => {
+        started.push(text(t, 'A', 'session') + text(t, 'A', 'tf'), place(t));
+        return started.length > 2 ? { answer: { ok: true, resumed: true } } : { error: new Error('켜지지 않음') };
+      };
+      await assert.rejects(recall(), /명단은 되돌렸습니다/);
+      assert.equal(t.text('state/conversations/claude-A.json'), was);
+      await recall();
+      assert.deepEqual(started, [LINE, `s1/${target}`, LINE, `s1/${target}`], end);
+      assert.equal(place(t), `s1/${target}`);
+      sessions(t.dir, { host: 'claude' }).branch({ action: 'create', branch: target, ...DRAFT, course: 'C', conversation_id: 'A' });
+      assert.ok(JSON.parse(t.text(`sessions/s1/contracts/${target}/contract.json`)).taken);
+      assert.match(text(t, 'A', 'tf'), /이 대화의 트랙은/);
+    }
+    // One being spawned on a line there already.
+    const t = working();
+    t.do('mgr', 'vacate', { role: 'T' });
+    t.do('mgr', 'spawn', { role: 'T', prompt: '이어' });
+    const { id, slot } = t.roster().members[0];
+    assert.match(text(t, id, 'tf', { HEAD_CONTEXT_TF_SLOT: `tf1/${slot}` }), /이 대화의 트랙은/);
+  } finally {
+    Object.assign(deps, { sendTo, resumeWith });
+  }
+});

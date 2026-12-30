@@ -20,7 +20,7 @@ import { claimAsk, appData } from './wake-key.mjs';
 import { clearedFrom } from './cleared.mjs';
 import { safeRoot, registerCommand } from './wake-command.mjs';
 import { runOf, agyOwner } from './process.mjs';
-import { activeTfSeats, attachVacant, hookParts, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
+import { activeTfSeats, attachVacant, comingBack, comingBackText, hookParts, radarTurn, boardTurn, retryClosers, slotPlace } from '../../core/tf.mjs';
 import { startReport, endReport, pruneReports, reportOwner, maintenanceInput } from '../../core/self-report.mjs';
 import { endTurn, endWiki, startWiki, markSeen, readFixedState } from '../../core/turn-tail.mjs';
 
@@ -170,6 +170,8 @@ export async function runHook() {
       // unless a new CHECKPOINT actually appeared: a resumed conversation gets what changed since.
       const resumed =
         event === 'PreInvocation' && input.invocationNum === 0 && !restore && reopened(project, id, previous);
+      // One being brought back to a track is told only that: its place is not settled yet.
+      const back = comingBack(project, { host: 'antigravity', id });
       presence = writePresence(project, {
         conversation_id: id,
         transcript_path: transcript,
@@ -187,7 +189,8 @@ export async function runHook() {
           console.error(`head-context: ${error.message}`);
           parts.push(`head-context: 사람 대화용 지침을 넣지 못했습니다: ${error.message}`);
         }
-      if (resumed && !runtimeProblem())
+      if (resumed && back) parts.push(comingBackText(back));
+      else if (resumed && !runtimeProblem())
         try {
           const place = sessions(project, { host: 'antigravity' }).locate({
             conversation_id: id,
@@ -203,7 +206,7 @@ export async function runHook() {
           console.error(`head-context: ${error.message}`);
           parts.push(`head-context: 재개 블록을 넣지 못했습니다: ${error.message}`);
         }
-      if (!start && !restore && !resumed && process.env.AGENT_TASK_WORKER !== '1' && !runtimeProblem())
+      if (!start && !restore && !resumed && !back && process.env.AGENT_TASK_WORKER !== '1' && !runtimeProblem())
         told(() => {
           const fixed = unseenFixed(project, id);
           if (!fixed) return;
@@ -290,7 +293,8 @@ export async function runHook() {
             { id, host: 'antigravity', transcript },
             ...(cleared ? [{ id: cleared, host: clearedHost }] : []),
           ];
-          if (place) {
+          if (back) parts.push(memory);
+          else if (place) {
             const content = store.parts(place, { budget: HOOK_BUDGET, conversation_id: id });
             const check = wikiCheck(project, id, place);
             let fixed = '';

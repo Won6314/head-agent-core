@@ -46,7 +46,7 @@ import { registered as agyRegistered } from '../hosts/antigravity/register.mjs';
 import { AGY as AGY_NAME } from '../hosts/antigravity/process.mjs';
 import { appData } from '../hosts/antigravity/wake-key.mjs';
 import * as T from '../core/tf.mjs';
-import { firstMessage, knewUntil, recalled, takenBy } from '../core/tf-recall.mjs';
+import { crashedSince, firstMessage, knewUntil, recalled, takenBy } from '../core/tf-recall.mjs';
 import { ON, askStates, stateName, wakesByTurn } from '../core/conversation-state.mjs';
 import { FIELDS } from '../core/contract.mjs';
 import { backgroundOf, backgroundUnknown } from '../core/self-report.mjs';
@@ -319,6 +319,8 @@ function restMember(who, o, { close = false } = {}) {
   }
   if (!member.branch) T.E.E53(role);
   if (T.running(who.project, member)) T.E.E61(role);
+  // One that died is in the history as that before it is closed: brought back later, it is told that its turn was cut off.
+  if (close) T.askTf(who.project, tf);
   const what = given(o.for) ? line(String(o.for), 'for') : undefined;
   const rests = !close && T.isResting(member) && !T.restOver(who.project, member),
     { state, answered, source } = rests ? askStates(who.project, [member]).get(addressOf(member)) : {},
@@ -376,7 +378,7 @@ function restMember(who, o, { close = false } = {}) {
 // The line of a start or a recall that stopped before it was done, emptied: a conversation it had is closed first.
 function dropStopped(who, tf, member, o, how) {
   // One that was only being started has done nothing.
-  const what = member.id && member.how === T.RECALLED && !o.discard ? undone(who.project, member) : '';
+  const what = member.id && T.recalling(member) && !o.discard ? undone(who.project, member) : '';
   if (what && how === '내보냄') T.E.E82(member.role, what);
   if (what) T.E.E33(member.role, what, '줄은 그대로입니다. 버려도 되면 --discard를 붙여 다시 부르세요.');
   const r = member.id ? closeConversation(who.project, tf.name, member, deps) : { closed: true };
@@ -418,6 +420,7 @@ function takeOut(who, tf, member, o) {
   const what = member.id && !member.slot && !o.discard ? undone(project, member) : '';
   if (what) T.E.E82(role, what);
   if (member.slot) member = dropStopped(who, tf, member, o, '내보냄');
+  else if (member.id) T.askTf(project, tf); // one that died is in the history as that first
   const by = managerBy(who),
     // Said again of one that could not be closed: what was said of it before stays.
     was = member.leaving || {},
@@ -567,14 +570,15 @@ async function tellFirst(who, name, member, { again = false, prompt, notes = '' 
     }
   }
   const { role } = member,
+    merge = kept.begun ? ' 합친 글에 옛 값이 섞이기 쉬우니 읽고 합의하세요.' : '',
     did = again ? `'${role}'의 ${at}는 이미 불러온 대화입니다.` : `'${role}'에 ${at}를 불러왔습니다.${notes}`;
   if (failed)
-    return `${did} 첫 메시지는 닿지 않았습니다: ${failed.message}\n같은 recall을 다시 부르면 다시 보냅니다. 아니면 아래 글을 이 주소로 직접 보내세요.\n\n주소: ${at}\n\n${text}`;
+    return `${did} 첫 메시지는 닿지 않았습니다: ${failed.message}\n같은 recall을 다시 부르면 다시 보냅니다. 아니면 아래 글을 이 주소로 직접 보내세요.${merge}\n\n주소: ${at}\n\n${text}`;
   T.withTf(project, (ctx) => {
     const now = ctx.get(name);
     if (now) T.toldOf(ctx, now, member);
   });
-  return `${did} ${again ? '전하지 못했던 ' : ''}첫 메시지를 보냈고, 그 대화가 이해한 것을 답한 뒤 일을 시작합니다. 답이 맞는지 보고 다르면 바로잡으세요.`;
+  return `${did} ${again ? '전하지 못했던 ' : ''}첫 메시지를 보냈고, 그 대화가 이해한 것을 답한 뒤 일을 시작합니다. 관리자의 답을 기다리지 않으니, 다르면 곧바로 바로잡으세요.${merge}`;
 }
 
 export const actions = {
@@ -1140,7 +1144,7 @@ export const actions = {
       if (r?.error) throw new Error(`켜지 못했습니다: ${r.error.message}`);
       woken = r?.answer.resumed === true && !r.answer.already && fact.state !== 'on';
       if (to.fresh) store.openTrack({ ...to.target, ...to.wanted, ...draft, plan, prompt, by: addressOf(who) });
-      seat = onTf((ctx, again) => T.broughtBack(ctx, again, { slot, ...ref, why, told: { since, prompt, was: to.was, begun, ended: to.ended, crashed: fact.state === 'crashed' } }));
+      seat = onTf((ctx, again) => T.broughtBack(ctx, again, { slot, ...ref, why, told: { since, prompt, was: to.was, begun, ended: to.ended, crashed: fact.state === 'crashed' || crashedSince(project, tf, ref, since) } }));
       if (!seat) throw new Error('그사이 줄이 바뀌었습니다');
     } catch (error) {
       const shut = woken ? closeConversation(project, tf.name, { ...ref, role }, deps) : null;
