@@ -97,9 +97,10 @@ function recordLines(project, { session, branch }, since) {
     ...(left > 0 ? [`  - 외 ${left}건: read recent, branch: "${branch}"`] : []),
   ];
 }
-const OLD_CONTRACT =
-  '. 끝난 일의 계약과 처음 받은 설명은 옛것입니다. 새 계약은 지금 기록과 관리자의 말로 쓰고, 맡긴 쪽 글과 다르면 어느 쪽이 지금 것인지 관리자에게 물으세요';
-function contractLine(project, { session, branch }, since, { begun, ended }) {
+// What of a contract that begins again is old. before: the branch that was dropped, when it goes on under another.
+const oldContract = (before) =>
+  `. ${before ? `전의 브랜치 '${before}'의 계약과 설명은` : '끝난 일의 계약과 처음 받은 설명은'} 옛것입니다. 새 계약은 지금 기록과 관리자의 말로 쓰고, 맡긴 쪽 글과 다르면 어느 쪽이 지금 것인지 관리자에게 물으세요`;
+function contractLine(project, { session, branch }, since, { begun, ended, before }) {
   const found = contractOf(project, { session, branch }),
     file = tilde(docFile(path.join(locations(project).topics, validName(session)), branch));
   if (!found) return `- 계약: 없음. 문서: ${file}`;
@@ -113,7 +114,7 @@ function contractLine(project, { session, branch }, since, { begun, ended }) {
       ...(state.last && later(c.merged.at(-1).at) ? [`합친 글 ${state.last.n}`] : []),
     ].join(', '),
     said = begun
-      ? `${ended ? '끝났던 일을 다시 맡기는 것이라 ' : ''}계약을 새로 맺습니다${ended ? OLD_CONTRACT : ''}`
+      ? `${ended ? '끝났던 일을 다시 맡기는 것이라 ' : ''}계약을 새로 맺습니다${ended || before ? oldContract(before) : ''}`
       : changed
         ? `그 뒤 바뀌었습니다${what && `: ${what}`}`
         : '그 뒤 바뀌지 않았습니다';
@@ -136,7 +137,7 @@ export function firstMessage(project, tf, { member, was, why, since, begun, ende
     `${knew}${closedLine(project, tf, address(member))} 마지막 턴 뒤에 바뀐 것이 있을 수 있습니다. 기억하는 상황과 아래가 다르면 아래가 맞습니다.`,
     `- 트랙: ${member.session}/${member.branch}`,
     `- 지금 관리자: ${address(managerNow(allTfs(project), tf))}. 보고는 이 주소로만 합니다.`,
-    contractLine(project, member, since, { begun, ended }),
+    contractLine(project, member, since, { begun, ended, before: another ? was.branch : '' }),
     ...recordLines(project, was, since),
     ...(crashed ? ['- 하던 턴과 백그라운드 일은 끊겼습니다. 어디까지 되었는지 결과부터 확인하세요.'] : []),
     ...(another ? [`- 전의 브랜치 '${was.branch}'은 중단되었습니다. 기록과 문서: ${tilde(path.join(dir, 'history.md'))}, ${tilde(docFile(dir, was.branch))}`] : []),
