@@ -1,4 +1,4 @@
-import { COURSE } from './test-env.mjs';
+import { COURSE, DRAFT } from './test-env.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,6 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { sessions } from '../core/sessions.mjs';
 import * as T from '../core/tf.mjs';
 import { historyOf } from '../core/tf-history.mjs';
+import { closeLine, finishLeaving } from '../core/app-turn.mjs';
+import { startReport, endReport } from '../core/self-report.mjs';
+import { actions, deps } from './tf.mjs';
 import { wakesByTurn } from '../core/conversation-state.mjs';
 import { writePresence as codexPresence } from '../hosts/codex/threads.mjs';
 import { appData } from '../hosts/antigravity/wake-key.mjs';
@@ -114,4 +117,104 @@ test('what an older core did to the roster (a conversation changed, a line gone)
     ],
   );
   assert.equal(new Set(late.map((e) => e.track_id)).size, 1);
+});
+
+// `team` with work on it: `mgr` on its own branch `M`, `A` on `T` under it, each with its work saved and its turn over.
+deps.startNew = () => null;
+deps.startClosers = () => {};
+function working({ contract = false } = {}) {
+  const dir = project();
+  let clock = Date.now() - 60000;
+  const s = sessions(dir, { host: 'claude', now: () => (clock += 1000) }),
+    transcript = (id) => path.join(dir, `${id}.jsonl`),
+    call = (id, name, at = clock) =>
+      fs.appendFileSync(
+        transcript(id),
+        `${JSON.stringify({ type: 'assistant', timestamp: new Date(at).toISOString(), message: { content: [{ type: 'tool_use', name, input: {} }] } })}\n`,
+      );
+  const t = {
+    dir,
+    s,
+    do: (id, action, o) => actions[action]({ host: 'claude', id, project: dir }, o, []),
+    out: (o = {}) => t.do('mgr', 'remove', { close: 'T', end: '끝남', reason: '다 됨', ...o }),
+    roster: () => JSON.parse(fs.readFileSync(path.join(dir, '.head/tf/tf1/tf.json'), 'utf8')),
+    text: (name) => fs.readFileSync(path.join(dir, '.head', name), 'utf8'),
+    branch: () => T.trackNow(dir, { session: 's1', branch: 'T' }).closed,
+    // What the history says since the track was given out, and how many records the manager left of its end.
+    told: () => historyOf(dir, 'tf1').slice(2).map((e) => [e.event, e.conversation, e.how].filter(Boolean).join(' ')),
+    records: () => t.text('sessions/s1/history.md').match(/^요약: 관리자가 내보냄/gm)?.length || 0,
+    worked: (id) => call(id, 'Edit', (clock += 1000)),
+    on: (id, branch, parent) => {
+      fs.writeFileSync(transcript(id), '');
+      s.note(id, { transcript_path: transcript(id) });
+      s.load({ name: 's1', conversation_id: id });
+      s.branch({ action: 'create', branch, parent, goal: branch, problem: 'P', ...COURSE, conversation_id: id });
+      s.save({ branch, files: [], summary: '저장', history: 'x', next: 'n', conversation_id: id });
+      call(id, 'Read');
+      startReport(dir, { host: 'claude', id, text: '일', owner: { pid: process.pid } });
+      endReport(dir, { host: 'claude', id, outcome: 'ok', text: '끝', background: [] });
+    },
+  };
+  s.create({ name: 's1', context: '# s1\n\n시험', conversation_id: 'mgr' });
+  t.on('mgr', 'M');
+  t.on('A', 'T', 'M');
+  t.do('mgr', 'promote', { name: 'tf1' });
+  t.do('mgr', 'add', { conversation: 'claude:A', ...DRAFT });
+  if (!contract) fs.rmSync(path.join(dir, '.head/sessions/s1/contracts'), { recursive: true });
+  deps.heldNow = () => false;
+  return t;
+}
+
+test('a track being taken out, cut off after each step: gone on with, it ends once, with one record and one event of each', () => {
+  for (const steps of [0, 1, 2]) {
+    const t = working(),
+      key = T.withTf(t.dir, (ctx) => T.takeOut(ctx, ctx.get('tf1'), t.roster().members[0], { end: '끝남', reason: '다 됨', by: 'claude:mgr' }));
+    if (steps > 0) finishLeaving(t.dir, t.roster().members[0]);
+    if (steps > 1) T.syncTracks(t.dir);
+    assert.deepEqual(T.pendingClosers(t.dir, { host: 'claude', id: 'mgr' }), [{ tf: 'tf1', key }], String(steps));
+    // Its conversation cannot be closed the first time.
+    assert.equal(closeLine(t.dir, 'tf1', key, { by: { heldNow: () => true } }).done, false);
+    assert.equal(closeLine(t.dir, 'tf1', key, { by: deps }).done, true);
+    assert.equal(closeLine(t.dir, 'tf1', key, { by: deps }).done, true);
+    assert.deepEqual([t.roster().members, t.branch(), t.records()], [[], '끝남', 2], String(steps));
+    assert.deepEqual(t.told(), ['닫음 claude:A 내보냄', '내보냄 claude:A 끝남'], String(steps));
+  }
+});
+
+test('a conversation that could not be closed, its branch subcontracted again meanwhile: the old one is closed and the new track stays open', () => {
+  const t = working();
+  deps.heldNow = () => true;
+  assert.match(t.out(), /끝났으나 대화를 닫지 못했습니다/);
+  t.do('mgr', 'spawn', { session: 's1', branch: 'T', ...DRAFT, prompt: '이어' });
+  deps.heldNow = () => false;
+  const [{ key }] = T.pendingClosers(t.dir, { host: 'claude', id: 'mgr' });
+  assert.equal(closeLine(t.dir, 'tf1', key, { by: deps }).act, 'close');
+  assert.deepEqual([t.roster().members.map((m) => Boolean(m.slot)), t.branch(), t.records()], [[true], '', 2]);
+});
+
+test('an older line whose branch was closed before its conversation saved elsewhere: taken out, its conversation is closed', () => {
+  const t = working();
+  const file = path.join(t.dir, '.head/tf/tf1/tf.json'),
+    tf = t.roster();
+  tf.members[0].legacy = true;
+  fs.writeFileSync(file, JSON.stringify(tf));
+  t.s.save({ branch: 'T', files: [], summary: '끝', history: 'x', recap: '끝', conversation_id: 'A' });
+  t.on('A', 'U');
+  assert.match(t.do('mgr', 'remove', { close: 'T' }), /^'T'을 내보냈습니다\(끝남\)\. .*대화를 닫았습니다/);
+  assert.deepEqual([t.roster().members, t.told(), t.records()], [[], ['닫음 claude:A 내보냄', '내보냄 claude:A 끝남'], 0]);
+});
+
+test('work not saved keeps a track from being taken out and nothing is written; --discard takes it out, its contract not agreed on; the manager stays where it is, its own unsaved work still told', () => {
+  const t = working({ contract: true });
+  t.worked('A');
+  t.worked('mgr');
+  const all = () => ['tf/tf1/tf.json', 'tf/tf1/history.jsonl', 'sessions/s1/history.md', 'state/conversations/claude-mgr.json'].map(t.text),
+    before = all();
+  assert.throws(() => t.out(), (e) => (assert.equal(e.code, 'E82', e.message), true));
+  assert.deepEqual(all(), before);
+  t.out({ discard: true });
+  assert.deepEqual([t.roster().members, t.branch(), t.records()], [[], '끝남', 2]);
+  assert.equal(JSON.parse(t.text('sessions/s1/contracts/T/contract.json')).ended.by, 'claude:mgr');
+  assert.equal(all().at(-1), before.at(-1));
+  assert.equal(T.unsaved(t.dir, { host: 'claude', id: 'mgr', session: 's1', branch: 'M' }).worked, true);
 });

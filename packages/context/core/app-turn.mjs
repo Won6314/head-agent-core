@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { atomicJSON, atomicText, readLoose } from './storage.mjs';
 import { tfCloseCommand } from './project.mjs';
+import { sessions } from './sessions.mjs';
 import { hold } from './lock.mjs';
 import { heldElsewhere, heldNow, turnBase, turnHeld } from './conversation-state.mjs';
 import { childEnv, isWindows } from './platform.mjs';
@@ -20,7 +21,9 @@ import {
   seated,
   running,
   syncTracks,
+  address,
   closeDecision,
+  closingKey,
   settleClose,
   writeCloseRequest,
   closeBase,
@@ -287,16 +290,33 @@ export function closeConversation(project, name, member, by = {}) {
     };
   return { closed: true, how: '도는 프로세스가 없음' };
 }
-// One try at a line being closed (core/tf.mjs closing.key), decided anew. {done: true, act, how?} when it is over with;
+// The work branch of a line the manager takes out (core/tf.mjs takeOut), ended in its name.
+export const finishLeaving = (project, { session, branch, role, host, id, leaving: { end, reason, into, by } }) =>
+  sessions(project, { host: by.split(':')[0] }).finishTrack({ session, branch, end, reason, into, role, member: address({ host, id }), by });
+// One try at a line being closed (core/tf.mjs closingKey), decided anew. One being taken out whose branch is not ended
+// yet has that done first; once it is, a branch opened again is another's work and stays. {done: true, act, how?} when it is over with;
 // {done: false, why, held?}: held, waiting a moment does not help (the reason is on the line already).
 function tryClose(project, name, key, by, who) {
-  syncTracks(project, { tf: name });
-  const row = allTfs(project)
-    .filter((tf) => tf.name === name && tf.status === 'open')
-    .flatMap(seated)
-    .find((m) => m.closing?.key === key);
+  const lineNow = () => {
+    syncTracks(project, { tf: name });
+    return allTfs(project)
+      .filter((tf) => tf.name === name && tf.status === 'open')
+      .flatMap(seated)
+      .find((m) => closingKey(m) === key);
+  };
+  let row = lineNow();
   if (!row) return { done: true, act: null };
   if (row.id && running(project, row)) return { done: false, why: '턴을 돌고 있음' };
+  if (row.leaving && row.closing?.kind !== 'end') {
+    try {
+      finishLeaving(project, row);
+    } catch (error) {
+      return { done: false, why: error.message };
+    }
+    row = lineNow();
+    if (!row) return { done: true, act: null };
+    if (!row.closing) return { done: false, why: '작업 세션 기록을 읽지 못함' };
+  }
   const decision = closeDecision(project, row);
   const closed = decision.act === 'close' ? closeConversation(project, name, row, by) : null;
   if (closed && !closed.closed) return { done: false, why: closed.why };

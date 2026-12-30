@@ -78,20 +78,22 @@ export function parseHistory(text) {
     const end = bytes;
     const bodyLines = body.split('\n').map((l) => l.replace(/\r$/, ''));
     const [headerStart, headerEnd] = headerRange(bodyLines);
-    const conversation =
+    const headed = (prefix) =>
       bodyLines
         .slice(headerStart, headerEnd)
-        .find((l) => l.startsWith('대화:'))
-        ?.slice(3)
+        .find((l) => l.startsWith(prefix))
+        ?.slice(prefix.length)
         .trim() || '';
     const fieldOf = (prefix) =>
       unindented
         .find((l) => l.startsWith(prefix))
         ?.slice(prefix.length)
         .trim() || '';
+    const behalf = headed('대신 끝냄:');
     const statusValue = fieldOf('상태:') || '열림';
     return {
-      conversation,
+      conversation: headed('대화:'),
+      ...(behalf ? { behalf } : {}),
       stem: STEM.exec(m[0])?.[1] || 'main',
       timestamp: tokens[0],
       label: index?.[1] || '',
@@ -121,7 +123,7 @@ export function mapSummary(entry) {
 export function contentBody(entry) {
   const all = entry.body.split('\n').map((l) => l.replace(/\r$/, ''));
   const [start, end] = headerRange(all);
-  const lines = all.filter((l, i) => !(i >= start && i < end && /^대화:/.test(l))).slice(1);
+  const lines = all.filter((l, i) => !(i >= start && i < end && /^(대화|대신 끝냄):/.test(l))).slice(1);
   if (lines.length && /^다음:/.test(lines.findLast((l) => l.trim()) || ''))
     lines.splice(
       lines.findLastIndex((l) => l.trim()),

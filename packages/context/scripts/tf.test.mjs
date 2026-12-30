@@ -970,7 +970,9 @@ function closer(dir, answer) {
     }
   };
 }
-const CHOICE = /^구성원을 풀 때는 그 대화를 닫을지 남길지 정해야 합니다\(풀지 않았습니다\)\. remove --close <맡은 일>: 명단에서 풀고 그 대화를 닫음\(돌고 있는 대화는 닫지 않고 알림\) · remove --keep <맡은 일>: 명단에서만 풀고 대화는 그대로 둠\(스스로 도는 대화로 돌아감\)\./;
+const CHOICE = /^구성원을 풀 때는 그 대화를 닫을지 남길지 정해야 합니다\(풀지 않았습니다\)\. remove --close <줄> --end <까닭> --reason <한 줄>: 브랜치를 끝내고 대화를 닫고 뺌 · remove --keep <줄>: 명단에서만 풀고 대화와 브랜치는 그대로 둠\./;
+// A track taken out whatever its conversation, which never saved here, left undone.
+const OUT = ['--end', '끝남', '--reason', '끝', '--discard'];
 
 test('0.10.4 remove: no choice is refused with both choices (E30, E32); --close with nothing holding it; --keep as before', () => {
   const dir = project();
@@ -989,10 +991,11 @@ test('0.10.4 remove: no choice is refused with both choices (E30, E32); --close 
   assert.match(refused(tf(dir, 'claude', 'm1', ['remove', '--role', '하나', '--close', '둘'])), CHOICE);
   assert.deepEqual(read(dir, 'tf1').members, before);
   // Close: a conversation nothing runs (a command-line one between turns) has no process to close.
-  const closed = ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', '--reason', '끝']));
-  assert.equal(closed.trim(), "'하나'을 명단에서 풀고 그 대화를 닫았습니다(도는 프로세스가 없음). 닫은 대화에는 풀림 안내를 보내지 않습니다.\n브랜치 's1/claude-b1'는 열린 채 남았습니다.");
+  const closed = ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', ...OUT]));
+  assert.equal(closed.trim(), "'하나'을 내보냈습니다(끝남). 브랜치 's1/claude-b1'를 끝냈고 대화를 닫았습니다(도는 프로세스가 없음). 다시 볼 때: history --role 하나");
+  assert.equal(T.trackNow(dir, { session: 's1', branch: 'claude-b1' }).closed, '끝남');
   assert.deepEqual(read(dir, 'tf1').members.map((m) => m.role), ['둘']);
-  assert.match(read(dir, 'tf1').recent[0].text, /^하나.* · 대화 닫음 · 끝$/);
+  assert.match(read(dir, 'tf1').recent[0].text, /^관리자가 내보냄 · 끝남: 끝$/);
   // --role with an empty --keep at the end is the same member.
   const kept = ok(tf(dir, 'claude', 'm1', ['remove', '--role', '둘', '--keep']));
   assert.match(kept, /^'둘'을 명단에서만 풀었습니다\. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다\.\n브랜치 's1\/claude-b2'는 열린 채 남았습니다\.\n\n관리 TF 'tf1'에서 풀렸습니다\./);
@@ -1013,21 +1016,23 @@ test('0.10.4 remove --close never forces: a turn running or a process holding it
   const entry = holds('b2', b.pid);
   try {
     assert.match(
-      refused(tf(dir, 'claude', 'm1', ['remove', '--close', '하나'])),
-      /^'하나'의 대화를 닫지 못했습니다: 명령줄 턴을 돌고 있습니다\(그 턴이 끝난 뒤 다시 하세요\)\. 명단은 그대로입니다\(풀지 않음\)\. .*remove --keep '하나'\.$/,
-    );
-    assert.match(
-      refused(tf(dir, 'claude', 'm1', ['remove', '--close', '둘'])),
-      /^'둘'의 대화를 닫지 못했습니다: 다른 곳\(터미널·앱\)이 이 대화를 쥐고 있어 이 스크립트가 닫지 못합니다/,
+      refused(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', ...OUT])),
+      /^'하나'의 대화가 턴을 돌고 있습니다\. 쉴 때 다시 하세요\.$/,
     );
     assert.deepEqual(read(dir, 'tf1').members, before);
+    assert.match(
+      ok(tf(dir, 'claude', 'm1', ['remove', '--close', '둘', ...OUT])),
+      /^'둘'의 브랜치 's1\/claude-b2'는 끝났으나 대화를 닫지 못했습니다: 다른 곳\(터미널·앱\)이 이 대화를 쥐고 있어 이 스크립트가 닫지 못합니다/,
+    );
+    assert.deepEqual(read(dir, 'tf1').members[0], before[0]);
+    assert.match(ok(tf(dir, 'claude', 'm1', ['status'])), /## 닫지 못한 대화 \(1\)\n- s1\/claude-b2 · 대화 claude:b2/);
     // The TF close is refused the same way before anything is closed.
     assert.match(
       refused(tf(dir, 'claude', 'm1', ['close', '--all', 'close'])),
       /^'하나'의 대화를 닫지 못했습니다: 명령줄 턴을 돌고 있습니다\. TF를 닫지 않았습니다\(아무 대화도 닫지 않음\)/,
     );
     assert.equal(read(dir, 'tf1').status, 'open');
-    assert.deepEqual(read(dir, 'tf1').members, before);
+    assert.deepEqual(read(dir, 'tf1').members[0], before[0]);
     // Keep needs nothing of the conversation.
     ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '하나']));
   } finally {
@@ -1047,17 +1052,17 @@ test('0.10.4 the project closer (tf_close.<host>): it closes what it holds, refu
   ok(tf(dir, 'claude', 'm1', ['add', ...DRAFTED, '--role', '셋', '--conversation', 'claude:b3']));
   const got = closer(dir, { 둘: { error: '모바일챗 닫기: 대화가 턴을 돌고 있습니다' }, 셋: { held: false } });
   assert.match(
-    ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나'])),
-    /^'하나'을 명단에서 풀고 그 대화를 닫았습니다\(이 프로젝트의 닫기 명령으로 닫음\)/,
+    ok(tf(dir, 'claude', 'm1', ['remove', '--close', '하나', ...OUT])),
+    /^'하나'을 내보냈습니다\(끝남\)\. .*대화를 닫았습니다\(이 프로젝트의 닫기 명령으로 닫음\)/,
   );
   assert.deepEqual(got()[0], { op: 'close', project: dir, tf: 'tf1', role: '하나', host: 'claude', id: 'b1' });
   assert.match(
-    refused(tf(dir, 'claude', 'm1', ['remove', '--close', '둘'])),
-    /^'둘'의 대화를 닫지 못했습니다: 모바일챗 닫기: 대화가 턴을 돌고 있습니다\. 명단은 그대로입니다/,
+    ok(tf(dir, 'claude', 'm1', ['remove', '--close', '둘', ...OUT])),
+    /^'둘'의 브랜치 '.*'는 끝났으나 대화를 닫지 못했습니다: 모바일챗 닫기: 대화가 턴을 돌고 있습니다\./,
   );
   assert.ok(read(dir, 'tf1').members.find((m) => m.role === '둘'));
   // Not held there and nothing else holds it: no process to close.
-  assert.match(ok(tf(dir, 'claude', 'm1', ['remove', '--close', '셋'])), /\(도는 프로세스가 없음\)/);
+  assert.match(ok(tf(dir, 'claude', 'm1', ['remove', '--close', '셋', ...OUT])), /\(도는 프로세스가 없음\)/);
   // The request files are gone.
   assert.deepEqual(
     fs.readdirSync(path.join(dir, '.head/state/turn')).filter((f) => f.startsWith('close-')),
@@ -1559,7 +1564,7 @@ test('role names as the radar writes them: every command that names a member tak
   ok(tf(dir, 'claude', 'm1', ['remove', '--keep', '무료_압박']));
   oldLine(dir, '무료  압박', 'claude:c3');
   assert.match(refused(tf(dir, 'claude', 'm1', ['address', '무료_압박'])), /^이 TF에 '무료_압박' 구성원이 없습니다\.$/);
-  ok(tf(dir, 'claude', 'm1', ['remove', '--close', '무료  압박']));
+  ok(tf(dir, 'claude', 'm1', ['remove', '--close', '무료  압박', ...OUT]));
   ok(tf(dir, 'claude', 'm1', ['close', '--keep', '크리스마스_이벤트_기획', '--close', '무료_압박']));
   const t = read(dir, 'tfn');
   assert.equal(t.status, 'closed');

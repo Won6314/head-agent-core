@@ -142,7 +142,7 @@ test('a line taken off by an older core: the same branch opened again takes the 
   assert.deepEqual([k.manager(), k.read('lower').under], ['M', undefined]);
 });
 
-test('wait --role --discard: a conversation whose first instruction failed is taken off; the line and the TF below stay for the next, a track of it running or not', () => {
+test('vacate --discard: a conversation whose first instruction failed is taken off; the line and the TF below stay for the next, a track of it running or not', () => {
   const t = team();
   t.rest('S', 'M');
   t.rest();
@@ -153,12 +153,12 @@ test('wait --role --discard: a conversation whose first instruction failed is ta
   assert.equal(t.row().id, bad.id);
   t.refused(() => t.do('mgr', 'spawn', { role: 'T', prompt: 'x' }), 'E50');
   t.refused(() => t.rest(), 'E57');
-  t.do('mgr', 'wait', { role: 'T', discard: true });
+  t.do('mgr', 'vacate', { role: 'T', discard: true });
   assert.deepEqual([t.row().id, t.row().failed, t.manager()], [null, undefined, null]);
   t.spawn().land();
   assert.equal(t.manager(), t.row().id);
   const r = team();
-  r.do('mgr', 'wait', { role: 'T', discard: true });
+  r.do('mgr', 'vacate', { role: 'T', discard: true });
   assert.deepEqual([r.row('upper').id, r.row('lower').id, r.manager()], [null, 'W', null]);
 });
 

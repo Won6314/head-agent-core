@@ -101,7 +101,7 @@ test('a branch there already begins a contract however it is subcontracted, and 
   }
   assert.equal(t.read('contracts', 'C', 'briefing.md'), 'C 설명\n');
   beforeContracts(t.dir);
-  t.do('mgr', 'wait', { role: 'A', discard: true });
+  t.do('mgr', 'vacate', { role: 'A', discard: true });
   const { id } = t.again('A');
   assert.equal(t.has('A'), false);
   t.save(id, 'A');
@@ -212,7 +212,7 @@ test('another manager and another conversation on the track go on with the contr
     { id } = t.spawn('T', NEW);
   t.branch(id, 'create', 'T', { ...TAKEN, course: '과정' });
   T.hookText(t.dir, { host: 'claude', id: 'mgr2', previous: ['mgr'] });
-  t.do('mgr2', 'wait', { role: 'T', discard: true });
+  t.do('mgr2', 'vacate', { role: 'T', discard: true });
   const next = t.start('T', { role: 'T', prompt: '이어' }, 'mgr2').id;
   t.refuse(() => t.merge(id, 'T'), new RegExp(`다른 대화\\(claude:${next}\\)가 맡고`));
   t.merge(next, 'T');
@@ -224,7 +224,7 @@ test('another manager and another conversation on the track go on with the contr
 test('a conversation that left the track neither closes nor abandons it under the one on its line; its record is taken', () => {
   const t = team(),
     { id: old } = t.spawn('T', NEW);
-  t.do('mgr', 'wait', { role: 'T', discard: true });
+  t.do('mgr', 'vacate', { role: 'T', discard: true });
   const { id } = t.again('T');
   t.branch(id, 'create', 'T', { ...TAKEN, course: '과정' });
   t.merge(id, 'T');
@@ -251,7 +251,7 @@ test('a conversation let go before the agreement saves and ends; a resting line 
   t.do('mgr', 'remove', { keep: 'A' });
   t.save('A', 'A');
   t.save('A', 'A', { recap: '끝' });
-  t.do('mgr', 'wait', { role: 'B', discard: true });
+  t.do('mgr', 'vacate', { role: 'B', discard: true });
   t.refuse(() => t.save('B', 'B'), /글도 물음도 없어/);
   // One from before contracts, still on its line.
   t.open('C', 'C');

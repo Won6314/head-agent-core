@@ -97,9 +97,10 @@ export function onTrack(headers, place, { session, branch }) {
   }
   return false;
 }
-// The records a conversation left itself (what a branch merged or dropped left above it is none).
+// The records a conversation left itself (what a branch merged or dropped left above it is none, nor is one that ended a
+// track in place of the conversation on it).
 export const ownRecords = (facts, conversation) =>
-  facts.entries.filter((e) => e.conversation === conversation && !isMerge(e));
+  facts.entries.filter((e) => e.conversation === conversation && !e.behalf && !isMerge(e));
 // Where a conversation works, as its connection file says: {session, branch (as written; null: main), at, bound_at}.
 // at: the branch it is on now, the nearest open one at or above `branch` ('main' when none). null when it is connected to no
 // work session; {session, branch, error} when the session cannot be read.

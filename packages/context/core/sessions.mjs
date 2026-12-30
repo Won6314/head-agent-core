@@ -62,6 +62,7 @@ import {
   closeRefusal,
   branchFilter,
   kindOf as todoKind,
+  overdue,
   listOrder,
   stuckLines,
   todoState,
@@ -142,7 +143,7 @@ const clip = (t, n = 80) => {
 // words, cut to EXCERPT_CHARS where it holds the most of them, starting a little before the
 // first. None when the words are only in the heading or marker lines, or the line is the
 // summary already shown.
-const MARKER_LINE = /^(##|대화:|요약:|상태:|브랜치:|기록:|이유:|이름표:|참조파일:)/;
+const MARKER_LINE = /^(##|대화:|대신 끝냄:|요약:|상태:|브랜치:|기록:|이유:|이름표:|참조파일:)/;
 const EXCERPT_CHARS = 80;
 const EXCERPT_LEAD = 20;
 function excerpt(e, words) {
@@ -1001,6 +1002,76 @@ export function sessions(
       const { doc } = placeSeen(locate({ conversation_id }));
       markSeen(project, { host, id: conversation_id }, { doc }, { tool: true });
     });
+  // A work branch closed: its last record (own), its recap, and the entry on the open branch above it (to).
+  const closeEdits = (doc, { stem, own, summary, recap, conversation }) => {
+    const to = doc.openAt(doc.headers.get(stem).parent),
+      merged = entry({
+        summary,
+        history: recap,
+        status: CLOSED,
+        branch: stem,
+        conversation,
+        stem: to,
+        timestamp: doc.stamp(),
+      });
+    return { to, edits: [[stem, (block) => withStatus(withRecap(block, recap), CLOSED)]], add: [own, merged] };
+  };
+  // A work branch dropped: the entry on the open branch above it (to), at `since`.
+  const dropEdits = (doc, { stem, reason, conversation }) => {
+    const header = doc.headers.get(stem),
+      to = doc.openAt(header.parent),
+      last = doc.own(stem).findLast((e) => !isMerge(e)),
+      since = doc.stamp();
+    const dropped = entry({
+      summary: last?.summary || stem,
+      history: header.recap || '중단했습니다.',
+      status: ABANDONED,
+      branch: stem,
+      reason,
+      conversation,
+      stem: to,
+      timestamp: since,
+    });
+    return { to, since, edits: [[stem, (block) => withStatus(block, ABANDONED)]], add: [dropped] };
+  };
+  // A managed TF's manager (by) ends a track in place of the conversation on it (member: its address, or null): end 끝남 or
+  // 흡수됨 (into: where) closes it, 그만둠 drops it, whatever its contract is at. Neither conversation is moved. {already:
+  // true} when the branch is closed by now.
+  const finishTrack = ({ session, branch, end, reason, into, role, member, by }) =>
+    write(session, (doc) => {
+      const header = doc.headers.get(branch);
+      if (!header) throw new Error(`작업 브랜치 '${session}/${branch}'이 없습니다.`);
+      if (!isOpen(header.status)) return { result: { already: true } };
+      const lower = belowTrack(project, { session, branch });
+      if (lower) TF_REFUSED.E67(lower, '내보내지', '먼저 그 TF를 닫은 뒤 다시 하세요.');
+      if (end === '그만둠') {
+        const { edits, add } = dropEdits(doc, { stem: branch, reason: `관리자가 내보냄: ${reason}`, conversation: by });
+        return { edits, add, result: { already: false } };
+      }
+      const late = openTodos(directory(session)).filter((t) => t.branch === branch && overdue(t, today(timezone, now())));
+      if (late.length) TF_REFUSED.E83(role, late.length, { session, branch });
+      const found = C.contractState(whereOf(session, branch)),
+        contract = found && !found.contract.error ? found : null,
+        unagreed = contract && contract.state.stage !== 'agreed' ? ` 계약은 합의 전이었다(${C.stageText(contract.state)}).` : '',
+        summary = `관리자가 내보냄(${end}): ${reason}`,
+        timestamp = doc.stamp(),
+        own = entry({
+          summary,
+          history: `관리자(${by})가 트랙을 끝냈다. 맡았던 대화: ${member || '없음'}. 까닭: ${reason}.${into ? ` 흡수된 곳: ${into}.` : ''}${unagreed}`,
+          conversation: by,
+          behalf: member || '없음',
+          stem: branch,
+          timestamp,
+        }),
+        recap = `관리자가 내보냄 · ${into ? `${end}(${into})` : end}: ${reason}`,
+        { edits, add } = closeEdits(doc, { stem: branch, own, summary, recap, conversation: by });
+      return {
+        edits,
+        add,
+        files: contract ? [contractJson(whereOf(session, branch), C.finish(contract.contract, { by, at: timestamp }))] : [],
+        result: { already: false },
+      };
+    });
   // One record on the work branch `branch` names (null: main), and with it what the name asks for:
   // it moves this conversation there, and no next closes the branch. A name not declared yet is refused.
   // Everything is checked before the file is locked; the file is written once.
@@ -1060,18 +1131,8 @@ export function sessions(
           files: contracted,
           result: { reopened: header?.status === CLOSED, to: stem, undocumented: Boolean(header && !header.kind), unread },
         };
-      const to = doc.openAt(header.parent),
-        close = (block) => withStatus(withRecap(block, wrap), CLOSED),
-        merged = entry({
-          summary,
-          history: wrap,
-          status: CLOSED,
-          branch: stem,
-          conversation,
-          stem: to,
-          timestamp: doc.stamp(),
-        });
-      return { edits: [[stem, close]], add: [own, merged], files: contracted, result: { to, unread } };
+      const { to, ...closed } = closeEdits(doc, { stem, own, summary, recap: wrap, conversation });
+      return { ...closed, files: contracted, result: { to, unread } };
     });
     // Repeating a save writes nothing; the place is put right if it was not moved then.
     bind(session, done.to, conversation_id);
@@ -1181,20 +1242,8 @@ export function sessions(
       const lower = belowTrack(project, { session: bound.session, branch: name });
       if (lower)
         TF_REFUSED.E67(lower, '중단하지', '먼저 그 TF의 관리자 대화에서 close --all close로 닫은 뒤 다시 하세요.');
-      const to = doc.openAt(header.parent),
-        last = doc.own(name).findLast((e) => !isMerge(e)),
-        since = doc.stamp();
-      const dropped = entry({
-        summary: last?.summary || name,
-        history: header.recap || '중단했습니다.',
-        status: ABANDONED,
-        branch: name,
-        reason,
-        conversation: by,
-        stem: to,
-        timestamp: since,
-      });
-      return { edits: [[name, (block) => withStatus(block, ABANDONED)]], add: [dropped], result: { to, since } };
+      const { to, since, ...dropped } = dropEdits(doc, { stem: name, reason, conversation: by });
+      return { ...dropped, result: { to, since } };
     });
     if (bound.stem === name) bind(bound.session, to, conversation_id);
     const end = { since, by, text: `중단: ${reason.trim()}` };
@@ -1718,6 +1767,7 @@ export function sessions(
       });
     },
     contract: giverContract,
+    finishTrack,
     contractOf: ({ session, branch }) => C.contractState(whereOf(session, branch)),
     branch({ action, branch, parent, conversation_id, reason, ...given }) {
       if (action === 'attach') {
