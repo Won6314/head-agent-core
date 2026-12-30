@@ -697,15 +697,16 @@ test('status and address: a member reads the status; the manager reaches a membe
   beforeContracts(dir);
   ok(tf(dir, 'claude', 'm1', ['board', '--part', 'ask', '--key', 'k', '--title', '물음', '--recommend', '예', ...SAID]));
   // A result line of a command-line turn shows in the status.
+  const ended = new Date().toISOString();
   fs.mkdirSync(path.join(dir, '.head/state/turn'), { recursive: true });
   fs.writeFileSync(
     path.join(dir, '.head/state/turn/codex-b1.jsonl'),
-    JSON.stringify({ since: 'a', ended: '2026-12-10T00:00:00Z', result: 'ok', notified: false }) + '\n',
+    JSON.stringify({ since: 'a', ended, result: 'ok', notified: false }) + '\n',
   );
   const s = ok(tf(dir, 'codex', 'b1', ['status']));
   assert.match(
-    s,
-    /## 정할 것 \(1\)\n- \[k\] 물음 \(추천: 예\)\n  추천대로 하면 정해지는 것:\n    - 정해지는 것\n  모르는 것:\n    - 없음\n## 구성원 \(1\)\n- 작업 · s1\/codex-b1 · 진행 · 대화 codex:b1 · 확인 안 됨 · 작업 todo 0건 · 마지막 턴: ok 2026-12-10T00:00:00Z\n## 최근\n$/,
+    s.replace(ended, 'ENDED'),
+    /## 정할 것 \(1\)\n- \[k\] 물음 \(추천: 예\)\n  추천대로 하면 정해지는 것:\n    - 정해지는 것\n  모르는 것:\n    - 없음\n## 구성원 \(1\)\n- 작업 · s1\/codex-b1 · 진행 · 대화 codex:b1 · 확인 안 됨 · 작업 todo 0건 · 마지막 턴: ok ENDED\n## 최근\n$/,
   );
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '작업'])).trim(), 'codex:b1');
   assert.equal(ok(tf(dir, 'claude', 'm1', ['address', '관리자'])).trim(), 'claude:m1');

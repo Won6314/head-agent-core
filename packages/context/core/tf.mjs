@@ -1960,8 +1960,18 @@ export const address = (who) => (who?.id ? `${who.host}:${who.id}` : null);
 // when the manager works in another; its role without one), place ('<session>/<branch>' or null), worker ('here',
 // 'away': on a branch that is not the track's, 'starting', 'none'), todo ({open, due, overdue} of the track or null),
 // next (the branch's), contract (trackFacts), status (the line's, but 진행 while one at rest runs a turn), state (factOf),
-// resume (none on it, or one at rest, and a date has come), closed (its branch, an older line's), unread (why the
+// resume (none on it, or one at rest, and a date has come), stale (staleDays), closed (its branch, an older line's), unread (why the
 // session cannot be read).
+// How many days a line has stood still, when it is one to look at (is it to be taken out?): no turn, record or date to look
+// again for over three days, and not being started or closed. null else.
+const DAY = 86400000,
+  STALE_AFTER = 3 * DAY;
+function staleDays(project, m, facts) {
+  if (m.slot || closingKey(m) || running(project, m) || facts?.todo.due) return null;
+  const times = [facts?.last?.at, lastTurn(project, m.host, m.id)?.ended].map((at) => Date.parse(at)).filter(Number.isFinite),
+    still = Date.now() - (times.length ? Math.max(...times) : Date.parse(m.added_at));
+  return still > STALE_AFTER ? Math.floor(still / DAY) : null;
+}
 function viewOf(project, m, kept, home) {
   const base = {
     name: radarRole(m.role),
@@ -1970,12 +1980,13 @@ function viewOf(project, m, kept, home) {
     status: isResting(m) && running(project, m) ? '진행' : m.status,
     state: factOf(project, m, kept),
   };
-  const none = { todo: null, next: '', contract: null, resume: false, closed: false, unread: '' };
-  if (!m.branch) return { ...base, ...none };
+  const none = { todo: null, next: '', contract: null, resume: false, stale: null, closed: false, unread: '' };
+  if (!m.branch) return { ...base, ...none, stale: staleDays(project, m) };
   const facts = trackFacts(project, m),
     place = trackOf(m),
     track = { ...base, ...none, name: m.session === home ? m.branch : place, place };
   if (facts.error) return { ...track, unread: facts.error };
+  track.stale = staleDays(project, m, facts);
   if (!branchOpen(facts.status)) return { ...track, closed: true };
   const at = base.worker === 'here' ? placeOf(project, m.host, m.id) : null,
     away = at && !at.error && !onTrack(sessionFacts(project, m.session).headers, at, m);
@@ -2038,6 +2049,7 @@ export function boardData(project, tf) {
       state: v.state && shownState(v.state),
       todo: v.todo,
       resume: v.resume,
+      stale: v.stale,
       closed: v.closed,
       unread: Boolean(v.unread),
       contract: v.contract,
@@ -2129,6 +2141,7 @@ function memberLine(project, m, kept) {
     ...(v.todo ? [todoLine(v.todo)] : []),
     ...(m.waiting?.for ? [`기다리는 것: ${m.waiting.for}`] : []),
     ...(v.resume ? ['이어 갈 때'] : []),
+    ...(v.stale === null ? [] : [`내보낼지 볼 것(${v.stale}일)`]),
     ...(m.failed ? [`띄우기 실패: ${m.failed.why}`] : []),
     ...(m.next ? [`현황판: ${m.next}`] : []),
     ...(m.detail && !blocks ? [`상세: ${m.detail}`] : []),
@@ -2267,13 +2280,14 @@ export function historyText(project, tf, { role, conversation, track, all = fals
 // (instructions/TF_MANAGER.md says how to read it):
 //   [tf:<name> cp:<back>/<gathered> | cp:done]
 //   ask: <key>[!must] …
-//   mem: <track>=<state>[/<kind>][/away|/closed|/unread][/contract][/asleep|/moved|/shut|/crashed|/lost][/due][>][~[due]][!][must][(<to-dos>[,<MM-DD>][,late<n>])] …
+//   mem: <track>=<state>[/<kind>][/away|/closed|/unread][/contract][/asleep|/moved|/shut|/crashed|/lost][/due][/stale][>][~[due]][!][must][(<to-dos>[,<MM-DD>][,late<n>])] …
 //   end: <session>/<branch> "<recap>" read entry <record ID>, branch: null   each track closed since the manager last saw the TF
 //   close: <session>/<branch> 닫지 못함: <why>                 each conversation that could not be closed
 //   rest: <session>/<branch> 휴면으로 두지 못함: <why>          each one that could not be put to sleep
 // <track>: the line's work branch, with its session when the manager works in another; a line without one, its role.
 // ~: no conversation on it; ~due: and its earliest date has come; /due: the same of one at rest. (…): the work to-dos left on the branch.
 // /asleep to /lost: its conversation is off (STATE_MARK); /lost: it cannot be opened again.
+// /stale: it has stood still for over three days with no date to look again.
 // /contract: a merged contract or a question of the track waits for the manager's answer.
 // /<kind>: the member's own report of its last turn (report, ask, done) written after its row last changed;
 // > (its turn running now) comes and goes by itself: the seen comparison leaves it out.
@@ -2310,17 +2324,18 @@ function memberToken(project, m, kept, home) {
   const kindPart = shown ? `/${shown.kind}` : '';
   const where = v.unread ? '/unread' : v.closed ? '/closed' : v.worker === 'away' ? '/away' : '';
   const none = v.worker === 'none' ? `~${v.resume ? 'due' : ''}` : '',
-    due = v.resume && !none ? '/due' : '';
+    due = v.resume && !none ? '/due' : '',
+    stale = v.stale === null ? '' : '/stale';
   // A merged contract, a question, or the side of the one who subcontracted waits for the manager.
   const contract =
     v.contract && (v.contract.turn === 'given' || v.contract.questions || v.contract.stage === 'unread') ? '/contract' : '';
   const off = stateMark(v.state);
   // A member still being started with no start lock: its start stopped.
   const stopped = v.worker === 'starting' && !turning;
-  const warn = WARN.has(word) || stopped || where || contract || (off && off !== STATE_MARK.asleep) || v.resume || v.todo?.overdue || shown?.kind === 'ask';
+  const warn = WARN.has(word) || stopped || where || contract || (off && off !== STATE_MARK.asleep) || v.resume || stale || v.todo?.overdue || shown?.kind === 'ask';
   const { open, due: day, overdue } = v.todo || {};
   const todo = v.todo ? `(${open}${day ? `,${day.slice(5)}` : ''}${overdue ? `,late${overdue}` : ''})` : '';
-  return `${v.name}=${word}${kindPart}${where}${contract}${off}${due}${turning ? '>' : ''}${none}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}${todo}`;
+  return `${v.name}=${word}${kindPart}${where}${contract}${off}${due}${stale}${turning ? '>' : ''}${none}${warn || m.must ? '!' : ''}${m.must ? 'must' : ''}${todo}`;
 }
 const endedLine = (r) =>
   `end: ${r.track} "${r.text}"${r.record ? ` read entry ${r.record}, branch: null` : ''}${r.must ? ` !must 필수 확인: "${r.must}"` : ''}`;

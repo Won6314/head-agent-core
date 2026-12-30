@@ -162,7 +162,7 @@ export function writeOpRequest(project, op, key, request) {
 }
 const saidLast = (text) => String(text || '').trim().split(/\r?\n/).filter(Boolean).pop();
 // One question to one command: its states, or an error thrown. Killed when the time is up, whatever it does with a signal.
-function askOnce(project, command, conversations, { timeout, run }) {
+function askOnce(project, command, conversations, { timeout, late, run }) {
   const file = writeOpRequest(project, 'state', randomUUID(), { op: 'state', project, conversations });
   let r;
   try {
@@ -177,7 +177,7 @@ function askOnce(project, command, conversations, { timeout, run }) {
   } finally {
     fs.rmSync(file, { force: true });
   }
-  if (r.error) throw r.error.code === 'ETIMEDOUT' ? new Error(`${timeout / 1000}초 안에 답이 없습니다`) : r.error;
+  if (r.error) throw r.error.code === 'ETIMEDOUT' ? late() : r.error;
   if (r.status !== 0) throw new Error(saidLast(r.stderr) || `명령이 ${r.signal || r.status}로 끝났습니다`);
   let answer;
   try {
@@ -212,6 +212,7 @@ export function askStates(project, conversations, { timeout = ASK, run = spawnSy
   const facts = new Map(),
     calls = new Map(),
     asked = Date.now(),
+    late = () => new Error(`${timeout / 1000}초 안에 답이 없습니다`),
     commands = Object.fromEntries([...new Set(conversations.map((c) => c.host))].map((host) => [host, tfStateCommand(project, host)]));
   for (const { host, id } of conversations) {
     const command = commands[host];
@@ -226,8 +227,8 @@ export function askStates(project, conversations, { timeout = ASK, run = spawnSy
     let states = [];
     try {
       const left = asked + timeout - Date.now();
-      if (left <= 0) throw new Error(`${timeout / 1000}초 안에 답이 없습니다`);
-      states = askOnce(project, JSON.parse(call), group, { timeout: left, run });
+      if (left <= 0) throw late();
+      states = askOnce(project, JSON.parse(call), group, { timeout: left, late, run });
     } catch (error) {
       console.error(`head-context: 대화의 상태를 묻지 못했습니다: ${String(error.message).replace(/[\r\n]+/g, ' ')}`);
     }
