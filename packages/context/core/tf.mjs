@@ -2660,7 +2660,7 @@ function trackText(project, m, script) {
   return [
     ...at,
     '- 트랙의 일이 끝나면 할 일을 다 한 뒤 마지막에 마감 저장을 한다(next 없이 recap). 저장하면 명단에서 빠지고, 그 턴이 끝난 뒤 이 대화가 닫힌다. 관리자에게 하는 마지막 보고는 같은 턴에 한다. 저장한 뒤 다른 일을 더 하면 닫히지 않는다.',
-    `- 답이나 날짜를 기다릴 때는 쉰다: next를 주어 저장 → 다시 볼 날짜가 있는 작업 todo(todo add) → \`${script} wait --for <기다리는 것>\`(다른 명령과 묶지 않는다). 턴이 끝난 뒤 대화가 닫히고 줄은 남으며, 때가 되면 관리자가 새 대화를 붙인다. 백그라운드로 도는 일을 기다리는 것은 쉬는 것이 아니다.`,
+    `- To wait for an answer or a date, rest: save with \`next\`; leave a work to-do with the date to look again (\`todo add\` with \`due\`; for an answer, the date to check if none has come); then run \`${script} wait --for <what>\` as a command of its own. When the turn ends this conversation goes to sleep, and the next message wakes it (in an app without sleep it is closed). Waiting for background work is not resting.`,
   ];
 }
 // What a member is told (the start hook, add, join): its TF and role, its track, that its own work goes on,
