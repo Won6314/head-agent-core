@@ -24,6 +24,7 @@ import {
   address,
   closeDecision,
   closingKey,
+  keepOn,
   settleClose,
   closerOf,
   closeBase,
@@ -233,6 +234,9 @@ export function startWith(project, command, file, run = spawnSync) {
 // {answer} or {error}.
 export const closeWith = (project, command, file, run = spawnSync) =>
   askWith(project, command, file, { run, timeout: 60000, name: '닫기', known: (a) => a.closed === true || a.held === false });
+// Told that a conversation is closed already ({op: 'closed', ...}): {ok:true}.
+export const toldClosedWith = (project, command, file, run = spawnSync) =>
+  askWith(project, command, file, { run, timeout: 60000, name: '닫음 알림', known: (a) => a.ok === true });
 // The same for putting it to sleep (project.mjs tfRestCommand; {op: 'rest', ...}, up to a minute and a half): {rested:true} it
 // sleeps now, {supported:false} its app has no sleep, {held:false} it does not hold it.
 export const restWith = (project, command, file, run = spawnSync) =>
@@ -256,6 +260,7 @@ function askWith(project, command, file, { run, timeout, name, known }) {
     env: childEnv(),
     encoding: 'utf8',
     timeout,
+    killSignal: 'SIGKILL',
     windowsHide: true,
   });
   if (r.error?.code === 'ETIMEDOUT') return { error: unsure(`${name} 명령이 ${timeout / 1000}초 안에 답하지 않았습니다`) };
@@ -298,9 +303,9 @@ export function closeConversation(project, name, member, by = {}, who = 'manager
   if (running(project, member)) return { closed: false, why: '명령줄 턴을 돌고 있습니다(그 턴이 끝난 뒤 다시 하세요)' };
   if (!member.id) return { closed: true, how: '아직 대화가 뜨지 않아 닫을 것이 없음' };
   const command = tfCloseCommand(project, member.host);
-  const ask = (op) => askAbout(project, name, member, op, command, by.closeWith || closeWith, { by: who });
+  const ask = (op, how) => askAbout(project, name, member, op, command, by.closeWith || how, { by: who === 'manager' ? who : 'tool' });
   if (command) {
-    const r = ask('close');
+    const r = ask('close', closeWith);
     if (r.error) return { closed: false, why: r.error.message, unsure: Boolean(r.error.unsure) };
     if (r.answer.closed) return { closed: true, how: '이 프로젝트의 닫기 명령으로 닫음' };
   }
@@ -309,8 +314,9 @@ export function closeConversation(project, name, member, by = {}, who = 'manager
       closed: false,
       why: '다른 곳(터미널·앱)이 이 대화를 쥐고 있어 이 스크립트가 닫지 못합니다(그 앱에서 닫은 뒤 다시 하세요)',
     };
-  // An older one knows no such request: whatever it answers is no matter.
-  if (command) ask('closed');
+  // An older one knows no such request: the conversation is closed all the same.
+  const told = command && ask('closed', toldClosedWith);
+  if (told?.error) console.error(`head-context: '${member.role}'의 대화가 닫혔다고 알리지 못했습니다: ${told.error.message}`);
   return { closed: true, how: '도는 프로세스가 없음' };
 }
 // The conversation of a line at rest put to sleep, where the project has a command for it and its app sleeps: {already: whether
@@ -339,9 +345,10 @@ export function resumeConversation(project, name, member, { force = false } = {}
   if (!r.error) keepState(project, name, member, 'on');
   return r;
 }
-// The work branch of a line the manager takes out (core/tf.mjs takeOut), ended in its name.
-export const finishLeaving = (project, { session, branch, role, host, id, leaving: { end, reason, into, by } }) =>
-  sessions(project, { host: by.split(':')[0] }).finishTrack({ session, branch, end, reason, into, role, member: address({ host, id }), by });
+// The work branch of a line the manager takes out (core/tf.mjs takeOut), ended in its name; {goesOn: true} and nothing
+// written when its conversation saved on it since.
+export const finishLeaving = (project, { session, branch, role, host, id, leaving: { at, end, reason, into, by } }) =>
+  sessions(project, { host: by.split(':')[0] }).finishTrack({ session, branch, end, reason, into, role, member: address({ host, id }), by, since: at });
 // One try at a line being closed (core/tf.mjs closingKey), decided anew. One being taken out whose branch is not ended
 // yet has that done first; once it is, a branch opened again is another's work and stays. {done: true, act, how?, already?} when it is over with;
 // {done: false, why, held?, rest?, unsure?}: rest, it could not be put to sleep (unsure: whether it was, or was closed, is not known); held, waiting a moment does not help (the reason is on the line already).
@@ -358,12 +365,16 @@ function tryClose(project, name, key, by, who) {
   if (row.id && running(project, row)) return { done: false, why: '턴을 돌고 있음' };
   if (row.leaving && row.closing?.kind !== 'end') {
     try {
-      finishLeaving(project, row);
+      if (finishLeaving(project, row).goesOn)
+        withTf(project, (ctx) => {
+          const tf = ctx.get(name);
+          if (tf) keepOn(ctx, tf, key);
+        });
     } catch (error) {
       return { done: false, why: error.message };
     }
     row = lineNow();
-    if (!row) return { done: true, act: null };
+    if (!row) return { done: true, act: 'back' };
     if (!row.closing) return { done: false, why: '작업 세션 기록을 읽지 못함' };
   }
   const decision = closeDecision(project, row);
