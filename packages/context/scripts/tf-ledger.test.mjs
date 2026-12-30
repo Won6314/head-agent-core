@@ -396,7 +396,7 @@ test('what was before there was a history, filled in: twice is once; after a fir
   for (const first of [false, true]) {
     const t = team(),
       at = (day) => `2026-12-${day}T00:00:00.000Z`,
-      gone = { role: '옛 일', host: 'codex', id: 'X', previous: [], session: 's1', added_at: at(10), removed_at: at(12), removed_reason: '끝남', left: 'closed' };
+      gone = { role: '옛 일', host: 'codex', id: 'X', previous: ['W'], session: 's1', added_at: at(10), removed_at: at(12), removed_reason: '끝남', left: 'closed' };
     t.s.save({ branch: 'T', files: [], summary: 'A의 일', history: 'x', next: 'n', conversation_id: 'A' });
     // As an older core left it.
     t.put((tf) => {
@@ -424,9 +424,11 @@ test('what was before there was a history, filled in: twice is once; after a fir
     const saved = historyOf(t.dir, 'tf1').find((e) => e.source === '기록').record.at,
       told = historyOf(t.dir, 'tf1').map((e) => [e.event, e.conversation, e.previous, e.at]);
     assert.deepEqual(told, [
-      ['맡김', 'codex:X', null, at(10)],
+      ['맡김', 'codex:W', null, at(10)],
+      ['대화가 바뀜', 'codex:X', 'codex:W', null],
       // A saving before that tells of the line as it was then.
       ['맡김', first ? 'claude:A' : 'claude:P', null, at(11)],
+      ['대화가 붙음', 'claude:P', null, at(11)],
       ['대화가 바뀜', 'claude:A', 'claude:P', null],
       ['내보냄', 'codex:X', null, at(12)],
       ['마감', null, null, at(20)],

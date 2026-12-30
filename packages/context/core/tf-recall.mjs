@@ -20,7 +20,12 @@ export function recalled(project, tf, { ref, role, track }) {
   const events = historyOf(project, tf.name),
     lines = seated(tf),
     at = (line, { session, branch, role } = line) => ({ line: line || null, session, branch, role }),
-    ofEvent = (e) => at(lines.find((m) => m.track_id === e.track_id), e);
+    // Where the conversation itself worked, which on an older line is not always the line's branch: that line is none of its then.
+    ofEvent = (e, who) => {
+      const own = events.findLast((x) => x.track_id === e.track_id && x.branch && x.conversation === who) || e,
+        line = lines.find((m) => m.track_id === e.track_id);
+      return at(line && line.session === own.session && line.branch === own.branch ? line : null, own);
+    };
   if (ref) {
     const on = lines.find((m) => address(m) === address(ref)),
       last = events.findLast((e) => partiesOf(e).includes(address(ref))),
@@ -28,7 +33,7 @@ export function recalled(project, tf, { ref, role, track }) {
     if (!on && !last && !had) E.E84(address(ref));
     // One left by a recall cut off: the track it was on before that.
     if (on && !on.slot) return { ref, ...at(on) };
-    return { ref, ...(last ? ofEvent(last) : at(on || had)), ...(on && { line: on }) };
+    return { ref, ...(last ? ofEvent(last, address(ref)) : at(on || had)), ...(on && { line: on }) };
   }
   const line = role && namedLine(tf, role);
   if (role && !line) E.E11(role);
@@ -39,7 +44,7 @@ export function recalled(project, tf, { ref, role, track }) {
     last = events.findLast((e) => e.track_id === id && partiesOf(e).length),
     found = address(own) || (last && partiesOf(last)[0]) || address(parsePreviousRef(own?.previous?.at(-1), own?.host));
   if (!found) E.E85('그 트랙에 있던 대화를 알 수 없습니다. history로 찾아 --conversation으로 주세요.');
-  return { ref: parsePreviousRef(found), ...(own ? at(own) : ofEvent(last)) };
+  return { ref: parsePreviousRef(found), ...(own ? at(own) : ofEvent(last, found)) };
 }
 
 // When a conversation last knew what went on: {at, turn: whether that is the end of its last turn (else its last record in

@@ -2292,7 +2292,8 @@ function trackLines(project, t, facts) {
     ].join(' · ')}`,
   ];
 }
-const eventLine = (e, time) =>
+// t: its track. A branch that is not the track's is said: an older line was not one branch.
+const eventLine = (e, time, t) =>
   `  - ${[
     `${e.at ? time(e.at) : '때 모름'} ${e.event}${howOf(e)}`,
     // One filled in that does not say which is not one without.
@@ -2300,6 +2301,7 @@ const eventLine = (e, time) =>
     WHO[e.by?.who] || WHO.tool,
     // Of a crash: when it was, as the environment holding it said (the event has when it was seen).
     ...(e.reason ? [e.event === '이상 종료' ? `꺼진 때 ${time(e.reason)}` : flat(e.reason)] : []),
+    ...(e.branch && !sameTrack(e, t) ? [`브랜치 ${trackOf(e)}`] : []),
     ...(e.record ? [`기록 ${e.record.id}`] : []),
     ...(e.late || e.filled ? ['나중에 채움'] : []),
     ...(e.source === '기록' ? ['기록에서 짐작'] : []),
@@ -2331,7 +2333,7 @@ export function historyText(project, tf, { role, conversation, track, all = fals
     facts = askStates(project, [...refs.values()]);
   return [
     `# 이력: ${tf.title} (트랙 ${tracks.length}개)`,
-    ...shown.flatMap((t) => [...trackLines(project, t, facts), ...(chosen ? t.events.map((e) => eventLine(e, time)) : [])]),
+    ...shown.flatMap((t) => [...trackLines(project, t, facts), ...(chosen ? t.events.map((e) => eventLine(e, time, t)) : [])]),
     ...(shown.length < picked.length ? [`외 ${picked.length - shown.length}개`] : []),
   ].join('\n');
 }
