@@ -5,6 +5,10 @@
 //   close (--close R | --keep R)… [--all close|keep] [--reason R]
 //   add --conversation ADDR [--role R] [--output O] --words W --unknown U --exclusions X   (a line there already, or a branch
 //         whose contract goes on, takes none of the four)
+//   add --conversation ADDR --with-tf (--expects LINE [--role R] | --withdraw)   (asks the manager of another open TF to come below this
+//         one with it, not closed (영입); called again, a new request, or once it is below, LINE anew; --withdraw: the request taken back)
+//   accept --name TF --doing LINE [--whole-tf] · decline --name TF --reason X   (the manager asked: its TF goes below that one, or not;
+//         accept again: LINE anew. --whole-tf: its branch covers the whole TF though it has an end)
 //   wait --for T   (a member: rest until then) · wait --role R [--for T]   (the manager: a member's conversation put to sleep; closed
 //         where its app has no sleep)
 //   vacate --role R [--discard]   (its conversation closed to make way for another; --discard: whatever it left unsaved or
@@ -156,9 +160,9 @@ export function caller({
 // choices, its items decided together, its or a member line's grounds), --settles, --unknown and --target (what an ask
 // settles, what is not known, what is approved by looking at it), --words, --unknown and --exclusions (of a contract) may
 // be given more than once; their values are
-// kept as a list then. --off, --discard, --force, --dry-run and --all of history take no value. Keys may have a hyphen (--check-at).
+// kept as a list then. --off, --discard, --force, --dry-run, --with-tf, --withdraw, --whole-tf and --all of history take no value. Keys may have a hyphen (--check-at).
 const MANY = new Set(['close', 'keep', 'member', 'option', 'item', 'ref', 'settles', 'unknown', 'target', 'words', 'exclusions']);
-const FLAGS = new Set(['off', 'discard', 'force', 'dry-run']);
+const FLAGS = new Set(['off', 'discard', 'force', 'dry-run', 'with-tf', 'withdraw', 'whole-tf']);
 // --all is a choice with close, and nothing else with history.
 const isFlag = (action, name) => FLAGS.has(name) || (action === 'history' && name === 'all');
 function parse(argv) {
@@ -297,6 +301,10 @@ const contractCommand = (role, rest = '') =>
   `node ${path.join(PLUGIN_ROOT, 'scripts', 'tf.mjs')} contract --role ${/\s/.test(role) ? JSON.stringify(role) : role}${rest}`;
 const DRAFT_UNUSED = (keys, role) =>
   ` ${keys.map((key) => `--${key}`).join('·')}은 쓰지 않았습니다. 있던 계약에서 이어 가며, 맡긴 쪽의 글을 고치려면 contract --role ${role}입니다.`;
+// A TF below a line that was let go with its conversation kept: what the manager is told (own: what it does with the asks of
+// that TF it has on its board), and what that conversation is.
+const onItsOwn = (lower, own) => `관리 TF '${lower.title}'는 안건과 구성원을 둔 채 독립 TF로 돌아갔습니다. ${own}`;
+const ownAgain = (lower) => `이 대화의 관리 TF '${lower.title}'는 다시 독립 TF입니다. 정할 것은 이 대화가 사용자에게 직접 올립니다.`;
 // The line of a conversation closed meanwhile, if it is still there.
 function removeLine(ctx, tf, was, reason, left, how, into) {
   const member = T.seated(tf).find((m) => m.host === was.host && m.id === was.id && m.role === was.role);
@@ -599,7 +607,173 @@ async function tellFirst(who, name, member, { again = false, prompt, notes = '' 
   return `${did} ${again ? '전하지 못했던 ' : ''}첫 메시지를 보냈고, 그 대화가 이해한 것을 답한 뒤 일을 시작합니다. 관리자의 답을 기다리지 않으니, 다르면 곧바로 바로잡으세요.${merge}`;
 }
 
+// ── Taking in an open TF (영입): asked for by the manager above, answered by its own ──
+const SCRIPT = `node ${path.join(PLUGIN_ROOT, 'scripts', 'tf.mjs')}`;
+const quoted = (name) => (/\s/.test(name) ? JSON.stringify(name) : name);
+const paragraphs = (...parts) => parts.filter(Boolean).join('\n\n');
+const sendThis = (address, text) => [`주소: ${address}\n이 주소로 아래 글을 보내세요.`, text];
+// '' while it is shown whole at a start.
+const lengthNote = (text) => {
+  const n = [...text].length;
+  return n > T.PAIR_SHOWN
+    ? `적은 줄이 ${n}자입니다. 시작 글에는 ${T.PAIR_SHOWN}자까지만 보이니 줄여서 같은 명령을 다시 부르세요.`
+    : '';
+};
+// Said when a line of a TF that is below already is written again. upper, lower: whose each of the two is, to the one who called; other: the
+// address of the other manager.
+const lineChanged = (member, { upper, lower } = {}, other = '', note = '') =>
+  member.adopted
+    ? paragraphs(
+        `이미 트랙 '${member.role}' 아래에 있습니다. 자기 줄을 바꿨습니다.`,
+        `${upper}: ${member.adopted.expects}\n${lower}: ${member.adopted.doing}`,
+        `바꾼 줄을 상대 관리자에게 알리세요: ${other}`,
+        note,
+      )
+    : `이미 트랙 '${member.role}' 아래에 있습니다. 구성원이 연 TF라 적어 두는 줄이 없습니다.`;
+// add --with-tf: a request kept in this TF, and what to send; that TF is not touched. to: the conversation that manages it.
+function requestTf(who, o, to, role) {
+  const at = addressOf(to);
+  if (at === addressOf(who)) T.E.E9();
+  if (o.withdraw) {
+    const { lower, address } = T.withTf(who.project, (ctx) => {
+      const { tf } = mine(ctx, who),
+        lower = T.seatsOf(ctx.tfs, to.host, to.id).manages;
+      if (!lower || !T.requestsOf(ctx.tfs, tf).some((r) => r.tf === lower.name)) T.E.E97();
+      T.setRequest(ctx, tf, lower.name);
+      return { lower, address: addressOf(T.managerNow(ctx.tfs, lower)) };
+    });
+    return `관리 TF '${lower.title}'에 남긴 영입 요청을 거뒀습니다. 요청하는 글을 이미 보냈으면 거뒀다고 알리세요: ${address}`;
+  }
+  const expects = T.oneLineOf(o.expects);
+  if (!expects) T.E.E46('expects');
+  const { state, moved_to } = askStates(who.project, [to]).get(at);
+  if (state === 'moved') T.E.E94({ to: moved_to });
+  const { tf, lower, member, again, address } = T.withTf(who.project, (ctx) => {
+    const { tf } = mine(ctx, who),
+      { lower, member } = T.adoptable(ctx, tf, to),
+      again = T.requestsOf(ctx.tfs, tf).some((r) => r.tf === lower.name);
+    if (member?.adopted) {
+      member.adopted.expects = expects;
+      ctx.save(tf);
+    } else if (!member) {
+      const name = role === undefined ? {} : { role: T.trackRole(tf, { role }) };
+      T.setRequest(ctx, tf, lower.name, { tf: lower.name, expects, by: addressOf(who), at: new Date().toISOString(), ...name });
+    }
+    return { tf, lower, member, again, address: addressOf(T.managerNow(ctx.tfs, lower)) };
+  });
+  const unused = FIELDS.filter((key) => given(o[key])),
+    notes = paragraphs(
+      unused.length ? `${unused.map((key) => `--${key}`).join('·')}은 쓰지 않았습니다. 영입할 때는 계약을 맺지 않습니다.` : '',
+      lengthNote(expects),
+    );
+  if (member) return lineChanged(member, { upper: '이 대화의 줄', lower: '아래 관리자의 줄' }, address, notes);
+  return paragraphs(
+    `관리 TF '${lower.title}'(${lower.name})에 영입을 요청했습니다.${again ? ' 앞의 요청은 이것으로 바뀌었습니다.' : ''} 수락하기 전에는 그 TF에서 달라지는 것이 없습니다. 답이 없으면 status에 남고, 거두려면 --withdraw로 부릅니다.`,
+    ...sendThis(
+      address,
+      [
+        `[관리 TF '${tf.title}'의 영입 요청] 이 대화가 관리하는 TF '${lower.title}'를 닫지 않고 '${tf.title}'의 트랙 아래로 영입하려 합니다.`,
+        '- 수락하면 이 대화는 그 TF의 구성원이 되어, 결과와 사용자가 정할 것을 그 관리자에게 올립니다. 이 TF의 이름, 구성원, 안건, 현황판은 그대로이고 하던 일도 계속합니다.',
+        '- 위 관리자가 왜 영입하고 무엇을 기대하는지 한 줄을 적어 두었고, 수락하며 자기 줄을 적으면 보입니다.',
+        `- 수락: \`${SCRIPT} accept --name ${quoted(tf.name)} --doing <이 TF가 실제로 무엇을 하고 어디까지 왔는지 한 줄>\``,
+        `- 거절: \`${SCRIPT} decline --name ${quoted(tf.name)} --reason <까닭>\``,
+      ].join('\n'),
+    ),
+    notes,
+  );
+}
+// The TF this conversation manages, the one of that name, and the request of that one to it (null: none stands).
+function asked(ctx, who, name) {
+  const { tf: lower } = mine(ctx, who),
+    upper = ctx.get(name);
+  if (!upper) T.E.E26(name);
+  if (upper.status !== 'open') T.E.E5(upper);
+  return {
+    lower,
+    upper,
+    manager: addressOf(T.managerNow(ctx.tfs, upper)),
+    request: T.requestsOf(ctx.tfs, upper).find((r) => r.tf === lower.name) || null,
+  };
+}
+
 export const actions = {
+  // The TF this conversation manages goes below the one that asked for it.
+  accept(who, o) {
+    const name = validName(String(o.name ?? '').trim()),
+      doing = T.oneLineOf(o.doing);
+    if (!doing) T.E.E46('doing');
+    if (!connected(who.project, who.host, who.id)) T.E.E24(who.found);
+    const place = () =>
+      T.withTf(who.project, (ctx) => {
+        const { lower, upper, manager, request } = asked(ctx, who, name),
+          above = T.lineAbove(ctx.tfs, lower),
+          there = above?.tf === upper ? above.member : null;
+        if (there?.adopted) {
+          there.adopted.doing = doing;
+          ctx.save(upper);
+        }
+        if (there) return { lower, upper, manager, member: there, again: true };
+        if (!request) T.E.E97(upper, manager);
+        T.adoptable(ctx, upper, who);
+        const at = placeOf(who.project, who.host, who.id);
+        return { lower, upper, manager, member: T.adopt(ctx, upper, lower, { ...who, place: at, request, doing, wholeTf: Boolean(o['whole-tf']) }) };
+      });
+    let done;
+    try {
+      done = place();
+    } catch (error) {
+      if (error instanceof T.TfError) throw error;
+      throw new T.TfError('E0', `수락을 끝내지 못했습니다: ${error.message}. status로 확인하고 같은 accept를 다시 부르세요.`);
+    }
+    const { upper, manager, member, again } = done,
+      { role, adopted } = member,
+      note = lengthNote(doing);
+    if (again && !adopted) return lineChanged(member);
+    const tfs = T.allTfs(who.project),
+      lower = tfs.find((t) => t.name === done.lower.name),
+      asks = (lower.asks || []).length;
+    return paragraphs(
+      again
+        ? lineChanged(member, { upper: '위 관리자의 줄', lower: '이 대화의 줄' }, manager, note)
+        : paragraphs(
+            `관리 TF '${lower.title}'가 관리 TF '${upper.title}'의 트랙 '${role}' 아래로 영입되었습니다. 이름, 구성원, 안건, 현황판은 그대로입니다.`,
+            `위 관리자의 줄: ${adopted.expects}\n이 대화의 줄: ${adopted.doing}\n두 줄이 다르면 그대로 두고 일을 맡을 때 맞추거나, 위 관리자에게 말하세요.`,
+          ),
+      `${T.memberText(who.project, upper, member, { pluginRoot: PLUGIN_ROOT })}\n- 관리하던 TF '${lower.title}'는 이 트랙 아래에 그대로 있다. 안건은 그 현황판에 두고 관리자에게도 올린다. 답이 내려오면 answer로 내린다.`,
+      ...sendThis(
+        manager,
+        [
+          `[관리 TF '${lower.title}'의 답] 영입을 수락했습니다. 이제 '${upper.title}'의 트랙 '${role}'입니다.`,
+          `- 위 관리자의 줄: ${adopted.expects}`,
+          `- 이 TF의 줄: ${adopted.doing}`,
+          '- 두 줄이 다르면 그대로 두고 일을 맡길 때 맞추세요.',
+          asks
+            ? `- 열린 안건 ${asks}개는 \`${SCRIPT} status --role ${quoted(role)}\`로 읽고, 자기 말로 묶어 '${upper.title}'의 현황판에 올리세요. 필수 확인 표시는 다시 달지 않습니다.`
+            : '- 열린 안건은 없습니다.',
+          `- 무엇을 영입했는지 ${T.lineAbove(tfs, tfs.find((t) => t.name === upper.name)) ? '위의 관리자' : '사용자'}에게 한 줄로 알리세요.`,
+        ].join('\n'),
+      ),
+      again ? '' : note,
+    );
+  },
+  decline(who, o) {
+    const name = validName(String(o.name ?? '').trim()),
+      reason = T.oneLineOf(o.reason);
+    if (!reason) T.E.E46('reason');
+    const { lower, upper, manager } = T.withTf(who.project, (ctx) => {
+      const found = asked(ctx, who, name);
+      if (!found.request) T.E.E97(found.upper, found.manager);
+      T.setRequest(ctx, found.upper, found.lower.name);
+      return found;
+    });
+    return paragraphs(
+      '영입 요청을 거절했습니다. 두 TF는 그대로입니다.',
+      ...sendThis(
+        manager,
+        `[관리 TF '${lower.title}'의 답] '${upper.title}'의 영입 요청을 거절합니다. 까닭: ${reason}\n사용자가 영입하라고 한 일이면 이 까닭을 사용자에게 올려 물으세요.`,
+      ),
+    );
+  },
   promote(who, o) {
     const bound = connected(who.project, who.host, who.id);
     if (!bound) T.E.E24(who.found);
@@ -628,7 +802,15 @@ export const actions = {
       const other = T.otherSeat(ctx.tfs, tf, who.host, who.id),
         left = other?.tf === tf && !T.managerOf(ctx.tfs, tf) && T.lineAbove(ctx.tfs, tf);
       if (left?.member) T.E.E69(tf, left);
-      if (other) T.E.E2(other.tf, other.member, true);
+      if (other)
+        T.E.E2(
+          other.tf,
+          other.member,
+          true,
+          other.member || other.tf === tf
+            ? ''
+            : ` 이 TF를 통째로 '${tf.title}' 아래로 넣으려면 그 TF의 관리자(${addressOf(T.managerNow(ctx.tfs, tf))})에게 영입을 요청해 달라고 하세요: add --conversation ${addressOf(who)} --with-tf --expects <…>`,
+        );
       const place = placeOf(who.project, who.host, who.id);
       const onNew = (track) => {
         T.requireAgreed(who.project, ctx.tfs, tf, { joining: true });
@@ -652,9 +834,10 @@ export const actions = {
     const closing = listOf(o.close),
       keeping = listOf(o.keep);
     // The choice for each member with a conversation, named or by --all; none left out (E31), none twice (E32), none unknown (E11).
-    const { tf, members, left } = T.withTf(who.project, (ctx) => {
+    const { tf, members, left, lowers } = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who);
       const members = T.current(tf);
+      const lowers = new Map();
       const roles = new Set(members.map((m) => m.role));
       const left = {};
       for (const [list, value] of [
@@ -676,8 +859,9 @@ export const actions = {
         if (!lower) continue;
         if (T.vacant(m) || left[m.role] !== 'kept') T.E.E67(lower, 'TF를 닫지', T.closeBelow(m));
         if (m.slot) T.E.E18(m.role);
+        lowers.set(m.role, lower);
       }
-      return { tf, members, left };
+      return { tf, members, left, lowers };
     });
     const workers = members.filter((m) => !T.vacant(m));
     const toClose = workers.filter((m) => left[m.role] === 'closed');
@@ -718,6 +902,7 @@ export const actions = {
     });
     T.withTf(who.project, (ctx) => T.close(ctx, mine(ctx, who).tf, reason, (m) => (m.id && m.closing?.kind !== 'end' && left[m.role]) || null));
     const kept = workers.filter((m) => left[m.role] === 'kept');
+    const onlyTo = (m) => [lowers.has(m.role) && ownAgain(lowers.get(m.role)), T.releasedNote(who.project, m)].filter(Boolean).join(' ');
     const lines = [
       `관리 TF '${done.title}'을 닫았습니다. 구성원은 모두 명단에서 풀렸고 현황판은 닫힘으로 남습니다.`,
       ...T.leftOpen(who.project, members),
@@ -729,10 +914,11 @@ export const actions = {
             T.releasedText(done),
             ...kept
               .filter((m) => m.id)
-              .flatMap((m) => [`주소: ${addressOf(m)}`, T.releasedNote(who.project, m) && `이 주소에만 덧붙일 글: ${T.releasedNote(who.project, m)}`])
+              .flatMap((m) => [`주소: ${addressOf(m)}`, onlyTo(m) && `이 주소에만 덧붙일 글: ${onlyTo(m)}`])
               .filter(Boolean),
           ]
         : []),
+      ...[...lowers.values()].map((lower) => onItsOwn(lower, '이 현황판에 있던 그 TF의 안건은 그 대화에 알리세요.')),
       `현황판: ${T.boardFile(who.project, done.name)}`,
     ];
     return lines.join('\n');
@@ -745,6 +931,7 @@ export const actions = {
     const bound = store.connection(to.id);
     if (!bound) T.E.E8(o.conversation);
     if (!bound.session || !store.names().includes(bound.session)) T.E.E25();
+    if (o['with-tf'] || o.withdraw) return requestTf(who, o, to, role);
     const draft = draftOf(o);
     let plan,
       reopened = '';
@@ -752,7 +939,7 @@ export const actions = {
       const { tf } = mine(ctx, who);
       if (to.host === who.host && to.id === who.id) T.E.E9();
       const other = T.otherSeat(ctx.tfs, tf, to.host, to.id);
-      if (other) T.E.E10(other.tf);
+      if (other) T.E.E10(other.tf, !other.member && other.tf !== tf);
       const place = placeOf(who.project, to.host, to.id);
       const onNew = (track) => {
         reopened = T.requireAgreed(who.project, ctx.tfs, tf);
@@ -784,7 +971,7 @@ export const actions = {
   // --keep: only the line goes. --close (or a line with no conversation): the track is taken out.
   remove(who, o) {
     const reason = optionalLine(o.reason, 'reason');
-    const { tf, member, left, saw } = T.withTf(who.project, (ctx) => {
+    const { tf, member, left, saw, lower } = T.withTf(who.project, (ctx) => {
       const { tf } = mine(ctx, who),
         { role: named, left } = removal(o);
       const member = T.namedLine(tf, named);
@@ -800,7 +987,7 @@ export const actions = {
       }
       const saw = T.sawAll(who.project, tf, who);
       if (left === 'kept') T.removeMember(ctx, tf, member, reason, vacant ? null : left);
-      return { tf, member, left, saw };
+      return { tf, member, left, saw, lower };
     });
     if (left !== 'kept') {
       const said = takeOut(who, tf, member, { ...o, reason });
@@ -814,8 +1001,9 @@ export const actions = {
       .map((l) => `\n${l}`)
       .join('');
     if (T.vacant(member)) return `'${role}'을 명단에서 뺐습니다.${open}`;
-    const note = `'${role}'을 명단에서만 풀었습니다. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다.${open}`;
-    const text = [T.releasedText(tf), T.releasedNote(who.project, member)].filter(Boolean).join('\n');
+    const own = lower ? `\n${onItsOwn(lower, '이 현황판에 올려 둔 그 TF의 안건은 answer --text "돌려줌"으로 내리고 그 대화에 알리세요.')}` : '';
+    const note = `'${role}'을 명단에서만 풀었습니다. 대화는 그대로 두었고 스스로 도는 대화로 돌아갑니다.${open}${own}`;
+    const text = [T.releasedText(tf), lower && ownAgain(lower), T.releasedNote(who.project, member)].filter(Boolean).join('\n');
     return member.id ? `${note}\n\n${text}\n\n주소: ${addressOf(member)}\n이 주소로 위 안내를 보내세요.` : `${note}\n\n${text}`;
   },
   // A member rests until something comes, or the manager lets a member's conversation go: the line stays, 기다림.
