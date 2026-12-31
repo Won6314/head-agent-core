@@ -37,14 +37,14 @@ function team({ lower = true } = {}) {
     },
     row: (name = 'upper') => t.read(name).members[0],
     manager: () => T.managerOf(T.allTfs(dir), t.read('lower'))?.id ?? null,
-    // The conversation is on its branch with its work saved and its turn over.
-    on: (id, branch) => {
+    // The conversation is on its branch with its work saved and its turn over. aim: { ongoing } for a standing branch.
+    on: (id, branch, aim = { goal: branch }) => {
       const transcript = path.join(dir, `${id}.jsonl`);
       fs.writeFileSync(transcript, '');
       s.note(id, { transcript_path: transcript });
       s.load({ name: 's1', conversation_id: id });
       if (s.view('s1').branches.some((b) => b.name === branch)) s.load({ name: 's1', branch, conversation_id: id });
-      else s.branch({ action: 'create', branch, goal: branch, problem: 'P', ...COURSE, conversation_id: id });
+      else s.branch({ action: 'create', branch, ...aim, problem: 'P', ...COURSE, conversation_id: id });
       s.save({ branch, files: [], summary: `저장 ${clock}`, history: 'x', next: 'n', conversation_id: id });
       const read = { type: 'assistant', timestamp: new Date(clock).toISOString(), message: { content: [{ type: 'tool_use', name: 'Read', input: {} }] } };
       fs.appendFileSync(transcript, `${JSON.stringify(read)}\n`);
@@ -226,4 +226,185 @@ test('a TF a member opens again keeps the narrower of its own permission and the
   t.put('lower', (tf) => (tf.permission = 'project'));
   t.do('M', 'promote', { name: 'lower', permission: 'full' });
   assert.equal(t.read('lower').permission, 'full');
+});
+
+// Taking in an open TF. `apart`: `mgr` manages `upper`, with no line; `L`, on the standing branch `L`, manages `lower`, its own,
+// whose line `S` has `W` on it, with a decision item and a checkpoint.
+const STANDING = { ongoing: '맡은 일' };
+const SECRET = '눈에띄는말';
+function apart() {
+  const t = team({ lower: false });
+  t.do('mgr', 'remove', { keep: 'T' });
+  t.on('L', 'L', STANDING);
+  t.do('L', 'promote', { name: 'lower' });
+  t.do('L', 'add', { conversation: 'claude:W', ...DRAFT });
+  const item = (key) => t.do('L', 'board', { part: 'ask', key, title: '안건', recommend: '예', text: '내용', settles: '정함', unknown: '없음', waiting: '일' });
+  item('a1');
+  t.do('L', 'board', { part: 'checkpoint', member: 'S' });
+  const bytes = (name, file) => fs.readFileSync(path.join(t.dir, '.head/tf', name, file), 'utf8');
+  return Object.assign(t, {
+    item,
+    bytes,
+    ask: (o = {}, id = 'mgr', to = 'L') => t.do(id, 'add', { conversation: `claude:${to}`, 'with-tf': true, ...(o.withdraw ? {} : { expects: SECRET }), ...o }),
+    accept: (o = {}, id = 'L', name = 'upper') => t.do(id, 'accept', { name, doing: '하는일', ...o }),
+    adopt: (id, to, into) => (t.ask({}, id, to), t.accept({}, to, into)),
+    under: () => t.read('lower').under,
+    line: () => t.read('upper').members.find((m) => m.id === 'L'),
+    all: () => ['upper', 'lower'].flatMap((name) => ['tf.json', 'history.jsonl'].map((file) => bytes(name, file))),
+    start: (id) => T.hookText(t.dir, { host: 'claude', id }),
+  });
+}
+const still = ({ under: _under, updated_at: _at, outbox: _outbox, ...tf }) => tf;
+
+test('a TF is asked for and taken in as it is, each side keeping its line; declined, taken back or taken off, it is its own', () => {
+  const t = apart(),
+    before = t.read('lower'),
+    raw = t.bytes('lower', 'tf.json'),
+    hidden = (said) => assert.ok(!said.includes(SECRET), said);
+  hidden(t.ask());
+  assert.equal(t.read('upper').requests.length, 1);
+  hidden(t.do('L', 'decline', { name: 'upper', reason: '까닭' }));
+  assert.equal(t.read('upper').requests, undefined);
+  t.ask();
+  t.ask({ withdraw: true });
+  assert.equal(t.read('upper').requests, undefined);
+  t.ask();
+  assert.equal(t.bytes('lower', 'tf.json'), raw);
+  hidden(t.do('L', 'status'));
+  hidden(t.start('L'));
+
+  assert.ok(t.accept().includes(SECRET));
+  assert.deepEqual(still(t.read('lower')), still(before));
+  assert.deepEqual(t.under(), { tf: 'upper', session: 's1', branch: 'L' });
+  assert.equal(t.read('upper').requests, undefined);
+  assert.ok(!fs.existsSync(path.join(t.dir, '.head/sessions/s1/contracts/L')));
+  const given = t.bytes('upper', 'history.jsonl').trim().split('\n').map((l) => JSON.parse(l)).find((e) => e.event === '맡김' && e.branch === 'L');
+  assert.deepEqual([given.by.address, given.conversation], ['claude:mgr', 'claude:L']);
+  assert.ok(t.start('L').includes(SECRET));
+  assert.ok(t.start('mgr').includes(SECRET));
+
+  t.s.save({ branch: 'L', files: [], summary: '이어', history: 'x', next: 'n', conversation_id: 'L' });
+  t.on('X', 'X');
+  t.do('L', 'add', { conversation: 'claude:X', ...DRAFT });
+  T.radarTurn(t.dir, t.who('mgr'));
+  t.item('a2');
+  const radar = T.radarTurn(t.dir, t.who('mgr'));
+  assert.match(radar, / \*L=\S*\/below2/);
+  hidden(radar);
+
+  const lines = () => (({ expects, doing }) => [expects, doing])(t.line().adopted);
+  t.ask({ expects: '새\n기대' });
+  assert.deepEqual(lines(), ['새 기대', '하는일']);
+  t.accept({ doing: '새 일' });
+  assert.deepEqual(lines(), ['새 기대', '새 일']);
+  t.do('mgr', 'remove', { keep: 'L' });
+  const own = t.read('lower');
+  assert.deepEqual([own.under, t.manager(), own.asks.length, own.members.map((m) => m.id)], [undefined, 'L', 2, ['W', 'X']]);
+});
+
+test('cut off with only the line written, or while it is taken off, both TFs run and the next writing fills under in', () => {
+  const t = apart(),
+    cut = () => t.put('lower', (tf) => delete tf.under);
+  t.adopt('mgr', 'L', 'upper');
+  cut();
+  assert.equal(t.manager(), 'L');
+  T.withTf(t.dir, () => {});
+  assert.deepEqual([t.under()?.tf, t.manager()], ['upper', 'L']);
+  cut();
+  t.accept();
+  assert.deepEqual([t.under()?.tf, t.read('upper').members.length], ['upper', 1]);
+  t.do('mgr', 'remove', { keep: 'L' });
+  assert.deepEqual([t.under(), t.line()], [undefined, undefined]);
+});
+
+test('one TF that cannot be written leaves the others and the history as they were; the same call goes through afterwards', () => {
+  const t = apart(),
+    shut = (name, code, fn) => {
+      const dir = path.join(t.dir, '.head/tf', name),
+        before = t.all();
+      fs.chmodSync(dir, 0o555);
+      try {
+        assert.throws(fn, { code });
+      } finally {
+        fs.chmodSync(dir, 0o755);
+      }
+      assert.deepEqual(t.all(), before);
+    };
+  t.ask();
+  shut('lower', 'E0', () => t.accept());
+  t.accept();
+  assert.equal(t.under().tf, 'upper');
+  shut('upper', 'EACCES', () => t.do('mgr', 'remove', { keep: 'L' }));
+});
+
+test('what cannot be asked for or accepted is refused and nothing is written', () => {
+  const t = apart(),
+    noAsk = (code, id, to) => t.refused(() => t.ask({}, id, to), code),
+    noAccept = (code, o, id, name) => t.refused(() => t.accept(o, id, name), code),
+    promote = (id, name) => t.do(id, 'promote', { name }),
+    at = (branch) => t.s.load({ name: 's1', branch, conversation_id: 'L' }),
+    contract = path.join(t.dir, '.head/sessions/s1/contracts/L');
+  noAsk('E4', 'W');
+  noAsk('E16', 'M');
+  t.put('upper', (tf) => (tf.permission = 'project'));
+  noAsk('E91');
+  t.put('upper', (tf) => (tf.permission = 'full'));
+  t.put('upper', (tf) => tf.members.push({ role: 'L', host: 'claude', id: 'L', slot: 'x', slot_at: new Date().toISOString(), session: 's1', branch: 'L' }));
+  noAsk('E94');
+  t.put('upper', (tf) => (tf.members = []));
+
+  noAccept('E97');
+  t.ask();
+  at('main');
+  noAccept('E92');
+  at('L');
+  fs.cpSync(path.join(t.dir, '.head/sessions/s1/contracts/S'), contract, { recursive: true });
+  noAccept('E99');
+  noAccept('E99', { 'whole-tf': true });
+  fs.rmSync(contract, { recursive: true });
+  // Opened again since it was asked for.
+  t.do('L', 'close', { all: 'keep' });
+  promote('L', 'lower');
+  noAccept('E97');
+  // A branch with an end, and one that says neither, only when it is said to cover the whole TF.
+  t.on('L', 'task');
+  t.ask();
+  noAccept('E93');
+  t.accept({ 'whole-tf': true });
+  t.do('mgr', 'remove', { keep: 'task' });
+  const history = path.join(t.dir, '.head/sessions/s1/history.md'),
+    kept = fs.readFileSync(history, 'utf8'),
+    bare = kept.replace(/(\n# task\n\n이름표: .*\n)종류: .*\n/, '$1');
+  assert.notEqual(bare, kept);
+  fs.writeFileSync(history, bare);
+  t.ask();
+  noAccept('E93');
+  t.accept({ 'whole-tf': true });
+  t.do('mgr', 'remove', { keep: 'task' });
+  fs.writeFileSync(history, kept);
+  at('L');
+
+  // upper < lower < third; W opens third.
+  t.on('mgr', 'top', STANDING);
+  t.do('L', 'add', { conversation: 'claude:W' });
+  t.adopt('mgr', 'L', 'upper');
+  promote('W', 'third');
+  noAsk('E90', 'L', 'mgr');
+  noAsk('E90', 'W', 'mgr');
+  noAsk('E90', 'W', 'L');
+  t.on('Z', 'Z', STANDING);
+  promote('Z', 'other');
+  noAsk('E89', 'Z', 'L');
+  // upper itself below another: said as a circle, not as a place to be left first.
+  t.adopt('Z', 'mgr', 'other');
+  noAsk('E90', 'L', 'mgr');
+  noAsk('E90', 'W', 'mgr');
+  // A manager in the middle takes in a TF that has nothing to do with these.
+  t.on('Y', 'Y', STANDING);
+  promote('Y', 'free');
+  // Asked for, and by the time it is accepted the TF that asked is below it.
+  t.ask({}, 'Y', 'Z');
+  t.adopt('L', 'Y', 'lower');
+  noAccept('E90', {}, 'Z', 'free');
+  assert.equal(t.read('free').under.tf, 'lower');
 });
